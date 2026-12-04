@@ -1,0 +1,80 @@
+"""Route library: upload, list, detail with track, rename, delete, GPX download."""
+
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from mikes_app.server import fmt
+from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.store import routes as store
+from mikes_app.store.profiles import get_profile
+
+router = APIRouter()
+
+
+class RoutePatch(BaseModel):
+    name: str
+
+
+def summary(route: dict, units: str) -> dict:
+    """RouteSummary: stored fields plus display strings in the profile's units."""
+    out = {k: route[k] for k in store.SUMMARY_KEYS}
+    out["distance_str"] = fmt.distance(route["distance_m"], units)
+    out["gain_str"] = fmt.elevation(route["gain_m"], units)
+    return out
+
+
+def _units(request: Request, pid: str) -> str:
+    return get_profile(request.app.state.root, pid)["units"]
+
+
+@router.get("/api/p/{pid}/routes")
+def list_routes(pid: str, request: Request):
+    units = _units(request, pid)
+    return {"routes": [summary(r, units) for r in store.list_routes(request.app.state.root, pid)]}
+
+
+@router.post("/api/p/{pid}/routes")
+def upload_route(pid: str, request: Request, file: UploadFile = File(...), name: str | None = Form(None)):
+    units = _units(request, pid)
+    fallback = Path(file.filename).stem if file.filename else "Route"
+    route = store.add_route(
+        request.app.state.root,
+        pid,
+        file.file.read(),
+        name=name,
+        source="import",
+        metadata={"filename": file.filename},
+        fallback_name=fallback or "Route",
+    )
+    return summary(route, units)
+
+
+@router.get("/api/p/{pid}/routes/{rid}")
+def route_detail(pid: str, rid: str, request: Request):
+    root, units = request.app.state.root, _units(request, pid)
+    route = store.get_route(root, pid, rid)
+    return NumpyJSONResponse(
+        {**summary(route, units), "track": store.get_track(root, pid, rid), "waypoints": route["waypoints"]}
+    )
+
+
+@router.get("/api/p/{pid}/routes/{rid}/gpx")
+def route_gpx(pid: str, rid: str, request: Request):
+    root = request.app.state.root
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", store.get_route(root, pid, rid)["name"]).strip() or "route"
+    return FileResponse(store.gpx_path(root, pid, rid), media_type="application/gpx+xml", filename=f"{name}.gpx")
+
+
+@router.patch("/api/p/{pid}/routes/{rid}")
+def rename_route(pid: str, rid: str, body: RoutePatch, request: Request):
+    return summary(store.rename_route(request.app.state.root, pid, rid, body.name), _units(request, pid))
+
+
+@router.delete("/api/p/{pid}/routes/{rid}")
+def delete_route(pid: str, rid: str, request: Request):
+    store.delete_route(request.app.state.root, pid, rid)
+    return {"ok": True}
