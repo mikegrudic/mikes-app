@@ -159,12 +159,15 @@ def test_uniform_errors(client):
     assert client.get("/api/p/nobody/jobs").json() == {"error": "no profile 'nobody'"}
 
 
-def test_index_and_static(client, tmp_path):
-    from mikes_app.server.app import STATIC
+def test_page_and_every_file_it_links_are_served(client):
+    import re
 
     r = client.get("/")
-    if (STATIC / "index.html").is_file():
-        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
-    else:
-        assert r.status_code == 404 and "index.html" in r.json()["error"]
-    assert client.get("/static/does-not-exist.js").status_code == 404
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    links = [u for u in re.findall(r'(?:href|src)="([^"]+)"', r.text) if not u.startswith(("data:", "http", "#"))]
+    assert links
+    for url in links:
+        assert client.get("/" + url.lstrip("/")).status_code == 200, url
+    # Module workers are refused unless served as JavaScript.
+    assert "javascript" in client.get("/vendor/maplibre-gl/maplibre-gl.mjs").headers["content-type"]
+    assert client.get("/does-not-exist.js").status_code == 404

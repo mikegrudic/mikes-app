@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -89,12 +89,6 @@ def create_app(data_root=None) -> FastAPI:
     ):
         app.include_router(module.router)
 
-    @app.get("/", include_in_schema=False)
-    def index():
-        page = STATIC / "index.html"
-        if not page.is_file():
-            return _error(404, f"{page} is missing")
-        return FileResponse(page, headers={"Cache-Control": "no-cache"})
-
-    app.mount("/static", _RevalidatingStatic(directory=STATIC), name="static")
+    # The page refers to its files by relative URL, so the static tree sits at the root, after the API routes.
+    app.mount("/", _RevalidatingStatic(directory=STATIC, html=True), name="static")
     return app
