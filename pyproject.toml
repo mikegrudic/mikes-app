@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mikes-app"
+version = "0.1.0"
+description = "Heart-rate model fitting, pacing plans and max-gain route finding in one browser app"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "scipy",
+    "numba",
+    "fitparse",
+    "matplotlib",
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+]
+
+[project.optional-dependencies]
+finder = ["vertmaxxer"]
+garmin = ["garmin-connect-personal-api-python"]
+test = ["pytest", "httpx", "pytest-playwright", "garmin-fit-sdk"]
+
+[project.scripts]
+mikes-app = "mikes_app.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mikes_app = ["core/data/**/*", "static/**/*"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: needs internet access",
+    "slow: long-running",
+    "local: needs private data under tests/local",
+    "ui: browser smoke tests (Playwright)",
+]
+addopts = "-m 'not network and not slow'"
