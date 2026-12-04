@@ -74,11 +74,10 @@ def test_file_table_matches_vertmaxxer(quad_table):
     assert np.array_equal(curve.grade, g) and np.array_equal(curve.f, f)
     assert curve.support == (-12.0, 12.0) and curve.sd is None and curve.draws is None
     table = vcore.gap_table(path)
-    inside = (GRID >= table[0][0]) & (GRID <= table[0][-1])  # vertmaxxer holds its ends flat beyond Strava's grid
-    assert np.array_equal(curve(GRID[inside]), vcore.gap_factor(GRID[inside], table))
+    assert np.array_equal(curve(GRID), vcore.gap_factor(GRID, table))
     # Beyond Strava's grid the scaled Strava curve continues along its end segments.
     G, F = extend_with_strava(g, f)
-    outside = GRID[~inside]
+    outside = GRID[(GRID < G[0]) | (GRID > G[-1])]
     assert len(outside) and np.array_equal(curve(outside), interp_extrap(outside, G, F))
     # Continuous where the table hands over to Strava's curve.
     for edge in (-12.0, 12.0):
@@ -106,9 +105,7 @@ def test_personal_tables_match_vertmaxxer():
         curve = GradeCurve.load(path)
         raw = np.loadtxt(path)
         assert np.array_equal(curve.sd, raw[np.argsort(raw[:, 0]), 2])
-        table = vcore.gap_table(path)
-        x = GRID[(GRID >= table[0][0]) & (GRID <= table[0][-1])]
-        assert np.array_equal(curve(x), vcore.gap_factor(x, table)), path.name
+        assert np.array_equal(curve(GRID), vcore.gap_factor(GRID, vcore.gap_table(path))), path.name
 
 
 def test_draws_follow_the_same_extension_rule(quad_table):
