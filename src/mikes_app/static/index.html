@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mike's App</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23008080'/%3E%3Cpath d='M1 13l4-6 3 3 3-6 4 9z' fill='%23fff' stroke='%23000'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/98css/98.css">
+<link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
+<link rel="stylesheet" href="vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div class="window app" id="app">
+  <div class="title-bar">
+    <div class="title-bar-text">
+      <svg class="app-icon" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><rect width="16" height="16" fill="#008080"/><path d="M1 13l4-6 3 3 3-6 4 9z" fill="#fff" stroke="#000"/></svg>
+      <span id="title">Mike's App</span>
+    </div>
+  </div>
+  <nav class="menubar" id="menubar"></nav>
+  <div id="workspace" class="workspace"></div>
+  <div class="status-bar">
+    <p class="status-bar-field" id="status-msg">Loading&hellip;</p>
+    <div class="status-bar-field status-job" id="status-job" hidden></div>
+  </div>
+</div>
+</body>
+</html>

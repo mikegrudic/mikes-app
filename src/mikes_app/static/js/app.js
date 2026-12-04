@@ -1,0 +1,271 @@
+// Application shell: profile choice, menu bar, top-level tabs, status bar with the running job.
+
+import { api } from './api.js';
+import { h, clear, load, save, tabs, menuBar, messageBox, confirmBox, promptBox } from './ui.js';
+import * as routes from './routes.js';
+import * as model from './model.js';
+import * as predict from './predict.js';
+
+const PANELS = [
+  { id: 'routes', label: 'Routes', mod: routes },
+  { id: 'model', label: 'Model', mod: model },
+  { id: 'predict', label: 'Predict', mod: predict },
+];
+
+const LIVE = new Set(['queued', 'running']);
+
+function makeBus() {
+  const subs = new Map();
+  return {
+    on(type, fn) {
+      if (!subs.has(type)) subs.set(type, new Set());
+      subs.get(type).add(fn);
+      return () => subs.get(type).delete(fn);
+    },
+    emit(type, detail) {
+      for (const fn of [...(subs.get(type) || [])]) {
+        try {
+          fn(detail);
+        } catch (e) {
+          console.error(`handler for ${type} failed`, e);
+        }
+      }
+    },
+  };
+}
+
+async function main() {
+  const app = document.getElementById('app');
+  const statusMsg = document.getElementById('status-msg');
+  const meta = await api.get('/meta');
+
+  let profiles = meta.profiles;
+  if (!profiles.length) {
+    if (!meta.local_mode) return messageBox('This server has no profiles.', { icon: 'error' });
+    const name = (await promptBox('Name for the first profile:', { title: 'Welcome', value: 'Me' })) || 'Me';
+    profiles = [await api.post('/profiles', { name })];
+  }
+  const profile = profiles.find((p) => p.id === load('pid')) || profiles[0];
+  save('pid', profile.id);
+  document.getElementById('title').textContent = `Mike's App - ${profile.name}`;
+
+  const phoneQuery = matchMedia('(max-width: 760px), (pointer: coarse)');
+  const bus = makeBus();
+  const ctx = {
+    api,
+    meta,
+    pid: profile.id,
+    profile,
+    units: profile.units,
+    bus,
+    phone: phoneQuery.matches,
+    p: (path) => `/p/${profile.id}${path}`,
+    status: (msg) => (statusMsg.textContent = msg || ''),
+    jobs: null,
+    showTab: null,
+  };
+  const setPhone = () => {
+    ctx.phone = phoneQuery.matches;
+    document.body.classList.toggle('phone', ctx.phone);
+  };
+  setPhone();
+  phoneQuery.addEventListener('change', () => {
+    setPhone();
+    bus.emit('layout', { phone: ctx.phone });
+  });
+
+  ctx.jobs = jobController(ctx, document.getElementById('status-job'));
+
+  // Panels mount the first time they are shown.
+  const mounted = new Set();
+  const top = tabs(PANELS.map(({ id, label }) => ({ id, label })), {
+    cls: 'top-tabs',
+    onChange: (id) => {
+      save('tab', id);
+      if (mounted.has(id)) return;
+      mounted.add(id);
+      const panel = PANELS.find((p) => p.id === id);
+      Promise.resolve()
+        .then(() => panel.mod.mount(top.panels[id], ctx))
+        .catch((e) => {
+          console.error(e);
+          top.panels[id].append(h('p', { class: 'error-text' }, `${panel.label} failed to load: ${e.message}`));
+        });
+    },
+  });
+  ctx.showTab = (id) => top.select(id);
+  window.mikesApp = ctx; // for poking at from the browser console
+  document.getElementById('workspace').replaceWith(top.el);
+
+  menuBar(document.getElementById('menubar'), [
+    { label: 'File', items: [{ label: 'Import GPX…', onClick: () => { top.select('routes'); bus.emit('import-gpx'); } }] },
+    { label: 'Garmin', items: [{ label: 'Sync…', onClick: () => garminSync(ctx) }] },
+    {
+      label: 'View',
+      items: () => [
+        { label: 'Imperial units', checked: ctx.units === 'imperial', onClick: () => setUnits(ctx, 'imperial') },
+        { label: 'Metric units', checked: ctx.units === 'metric', onClick: () => setUnits(ctx, 'metric') },
+      ],
+    },
+    {
+      label: 'Profile',
+      items: () => [
+        ...profiles.map((p) => ({ label: p.name, checked: p.id === ctx.pid, onClick: () => switchProfile(p.id) })),
+        { separator: true },
+        { label: 'New…', disabled: !meta.local_mode, onClick: () => newProfile() },
+      ],
+    },
+    { label: 'Help', items: [{ label: 'About Mike’s App…', onClick: () => about(meta) }] },
+  ]);
+
+  top.select(load('tab', 'routes'));
+  app.hidden = false;
+  ctx.status('Ready');
+}
+
+// Units and profile changes alter every display string, so the page reloads and every panel starts fresh.
+async function setUnits(ctx, units) {
+  if (units === ctx.units) return;
+  await ctx.api.patch(ctx.p(''), { units });
+  location.reload();
+}
+
+function switchProfile(pid) {
+  save('pid', pid);
+  location.reload();
+}
+
+async function newProfile() {
+  const name = await promptBox('Name for the new profile:', { title: 'New profile' });
+  if (!name) return;
+  const p = await api.post('/profiles', { name });
+  switchProfile(p.id);
+}
+
+async function garminSync(ctx) {
+  if (!(await confirmBox('Download new activities from Garmin Connect?', { title: 'Garmin sync' }))) return;
+  await ctx.jobs.start('garmin_sync', {});
+}
+
+function about(meta) {
+  messageBox(h('div', {},
+    h('p', {}, h('b', {}, "Mike's App"), ` version ${meta.version}`),
+    h('p', {}, 'Heart-rate models, pacing plans and max-gain route finding.'),
+    h('p', {}, 'Maps: MapLibre GL JS. Charts: uPlot. Look: 98.css. Basemaps from the USGS, OpenTopoMap and ' +
+      'OpenStreetMap; hillshade from Mapzen Terrain Tiles. Attributions are shown on the map.')),
+  { title: "About Mike's App" });
+}
+
+// Status-bar job display and the helpers panels use to run jobs. Polls the active-job list: every second while
+// something runs, every few seconds otherwise.
+function jobController(ctx, field) {
+  const label = h('span', { class: 'job-label' });
+  const bar = h('span', { class: 'progress-indicator-bar' });
+  const elapsed = h('span', { class: 'job-elapsed' });
+  const stopBtn = h('button', { type: 'button', class: 'job-stop' }, 'Stop');
+  clear(field, label, h('div', { class: 'progress-indicator segmented job-progress' }, bar), elapsed, stopBtn);
+
+  let active = [];
+  let timer = null;
+  const stopping = new Set();
+
+  stopBtn.addEventListener('click', async () => {
+    const j = active[0];
+    if (!j) return;
+    if (stopping.has(j.id)) {
+      await ctx.api.post(ctx.p(`/jobs/${j.id}/kill`));
+    } else {
+      stopping.add(j.id);
+      await ctx.api.post(ctx.p(`/jobs/${j.id}/stop`));
+    }
+    render();
+  });
+
+  function render() {
+    const j = active[0];
+    field.hidden = !j;
+    if (!j) return;
+    const more = active.length > 1 ? ` (+${active.length - 1} queued)` : '';
+    label.textContent = `${j.kind}: ${j.progress?.message || j.status}${more}`;
+    const f = j.progress?.fraction;
+    bar.style.width = f == null ? '0%' : `${Math.round(Math.max(0, Math.min(1, f)) * 100)}%`;
+    const t0 = Date.parse(j.started || j.created);
+    const s = Number.isFinite(t0) ? Math.max(0, Math.floor((Date.now() - t0) / 1000)) : 0;
+    elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    stopBtn.textContent = stopping.has(j.id) ? 'Kill' : 'Stop';
+    stopBtn.title = stopping.has(j.id) ? 'Stop requested; Kill ends the process now' : 'Stop and keep the best result so far';
+  }
+
+  async function finished(jid) {
+    stopping.delete(jid);
+    let job;
+    try {
+      job = await ctx.api.get(ctx.p('/jobs/' + jid), { quiet: true });
+    } catch {
+      return;
+    }
+    ctx.status(`${job.kind} ${job.status}${job.error ? ': ' + job.error : ''}`);
+    if (job.status === 'failed') messageBox(`${job.kind} failed: ${job.error || 'no details'}`, { title: 'Job failed', icon: 'error' });
+    ctx.bus.emit('job-finished', job);
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    let next = 3000;
+    try {
+      const r = await ctx.api.get(ctx.p('/jobs?active=1'), { quiet: true });
+      const prev = active;
+      active = r.jobs.filter((j) => LIVE.has(j.status));
+      for (const j of prev) if (!active.some((a) => a.id === j.id)) finished(j.id);
+      if (active.length) next = 1000;
+    } catch {
+      /* server unreachable: keep the last state and retry */
+    }
+    render();
+    timer = setTimeout(poll, next);
+  }
+  poll();
+
+  return {
+    // Start a job; the status bar picks it up at once. Resolves to the Job.
+    async start(kind, params = {}) {
+      const job = await ctx.api.post(ctx.p('/jobs'), { kind, params });
+      ctx.bus.emit('job-started', job);
+      poll();
+      return job;
+    },
+    // Stream a job's events: onEvent(event) for each, then onDone(job) once it has ended. Returns a cancel function.
+    follow(jid, { onEvent, onDone } = {}) {
+      let alive = true;
+      let after = 0;
+      const tick = async () => {
+        if (!alive) return;
+        try {
+          const r = await ctx.api.get(ctx.p(`/jobs/${jid}/events?after=${after}`), { quiet: true });
+          after = r.next;
+          for (const ev of r.events) onEvent?.(ev);
+          if (!LIVE.has(r.status)) {
+            alive = false;
+            onDone?.(await ctx.api.get(ctx.p('/jobs/' + jid), { quiet: true }));
+            return;
+          }
+        } catch {
+          /* retry on the next tick */
+        }
+        setTimeout(tick, 1000);
+      };
+      tick();
+      return () => (alive = false);
+    },
+    result: (jid) => ctx.api.get(ctx.p(`/jobs/${jid}/result`)),
+    stop: (jid) => ctx.api.post(ctx.p(`/jobs/${jid}/stop`)),
+    kill: (jid) => ctx.api.post(ctx.p(`/jobs/${jid}/kill`)),
+    active: () => active,
+  };
+}
+
+main().catch((e) => {
+  console.error(e);
+  document.getElementById('app').hidden = false;
+  document.getElementById('status-msg').textContent = 'Failed to start: ' + e.message;
+});

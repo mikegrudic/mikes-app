@@ -1,0 +1,244 @@
+// Routes workspace: route list, map, linked elevation profile, and the Plan | Find | Info tabs.
+
+import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save } from './ui.js';
+import { RouteMap } from './map.js';
+import { chart, VGA } from './chart.js';
+import * as planner from './planner.js';
+import * as finder from './finder.js';
+
+const GROUP = 'route'; // cursor-sync group for the profile and any strips under it
+
+export async function mount(el, ctx) {
+  const listBox = h('div', { id: 'route-list', class: 'route-list' });
+  const listButtons = h('div', { class: 'button-row' },
+    h('button', { type: 'button', onclick: () => importGpx(ctx) }, 'Import…'),
+    h('button', { type: 'button', onclick: () => rename() }, 'Rename…'),
+    h('button', { type: 'button', onclick: () => remove() }, 'Delete'));
+  const listPane = h('div', { class: 'pane list-pane' }, listBox, listButtons);
+
+  const mapEl = h('div', { id: 'route-map' });
+  const metrics = h('div', { id: 'route-metrics', class: 'metrics-row' });
+  const readout = h('span', { class: 'readout' });
+  const profileEl = h('div', { id: 'route-profile', class: 'profile-plot' });
+  const profileStrip = h('div', { class: 'strip' }, h('div', { class: 'strip-head' }, h('span', {}, 'Elevation'), readout), profileEl);
+  const strips = h('div', { id: 'route-strips', class: 'strips' });
+  const splits = h('div', { id: 'route-splits', class: 'splits' });
+
+  const infoEl = h('div', { id: 'route-info', class: 'route-info' });
+  const planEl = h('div', { id: 'route-plan' });
+  const findEl = h('div', { id: 'route-find' });
+
+  // Desktop: three columns. Phone: map and profile on top, everything else under sub-tabs.
+  const side = tabs([{ id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
+  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'splits', label: 'Splits' }], { cls: 'phone-tabs' });
+  const centre = h('div', { class: 'centre' }, mapEl, metrics, profileStrip, strips, splits);
+  const root = h('div', { class: 'routes' }, listPane, centre, side.el);
+  el.append(root);
+
+  function layout(phone) {
+    if (phone) {
+      phoneTabs.panels.list.append(listPane, infoEl);
+      phoneTabs.panels.plan.append(planEl);
+      phoneTabs.panels.find.append(findEl);
+      phoneTabs.panels.splits.append(splits);
+      clear(root, centre, phoneTabs.el);
+      clear(centre, mapEl, metrics, profileStrip, strips);
+    } else {
+      side.panels.plan.append(planEl);
+      side.panels.find.append(findEl);
+      side.panels.info.append(infoEl);
+      clear(centre, mapEl, metrics, profileStrip, strips, splits);
+      clear(root, listPane, centre, side.el);
+    }
+    root.classList.toggle('phone', phone);
+  }
+  layout(ctx.phone);
+  ctx.bus.on('layout', ({ phone }) => layout(phone));
+
+  // ---- map and profile, linked both ways by track index ----
+  const map = new RouteMap(mapEl, { units: ctx.units });
+  let track = null;
+  let xs = null; // profile x values (display units when the server provides them)
+
+  const showReadout = (i) => {
+    if (i == null || !track) return (readout.textContent = '');
+    readout.textContent = `${xs[i].toFixed(2)} ${track.dist_unit || 'm'}   ${Math.round((track.ele_disp || track.ele_m)[i])} ${track.ele_unit || 'm'}`;
+  };
+  const idxOf = (xv) => {
+    // binary search for the first point at or beyond xv
+    let lo = 0, hi = xs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (xs[mid] < xv) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  const profile = chart(profileEl, {
+    group: GROUP,
+    series: [{ label: 'Elevation', color: VGA.navy, fill: VGA.silver }],
+    onCursor: (x, i) => {
+      showReadout(i);
+      map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
+      ctx.bus.emit('route-cursor', { i });
+    },
+    onSelect: (x0, x1) => {
+      if (x0 == null || !track) {
+        map.setRange(null);
+        return ctx.bus.emit('range-selected', null);
+      }
+      const i0 = idxOf(x0), i1 = idxOf(x1);
+      map.setRange(i0, i1);
+      ctx.bus.emit('range-selected', { i0, i1, x0, x1 });
+    },
+  });
+  map.onHover = (i) => {
+    if (!track) return;
+    profile.setCursor(i == null ? null : xs[i]);
+    showReadout(i);
+    map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
+    ctx.bus.emit('route-cursor', { i });
+  };
+
+  // ---- list ----
+  let routes = [];
+  let current = null; // RouteDetail
+  let table = null;
+  const remembered = () => load('route:' + ctx.pid);
+
+  async function refresh(selectId = undefined) {
+    const r = await ctx.api.get(ctx.p('/routes'));
+    routes = r.routes;
+    table = renderTable([
+      { key: 'name', title: 'Name', tip: (rt) => rt.name },
+      { key: 'distance_str', title: 'Dist', align: 'right', width: '64px' },
+      { key: 'gain_str', title: 'Gain', align: 'right', width: '60px' },
+      { key: 'source', title: 'Src', width: '40px', render: (rt) => SOURCE[rt.source] || rt.source, tip: (rt) => rt.source },
+    ], routes, {
+      onSelect: (rt) => select(rt.id),
+      onActivate: () => rename(),
+      empty: 'No routes yet. Use Import… to add a GPX file.',
+    });
+    clear(listBox, table.el);
+    ctx.bus.emit('route-list-changed', { routes });
+    const want = selectId !== undefined ? selectId : current?.id ?? remembered();
+    if (want && routes.some((rt) => rt.id === want)) await select(want);
+    else if (routes.length) await select(routes[0].id);
+    else await select(null);
+  }
+
+  async function select(rid) {
+    if (rid == null) {
+      current = track = xs = null;
+      ctx.route = null;
+      map.setRoute(null);
+      map.setWaypoints([]);
+      profile.setData([[], []]);
+      renderInfo();
+      ctx.bus.emit('route-selected', null);
+      return;
+    }
+    table?.select(rid);
+    const det = await ctx.api.get(ctx.p('/routes/' + rid));
+    current = det;
+    ctx.route = det;
+    track = det.track;
+    xs = track.dist_disp || track.dist_m;
+    save('route:' + ctx.pid, rid);
+    profile.clearSelect();
+    profile.setData([xs, track.ele_disp || track.ele_m]);
+    map.setRoute(track);
+    map.setWaypoints(det.waypoints);
+    map.fit();
+    renderInfo();
+    ctx.status(`${det.name}: ${det.distance_str}, ${det.gain_str} gain`);
+    ctx.bus.emit('route-selected', det);
+  }
+
+  function renderInfo() {
+    if (!current) return clear(infoEl, h('p', { class: 'muted' }, 'No route selected.'));
+    const row = (k, v) => h('tr', {}, h('th', {}, k), h('td', {}, v));
+    clear(infoEl,
+      h('fieldset', {}, h('legend', {}, 'Route'),
+        h('table', { class: 'kv' }, h('tbody', {},
+          row('Name', current.name),
+          row('Source', current.source),
+          row('Created', current.created.replace('T', ' ').slice(0, 16)),
+          row('Distance', current.distance_str),
+          row('Gain', current.gain_str),
+          row('Waypoints', String(current.waypoints.length))))),
+      h('div', { class: 'button-row' },
+        h('a', { class: 'button', href: ctx.api.url(ctx.p(`/routes/${current.id}/gpx`)), download: current.name + '.gpx' }, 'Download GPX'),
+        h('button', { type: 'button', onclick: () => rename() }, 'Rename…')));
+  }
+
+  async function rename() {
+    if (!current) return;
+    const name = await promptBox('New name for this route:', { title: 'Rename route', value: current.name });
+    if (!name || name === current.name) return;
+    await ctx.api.patch(ctx.p('/routes/' + current.id), { name });
+    await refresh(current.id);
+  }
+
+  async function remove() {
+    if (!current) return;
+    if (!(await confirmBox(`Delete the route "${current.name}"? This cannot be undone.`, { title: 'Delete route', icon: 'warning', ok: 'Delete' }))) return;
+    const id = current.id;
+    await ctx.api.del(ctx.p('/routes/' + id));
+    const i = routes.findIndex((rt) => rt.id === id);
+    const next = routes[i + 1] || routes[i - 1];
+    current = null;
+    await refresh(next ? next.id : null);
+  }
+
+  // ---- shared with the Plan and Find panels ----
+  ctx.map = map;
+  ctx.profile = profile;
+  ctx.chartGroup = GROUP;
+  ctx.route = null;
+  ctx.selectRoute = (rid) => select(rid);
+  ctx.refreshRoutes = (selectId) => refresh(selectId);
+  ctx.bus.on('import-gpx', () => importGpx(ctx));
+
+  planner.mount(planEl, ctx);
+  finder.mount(findEl, ctx);
+  renderInfo();
+  await refresh();
+}
+
+const SOURCE = { import: 'GPX', finder: 'Find', activity: 'Act' };
+
+async function importGpx(ctx) {
+  const file = h('input', { type: 'file', accept: '.gpx,application/gpx+xml', name: 'file' });
+  const name = h('input', { type: 'text', name: 'name', placeholder: 'from the file', class: 'wide' });
+  const err = h('div', { class: 'error-text' });
+  const d = dialog({
+    title: 'Import GPX',
+    width: 380,
+    body: [
+      h('div', { class: 'field-row-stacked' }, h('label', {}, 'GPX file'), file),
+      h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name (optional)'), name),
+      err,
+    ],
+    buttons: [{ label: 'Import', value: true, default: true }, { label: 'Cancel', value: false }],
+    onButton: async (v) => {
+      if (!v) return true;
+      if (!file.files[0]) {
+        err.textContent = 'Choose a GPX file first.';
+        return false;
+      }
+      err.textContent = 'Uploading…';
+      try {
+        const s = await ctx.api.upload(ctx.p('/routes'), { file: file.files[0], name: name.value.trim() || null }, { quiet: true });
+        await ctx.refreshRoutes(s.id);
+        ctx.status(`Imported ${s.name}`);
+        return true;
+      } catch (e) {
+        err.textContent = e.message;
+        return false;
+      }
+    },
+  });
+  await d.result;
+}
