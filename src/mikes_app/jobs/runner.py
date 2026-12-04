@@ -11,10 +11,10 @@ runner on the same data root picks up where the last one stopped:
 - ``result.json``   the return value of the kind's ``run``.
 - ``STOP``          present = graceful stop requested.
 
-A kind module may set ``HEAVY = False`` to run alongside the heavy job instead of queueing behind it.
+Kinds listed in ``LIGHT_KINDS`` run alongside the heavy job instead of queueing behind it.
 """
 
-import importlib
+import importlib.util
 import json
 import os
 import re
@@ -32,27 +32,22 @@ ACTIVE = ("queued", "running")
 PUBLIC_KEYS = ("id", "kind", "status", "created", "started", "finished", "error", "n_events", "progress")
 KILL_GRACE_S = 3.0
 POLL_S = 0.2
+LIGHT_KINDS: frozenset[str] = frozenset()
 
 _KIND_RE = re.compile(r"[a-z][a-z0-9_]*")
 
 
-def kind_module(kind: str):
+def check_kind(kind: str) -> None:
+    """ValueError unless a kind module exists. Never imports it: a kind may pull in a solver or other heavy
+    library that belongs only in the worker process."""
     if not isinstance(kind, str) or not _KIND_RE.fullmatch(kind):
         raise ValueError(f"invalid job kind {kind!r}")
-    name = f"mikes_app.jobs.kinds.{kind}"
-    try:
-        return importlib.import_module(name)
-    except ModuleNotFoundError as e:
-        if e.name == name:
-            raise ValueError(f"unknown job kind {kind!r}") from None
-        raise
+    if importlib.util.find_spec(f"mikes_app.jobs.kinds.{kind}") is None:
+        raise ValueError(f"unknown job kind {kind!r}")
 
 
 def _is_heavy(kind: str) -> bool:
-    try:
-        return bool(getattr(kind_module(kind), "HEAVY", True))
-    except Exception:
-        return True
+    return kind not in LIGHT_KINDS
 
 
 def _leader_alive(os_pid: int) -> bool:
@@ -203,7 +198,7 @@ class Runner:
 
     def submit(self, pid: str, kind: str, params: dict | None = None) -> str:
         """Queue a job for profile ``pid`` and return its id. ValueError for an unknown kind."""
-        kind_module(kind)
+        check_kind(kind)
         params = {} if params is None else params
         if not isinstance(params, dict):
             raise ValueError("params must be an object")

@@ -203,3 +203,13 @@ def test_new_runner_adopts_live_worker(root):
         wait_for(lambda: new.get("me", queued)["status"] == "done", what="queued job done")
     finally:
         new.close()
+
+
+def test_submit_never_imports_the_kind_module(runner):
+    # A kind may pull a solver into whatever imports it; only the worker process should.
+    import sys
+
+    sys.modules.pop("mikes_app.jobs.kinds.fake", None)
+    jid = runner.submit("me", "fake", {"steps": 1, "interval": 0.01})
+    wait_for(lambda: status(runner, jid) == "done", what="job done")
+    assert "mikes_app.jobs.kinds.fake" not in sys.modules
