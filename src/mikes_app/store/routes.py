@@ -1,0 +1,148 @@
+"""Route library: ``profiles/<pid>/routes/<rid>/``.
+
+``route.gpx`` is the file as given; ``meta.json`` holds name, source, created, distance, gain, waypoints and a
+free metadata dict; ``track.npz`` caches the per-point profile (lat, lon, dist_m, ele_m) so the GPX is parsed
+once, at upload. Saved planner settings live in ``plans/<name>.json``.
+"""
+
+import io
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from mikes_app.store.fs import (
+    NotFound,
+    check_id,
+    check_name,
+    make_unique_dir,
+    now_iso,
+    read_json,
+    routes_dir,
+    write_bytes,
+    write_json,
+)
+
+SOURCES = ("import", "finder", "activity")
+SUMMARY_KEYS = ("id", "name", "source", "created", "distance_m", "gain_m")
+
+
+def _route_dir(root: Path, pid: str, rid: str) -> Path:
+    d = routes_dir(root, pid) / check_id(rid, "route id")
+    if not (d / "meta.json").is_file():
+        raise NotFound(f"no route {rid!r}")
+    return d
+
+
+def _meta(d: Path) -> dict:
+    return {"id": d.name, **read_json(d / "meta.json")}
+
+
+def add_route(
+    root: Path,
+    pid: str,
+    gpx: bytes,
+    name: str | None = None,
+    source: str = "import",
+    metadata: dict | None = None,
+    fallback_name: str = "Route",
+) -> dict:
+    """Store a route from GPX bytes and return its meta. The name is ``name``, else the GPX track name, else
+    ``fallback_name``. Raises ValueError if the GPX has no usable track. Safe to call from a job worker."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
+    from mikes_app.core.gpx import read_gpx
+    from mikes_app.core.pacing import build_profile, total_gain
+
+    try:
+        track, waypoints = read_gpx(gpx)
+        profile = build_profile(track)
+        gain = float(total_gain(profile))
+    except Exception as e:
+        raise ValueError(f"could not read GPX: {e}") from e
+    if len(profile.distance) < 2:
+        raise ValueError("GPX track has fewer than two points")
+
+    parent = routes_dir(root, pid)
+    rid, d = make_unique_dir(parent)
+    try:
+        write_bytes(d / "route.gpx", gpx)
+        buf = io.BytesIO()
+        np.savez(buf, lat=profile.lat, lon=profile.lon, dist_m=profile.distance, ele_m=profile.elevation)
+        write_bytes(d / "track.npz", buf.getvalue())
+        meta = {
+            "name": (name or "").strip() or (track.name or "").strip() or fallback_name,
+            "source": source,
+            "created": now_iso(),
+            "distance_m": float(profile.distance[-1]),
+            "gain_m": gain,
+            "waypoints": [{"lat": float(w.lat), "lon": float(w.lon), "name": w.name} for w in waypoints],
+            "metadata": metadata or {},
+        }
+        # meta.json last: a route directory without it is incomplete and invisible
+        write_json(d / "meta.json", meta)
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    return {"id": rid, **meta}
+
+
+def list_routes(root: Path, pid: str) -> list[dict]:
+    """Summaries (SUMMARY_KEYS), newest first."""
+    parent = routes_dir(root, pid)
+    if not parent.is_dir():
+        return []
+    out = []
+    for d in sorted(parent.iterdir(), reverse=True):
+        if (d / "meta.json").is_file():
+            m = _meta(d)
+            out.append({k: m[k] for k in SUMMARY_KEYS})
+    return out
+
+
+def get_route(root: Path, pid: str, rid: str) -> dict:
+    """Full meta: summary keys plus waypoints and metadata."""
+    return _meta(_route_dir(root, pid, rid))
+
+
+def get_track(root: Path, pid: str, rid: str) -> dict[str, np.ndarray]:
+    """Cached per-point arrays: lat, lon, dist_m, ele_m (smoothed elevation, default smoothing)."""
+    with np.load(_route_dir(root, pid, rid) / "track.npz") as z:
+        return {k: z[k] for k in ("lat", "lon", "dist_m", "ele_m")}
+
+
+def gpx_path(root: Path, pid: str, rid: str) -> Path:
+    return _route_dir(root, pid, rid) / "route.gpx"
+
+
+def rename_route(root: Path, pid: str, rid: str, name: str) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name must be a non-empty string")
+    d = _route_dir(root, pid, rid)
+    meta = read_json(d / "meta.json")
+    meta["name"] = name.strip()
+    write_json(d / "meta.json", meta)
+    return {"id": rid, **meta}
+
+
+def delete_route(root: Path, pid: str, rid: str) -> None:
+    d = _route_dir(root, pid, rid)
+    # hide it first so a reader never sees a half-deleted route
+    (d / "meta.json").unlink()
+    shutil.rmtree(d)
+
+
+def save_plan(root: Path, pid: str, rid: str, name: str, settings: dict) -> None:
+    write_json(_route_dir(root, pid, rid) / "plans" / f"{check_name(name, 'plan name')}.json", settings)
+
+
+def load_plan(root: Path, pid: str, rid: str, name: str) -> dict:
+    p = _route_dir(root, pid, rid) / "plans" / f"{check_name(name, 'plan name')}.json"
+    if not p.is_file():
+        raise NotFound(f"no plan {name!r}")
+    return read_json(p)
+
+
+def list_plans(root: Path, pid: str, rid: str) -> list[str]:
+    d = _route_dir(root, pid, rid) / "plans"
+    return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
