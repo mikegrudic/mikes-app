@@ -1,0 +1,622 @@
+"""Even-effort pacing along a route: route profile, time allocation, splits and grade-model intervals.
+
+Effort per meter is a grade factor f(grade) (``curves.GradeCurve``), so an even-effort plan spends time in
+proportion to the cumulative effort ``E(d) = integral f dd``. A fatigue rate inflates grade-adjusted pace
+exponentially with elapsed time while keeping the total fixed.
+
+numpy and the standard library only, so the planner can also run in the browser (Pyodide).
+"""
+
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+
+EARTH_RADIUS_M = 6371000.0
+# A mile of 1/M_TO_MI m, 1e-10 longer than 1609.344 m: the constant of the original web calculator, kept so
+# plans reproduce its splits to rounding.
+M_TO_MI = 0.0006213711922
+UNIT_M = {"mi": 1.0 / M_TO_MI, "km": 1000.0}
+TARGETS = ("time", "pace", "gap")
+SPLIT_MODES = ("distance", "distance-waypoints", "waypoints")
+
+# Men's world records, (distance_mi, pace_min_per_mi), for the default target time.
+WR_ANCHORS = (
+    (3.10686, 4.0517),  # 5K: Cheptegei 12:35
+    (26.2188, 4.5990),  # Marathon: Kiptum 2:00:35
+    (50.0, 5.7672),  # 50 mi: Lawrence 4:48:21
+    (62.137, 5.8840),  # 100 km: Sorokin 6:05:35
+    (100.0, 6.5100),  # 100 mi: Sorokin ~10:51
+)
+
+WAYPOINT_RADIUS_M = 100.0  # a track point this close to a waypoint is a visit
+WAYPOINT_MERGE_M = 500.0  # visits to one waypoint closer than this along the route are one visit
+OVERLAY_GRID_S = 5.0
+OVERLAY_HALF_WINDOW_S = 30.0  # centred difference over +-30 s so 1 Hz GPS jitter does not swamp the pace
+
+
+# ---------------------------------------------------------------- profile
+
+
+@dataclass(eq=False)
+class RouteProfile:
+    distance: np.ndarray  # m, cumulative, strictly increasing
+    elevation: np.ndarray  # m, smoothed
+    grade: np.ndarray  # %
+    lat: np.ndarray
+    lon: np.ndarray
+    time_s: np.ndarray  # s since the first timed point; NaN when absent or reversed
+
+
+def haversine(lat1, lon1, lat2, lon2):
+    """Great-circle distance (m) between paired points in degrees."""
+    lat1, lon1, lat2, lon2 = (np.radians(x) for x in (lat1, lon1, lat2, lon2))
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = np.sin(dlat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_M * np.arcsin(np.sqrt(a))
+
+
+def _iir_smooth(values, step, length):
+    """Single-pole low-pass whose e-folding length is ``length`` in the units of ``step``, for uneven spacing."""
+    alpha = 1.0 - np.exp(-step / length)
+    out = np.empty_like(values)
+    out[0] = values[0]
+    for i in range(1, len(values)):
+        out[i] = alpha[i - 1] * values[i] + (1.0 - alpha[i - 1]) * out[i - 1]
+    return out
+
+
+def build_profile(track, smoothing_m=30.0, reverse=False):
+    """Distance, smoothed elevation and grade along a track. Repeated points are dropped; ``reverse`` runs the
+    route end to start (before smoothing, which is directional) and discards the times."""
+    lat, lon, elevation, time_abs = (np.asarray(a, dtype=float) for a in (track.lat, track.lon, track.ele, track.time))
+    if reverse:
+        lat = lat[::-1]
+        lon = lon[::-1]
+        elevation = elevation[::-1]
+        time_abs = np.full_like(time_abs, np.nan)
+    if len(lat) < 2:
+        raise ValueError("the track has fewer than 2 points with elevation")
+
+    segment_lengths = haversine(lat[:-1], lon[:-1], lat[1:], lon[1:])
+    keep = np.concatenate(([True], segment_lengths > 0))
+    lat, lon, elevation, time_abs = lat[keep], lon[keep], elevation[keep], time_abs[keep]
+    if len(lat) < 2:
+        raise ValueError("the track has fewer than 2 distinct points")
+    segment_lengths = haversine(lat[:-1], lon[:-1], lat[1:], lon[1:])
+    distance = np.concatenate(([0.0], np.cumsum(segment_lengths)))
+
+    if smoothing_m > 0:
+        elevation = _iir_smooth(elevation, segment_lengths, smoothing_m)
+
+    if np.any(np.isfinite(time_abs)):
+        time_s = time_abs - np.nanmin(time_abs)
+    else:
+        time_s = time_abs
+
+    grade = np.gradient(elevation, distance) * 100.0
+    return RouteProfile(distance=distance, elevation=elevation, grade=grade, lat=lat, lon=lon, time_s=time_s)
+
+
+def total_gain(profile):
+    return float(np.sum(np.maximum(0.0, np.diff(profile.elevation))))
+
+
+# ---------------------------------------------------------------- settings and result
+
+
+@dataclass(frozen=True)
+class PlanSettings:
+    """Every control of the planner.
+
+    ``target`` is the quantity the user set: ("time", s), ("pace", s/m) or ("gap", s/m, average grade-adjusted
+    pace); None takes ``Plan.default_time_s``. ``technical`` holds (start_m, end_m, fraction) ranges in the
+    distance of the route as recorded, not reversed; they move with the terrain when ``reverse`` is set.
+    ``split_pct`` (final GAP pace / initial - 1, in %) overrides ``fatigue_per_h`` when nonzero.
+    """
+
+    target: tuple[str, float] | None = None
+    fatigue_per_h: float = 0.0  # fractional GAP-pace inflation per hour, 0.05 = 5 %/h
+    split_pct: float = 0.0
+    split_unit: str = "mi"  # "mi" | "km"
+    split_mode: str = "distance"  # "distance" | "distance-waypoints" | "waypoints"
+    bias: float = 0.0  # added to the factor per % grade: > 0 eases off uphill, < 0 pushes uphill
+    technical: tuple[tuple[float, float, float], ...] = ()
+    smoothing_m: float = 30.0
+    reverse: bool = False
+    level: float = 0.68  # central probability of the grade-model intervals
+
+    def validate(self):
+        if self.target is not None:
+            kind, value = self.target
+            if kind not in TARGETS or not (np.isfinite(value) and value > 0):
+                raise ValueError(f"target must be (one of {TARGETS}, a positive number), got {self.target!r}")
+        if self.split_unit not in UNIT_M:
+            raise ValueError(f"split_unit must be 'mi' or 'km', got {self.split_unit!r}")
+        if self.split_mode not in SPLIT_MODES:
+            raise ValueError(f"split_mode must be one of {SPLIT_MODES}, got {self.split_mode!r}")
+        for start, end, frac in self.technical:
+            if end <= start:
+                raise ValueError(f"technical section {start:g}-{end:g} m: end must be after start")
+            if frac <= -1.0:
+                raise ValueError("technical section penalty must be above -100 %")
+        if not 0.0 < self.level < 1.0:
+            raise ValueError("level must be between 0 and 1")
+        if self.smoothing_m < 0:
+            raise ValueError("smoothing_m must be >= 0")
+
+
+@dataclass(eq=False)
+class Split:
+    """One row of the split table. ``kind``: "distance" (a whole unit, or the last partial one), "waypoint"
+    (a split ending at a waypoint), "finish" (the end, in waypoint mode), or "passing" (a waypoint passed in
+    distance+waypoints mode: elapsed time only)."""
+
+    kind: str
+    distance_m: float
+    name: str | None
+    elapsed_s: float
+    gain_m: float | None = None
+    duration_s: float | None = None
+    pace_s_per_m: float | None = None
+    elapsed_lo: float | None = None
+    elapsed_hi: float | None = None
+    duration_lo: float | None = None
+    duration_hi: float | None = None
+
+
+@dataclass(eq=False)
+class Steps:
+    """Per-unit averages over bins [edges_m[i], edges_m[i+1]]."""
+
+    edges_m: np.ndarray
+    factor: np.ndarray  # distance-weighted mean factor
+    pace_s_per_m: np.ndarray
+    vspeed_m_per_s: np.ndarray
+    gap_pace_s_per_m: np.ndarray  # distance-weighted mean of the per-point GAP pace
+
+
+@dataclass(eq=False)
+class Overlay:
+    """Actual pace from the GPX timestamps."""
+
+    time_s: np.ndarray  # the timed points
+    distance_m: np.ndarray
+    elevation_m: np.ndarray
+    grid_distance_m: np.ndarray  # a 5 s time grid, centred differences over +-30 s
+    pace_s_per_m: np.ndarray
+    vspeed_m_per_s: np.ndarray
+    gap_pace_s_per_m: np.ndarray
+    step_pace_s_per_m: np.ndarray  # per-unit averages on Plan.steps.edges_m
+    step_vspeed_m_per_s: np.ndarray
+    step_gap_pace_s_per_m: np.ndarray
+
+
+@dataclass(eq=False)
+class Plan:
+    profile: RouteProfile
+    settings: PlanSettings
+    target_kind: str  # which of time / pace / gap was set (time when the default was taken)
+    # per point
+    factor: np.ndarray  # grade factor after bias and technical sections
+    elapsed_s: np.ndarray
+    pace_s_per_m: np.ndarray
+    gap_pace_s_per_m: np.ndarray
+    vspeed_m_per_s: np.ndarray
+    # totals
+    distance_m: float
+    flat_m: float  # flat-equivalent distance, integral of the factor
+    gain_m: float
+    grade_min: float
+    grade_max: float
+    time_s: float
+    avg_pace_s_per_m: float
+    avg_speed_m_per_s: float
+    avg_gap_s_per_m: float
+    initial_gap_s_per_m: float
+    final_gap_s_per_m: float
+    fatigue_per_h: float  # effective, after converting split_pct
+    default_time_s: float  # GPX elapsed time, else twice world-record pace over the flat-equivalent distance
+    outside_support: float  # fraction of the distance at grades the curve has no data for
+    technical_m: list  # (start_m, end_m, fraction) as applied along this direction of travel
+    waypoint_marks: list  # (distance_m, name), sorted
+    splits: list[Split]
+    steps: Steps
+    overlay: Overlay | None
+    # grade-model intervals at settings.level; None when the curve has no draws
+    n_draws: int = 0
+    elapsed_lo: np.ndarray | None = None
+    elapsed_hi: np.ndarray | None = None
+    time_ci: tuple[float, float] | None = None
+    avg_pace_ci: tuple[float, float] | None = None
+    avg_gap_ci: tuple[float, float] | None = None
+    flat_ci: tuple[float, float] | None = None
+    elapsed_draws: np.ndarray | None = field(default=None, repr=False)  # (K, n)
+
+
+# ---------------------------------------------------------------- pieces
+
+
+def parse_technical(text, split_unit="mi"):
+    """Technical sections from lines 'start-end pct' (distances in ``split_unit``) -> [(start_m, end_m, frac)]."""
+    unit_m = UNIT_M[split_unit]
+    sections = []
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        m = re.fullmatch(r"(\d*\.?\d+)\s*-\s*(\d*\.?\d+)\s*[:,]?\s*([+-]?\d*\.?\d+)\s*%?", line)
+        if not m:
+            raise ValueError(f"line {n}: expected 'start-end percent', got {line!r}")
+        start, end, pct = (float(g) for g in m.groups())
+        if end <= start:
+            raise ValueError(f"line {n}: end must be after start")
+        if pct <= -100:
+            raise ValueError(f"line {n}: percent must be above -100")
+        sections.append((start * unit_m, end * unit_m, pct / 100.0))
+    return sections
+
+
+def _adjust(factor, grade, distance, bias, technical):
+    """Uphill/downhill bias, then technical-section multipliers."""
+    if bias != 0.0:
+        factor = np.maximum(0.01, factor + bias * grade)
+    for start, end, frac in technical:
+        inside = (distance >= start) & (distance <= end)
+        factor = np.where(inside, factor * (1.0 + frac), factor)
+    return factor
+
+
+def _effort(factor, distance):
+    """Flat-equivalent distance (m): trapezoid integral of the factor."""
+    avg_factor = 0.5 * (factor[:-1] + factor[1:])
+    return float(np.sum(avg_factor * np.diff(distance)))
+
+
+def _elapsed_minutes(factor, distance, total_time_minutes, fatigue_rate_per_hour):
+    """Elapsed minutes at each point for an even effort finishing in ``total_time_minutes``; with fatigue, GAP
+    pace grows as (1 + rate)**hours and the total is still conserved."""
+    avg_factor = 0.5 * (factor[:-1] + factor[1:])
+    segment_effort = avg_factor * np.diff(distance)
+    cumulative_effort = np.concatenate(([0.0], np.cumsum(segment_effort)))
+    g_ratio = cumulative_effort / cumulative_effort[-1]
+    if fatigue_rate_per_hour == 0.0:
+        return total_time_minutes * g_ratio
+    k = np.log1p(fatigue_rate_per_hour)
+    total_hours = total_time_minutes / 60.0
+    decay = 1.0 - np.exp(-k * total_hours)
+    return -np.log1p(-decay * g_ratio) / k * 60.0
+
+
+def effective_fatigue(fatigue_per_h, split_pct, total_time_s):
+    """Fatigue rate; a nonzero split % R overrides it with R**(1/hours) - 1, so final GAP = (1 + R) x initial."""
+    if split_pct == 0.0:
+        return fatigue_per_h
+    R = 1.0 + split_pct / 100.0
+    T_hours = total_time_s / 60.0 / 60.0
+    if R > 0 and T_hours > 0:
+        return R ** (1.0 / T_hours) - 1.0
+    return 0.0
+
+
+def world_record_pace_min_per_mi(distance_mi):
+    """Rough men's world-record pace (min/mi), piecewise linear in log-log, extrapolated past the anchors."""
+    log_ds = np.log10([a[0] for a in WR_ANCHORS])
+    log_ps = np.log10([a[1] for a in WR_ANCHORS])
+    log_d = np.log10(distance_mi)
+    if log_d < log_ds[0]:
+        slope = (log_ps[1] - log_ps[0]) / (log_ds[1] - log_ds[0])
+        log_p = log_ps[0] + slope * (log_d - log_ds[0])
+    elif log_d > log_ds[-1]:
+        slope = (log_ps[-1] - log_ps[-2]) / (log_ds[-1] - log_ds[-2])
+        log_p = log_ps[-1] + slope * (log_d - log_ds[-1])
+    else:
+        log_p = float(np.interp(log_d, log_ds, log_ps))
+    return float(10**log_p)
+
+
+def _bin_avg_dist_weighted(series, ref_distance, edges):
+    avgs = np.empty(len(edges) - 1)
+    for i, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        mask = (ref_distance > a) & (ref_distance < b)
+        d_seg = np.concatenate(([a], ref_distance[mask], [b]))
+        s_seg = np.concatenate(
+            ([np.interp(a, ref_distance, series)], series[mask], [np.interp(b, ref_distance, series)])
+        )
+        if b > a:
+            avgs[i] = 0.5 * float(np.sum((s_seg[1:] + s_seg[:-1]) * np.diff(d_seg))) / (b - a)
+        else:
+            avgs[i] = np.nan
+    return avgs
+
+
+def _bin_avg_rate(numerator, denominator, ref_distance, edges):
+    """Per-bin change of ``numerator`` over change of ``denominator``."""
+    avgs = np.empty(len(edges) - 1)
+    for i, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        n_a = np.interp(a, ref_distance, numerator)
+        n_b = np.interp(b, ref_distance, numerator)
+        d_a = np.interp(a, ref_distance, denominator)
+        d_b = np.interp(b, ref_distance, denominator)
+        avgs[i] = (n_b - n_a) / (d_b - d_a) if (d_b - d_a) != 0 else np.nan
+    return avgs
+
+
+def _in_units(x_m, split_unit):
+    return x_m * M_TO_MI if split_unit == "mi" else x_m / 1000.0
+
+
+def _unit_marks(profile, split_unit):
+    """Whole split units along the route (m), then the finish unless the route ends on (within 0.001) a unit."""
+    finish_u = _in_units(profile.distance[-1], split_unit)
+    n = int(np.floor(finish_u))
+    marks = [k * UNIT_M[split_unit] for k in range(1, n + 1)]
+    if n == 0 or finish_u - n > 1e-3:
+        marks.append(float(profile.distance[-1]))
+    return marks
+
+
+def match_waypoints(profile, waypoints):
+    """(distance_m, name) of every visit to every waypoint, sorted along the route.
+
+    Each track point belongs to its nearest waypoint only, so close waypoints (adjacent summits) do not alias;
+    a waypoint visited twice (loops, out-and-backs) gives two marks."""
+    marks = []
+    if not waypoints:
+        return marks
+    distances_to_wps = np.array([haversine(wp.lat, wp.lon, profile.lat, profile.lon) for wp in waypoints])
+    nearest_wp = np.argmin(distances_to_wps, axis=0)
+    for wi, wp in enumerate(waypoints):
+        d = distances_to_wps[wi]
+        is_visit = (nearest_wp == wi) & (d < WAYPOINT_RADIUS_M)
+        if not np.any(is_visit):
+            continue
+        transitions = np.diff(is_visit.astype(np.int8))
+        starts = np.where(transitions == 1)[0] + 1
+        ends = np.where(transitions == -1)[0] + 1
+        if is_visit[0]:
+            starts = np.concatenate(([0], starts))
+        if is_visit[-1]:
+            ends = np.concatenate((ends, [len(is_visit)]))
+        # Closest point of each run; runs whose closest points are near each other along the route are a trail
+        # kinking back across the radius, so they merge into one visit.
+        merged = []  # (index, distance to waypoint)
+        for s, e in zip(starts, ends):
+            cand_idx = s + int(np.argmin(d[s:e]))
+            cand_d = float(d[cand_idx])
+            if merged and (profile.distance[cand_idx] - profile.distance[merged[-1][0]]) < WAYPOINT_MERGE_M:
+                if cand_d < merged[-1][1]:
+                    merged[-1] = (cand_idx, cand_d)
+            else:
+                merged.append((cand_idx, cand_d))
+        marks += [(float(profile.distance[idx]), wp.name) for idx, _ in merged]
+    marks.sort(key=lambda x: x[0])
+    return marks
+
+
+def _segment_gain(distance, elevation, a, b):
+    inside = (distance > a) & (distance < b)
+    seg = np.concatenate(([np.interp(a, distance, elevation)], elevation[inside], [np.interp(b, distance, elevation)]))
+    return float(np.sum(np.maximum(0.0, np.diff(seg))))
+
+
+def _mark_times(distance, elapsed, ends):
+    """Cumulative time at each split end and each split's duration."""
+    cum, dur = [], []
+    prev = 0.0
+    for b in ends:
+        c = float(np.interp(b, distance, elapsed))
+        prev_cum = float(np.interp(prev, distance, elapsed)) if prev > 0 else 0.0
+        cum.append(c)
+        dur.append(c - prev_cum)
+        prev = b
+    return np.array(cum), np.array(dur)
+
+
+def _overlay(profile, factor, edges):
+    valid = np.isfinite(profile.time_s)
+    if not np.any(valid):
+        return None
+    t = profile.time_s[valid]
+    d = profile.distance[valid]
+    z = profile.elevation[valid]
+    if not t[-1] > t[0]:
+        return None
+    t_grid = np.arange(t[0], t[-1] + OVERLAY_GRID_S, OVERLAY_GRID_S)
+    t_lo = np.clip(t_grid - OVERLAY_HALF_WINDOW_S, t[0], t[-1])
+    t_hi = np.clip(t_grid + OVERLAY_HALF_WINDOW_S, t[0], t[-1])
+    dd = np.interp(t_hi, t, d) - np.interp(t_lo, t, d)
+    dz = np.interp(t_hi, t, z) - np.interp(t_lo, t, z)
+    dt = t_hi - t_lo
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pace = np.where(dd > 0, dt / dd, np.nan)
+        vspeed = np.where(dt > 0, dz / dt, np.nan)
+    d_grid = np.interp(t_grid, t, d)
+    gap_pace = pace / np.interp(d_grid, profile.distance, factor)
+    return Overlay(
+        time_s=t,
+        distance_m=d,
+        elevation_m=z,
+        grid_distance_m=d_grid,
+        pace_s_per_m=pace,
+        vspeed_m_per_s=vspeed,
+        gap_pace_s_per_m=gap_pace,
+        step_pace_s_per_m=_bin_avg_rate(t, d, d, edges),
+        step_vspeed_m_per_s=_bin_avg_rate(z, t, d, edges),
+        step_gap_pace_s_per_m=_bin_avg_dist_weighted(gap_pace, d_grid, edges),
+    )
+
+
+def _interval(values, level):
+    lo, hi = np.quantile(values, [(1.0 - level) / 2.0, (1.0 + level) / 2.0], axis=0)
+    return lo, hi
+
+
+# ---------------------------------------------------------------- plan
+
+
+def plan(track, curve, settings=PlanSettings(), waypoints=()):
+    """Even-effort pacing plan for ``track`` (a gpx.Track) under ``curve`` (a curves.GradeCurve).
+
+    With curve draws, every draw goes through the same allocation and the plan carries intervals:
+    with a time or pace target all draws finish together, so bands pinch at start and finish and the average
+    GAP the total requires gets the interval; with a GAP target each draw's total is gap * its own
+    flat-equivalent distance, so bands grow along the route and the finish time gets the interval."""
+    s = settings
+    s.validate()
+    profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse)
+    dist = profile.distance
+    D = float(dist[-1])
+    technical = [(D - end, D - start, frac) if s.reverse else (start, end, frac) for start, end, frac in s.technical]
+
+    def factor_of(raw):
+        return _adjust(raw, profile.grade, dist, s.bias, technical)
+
+    factor = factor_of(curve(profile.grade))
+    flat_m = _effort(factor, dist)
+
+    if np.nanmax(profile.time_s, initial=0.0) > 0:
+        default_time_s = float(np.nanmax(profile.time_s))
+    else:
+        flat_mi = flat_m * M_TO_MI
+        default_time_s = 2.0 * world_record_pace_min_per_mi(flat_mi) * flat_mi * 60.0
+
+    kind, value = s.target if s.target is not None else ("time", default_time_s)
+
+    def total_time(flat):
+        return value if kind == "time" else value * D if kind == "pace" else value * flat
+
+    def allocate(f, flat):
+        T = total_time(flat)
+        fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
+        return T, fatigue, _elapsed_minutes(f, dist, T / 60.0, fatigue) * 60.0
+
+    T, fatigue, elapsed = allocate(factor, flat_m)
+
+    pace = np.gradient(elapsed, dist)
+    vspeed = np.gradient(profile.elevation, elapsed)
+
+    T_hours = T / 3600.0
+    k_eff = np.log1p(fatigue)
+    avg_gap = T / flat_m
+    if abs(k_eff) < 1e-12 or T_hours <= 0:
+        initial_gap = avg_gap
+    else:
+        initial_gap = 3600.0 * (1.0 - np.exp(-k_eff * T_hours)) / (k_eff * flat_m)
+    final_gap = initial_gap * (1.0 + fatigue) ** T_hours
+
+    lo, hi = curve.support
+    out = ((profile.grade < lo) | (profile.grade > hi)).astype(float)
+    outside = float(np.sum(0.5 * (out[:-1] + out[1:]) * np.diff(dist)) / D)
+
+    edges = np.array([0.0] + _unit_marks(profile, s.split_unit))
+    steps = Steps(
+        edges_m=edges,
+        factor=_bin_avg_dist_weighted(factor, dist, edges),
+        pace_s_per_m=_bin_avg_rate(elapsed, dist, dist, edges),
+        vspeed_m_per_s=_bin_avg_rate(profile.elevation, elapsed, dist, edges),
+        gap_pace_s_per_m=_bin_avg_dist_weighted(pace / factor, dist, edges),
+    )
+
+    # Split rows: (kind, end_m, name), then waypoint "passing" rows that carry elapsed time only.
+    wp_marks = match_waypoints(profile, waypoints)
+    if s.split_mode == "waypoints":
+        rows = [("waypoint", d, name) for d, name in wp_marks]
+        if not rows or _in_units(D, s.split_unit) - _in_units(rows[-1][1], s.split_unit) > 1e-3:
+            rows.append(("finish", D, None))
+        passing = []
+    else:
+        rows = [("distance", d, None) for d in _unit_marks(profile, s.split_unit)]
+        passing = wp_marks if s.split_mode == "distance-waypoints" else []
+    ends = [r[1] for r in rows]
+    pass_d = np.array([d for d, _ in passing])
+
+    cum, dur = _mark_times(dist, elapsed, ends)
+    splits = []
+    prev = 0.0
+    for (row_kind, end, name), c, du in zip(rows, cum, dur):
+        seg_len = end - prev
+        splits.append(
+            Split(
+                kind=row_kind,
+                distance_m=float(end),
+                name=name,
+                elapsed_s=float(c),
+                gain_m=_segment_gain(dist, profile.elevation, prev, end),
+                duration_s=float(du),
+                pace_s_per_m=float(du / seg_len) if seg_len > 0 else None,
+            )
+        )
+        prev = end
+    pass_rows = [
+        Split(kind="passing", distance_m=d, name=name, elapsed_s=float(np.interp(d, dist, elapsed)))
+        for d, name in passing
+    ]
+
+    result = Plan(
+        profile=profile,
+        settings=s,
+        target_kind=kind,
+        factor=factor,
+        elapsed_s=elapsed,
+        pace_s_per_m=pace,
+        gap_pace_s_per_m=pace / factor,
+        vspeed_m_per_s=vspeed,
+        distance_m=D,
+        flat_m=flat_m,
+        gain_m=total_gain(profile),
+        grade_min=float(profile.grade.min()),
+        grade_max=float(profile.grade.max()),
+        time_s=T,
+        avg_pace_s_per_m=T / D,
+        avg_speed_m_per_s=D / T,
+        avg_gap_s_per_m=avg_gap,
+        initial_gap_s_per_m=float(initial_gap),
+        final_gap_s_per_m=float(final_gap),
+        fatigue_per_h=fatigue,
+        default_time_s=default_time_s,
+        outside_support=outside,
+        technical_m=technical,
+        waypoint_marks=wp_marks,
+        splits=splits,
+        steps=steps,
+        overlay=_overlay(profile, factor, edges),
+    )
+
+    draws = curve.draws_at(profile.grade)
+    if draws is not None:
+        totals, flats, el_draws, cum_draws, dur_draws = [], [], [], [], []
+        for raw in draws:
+            f = factor_of(raw)
+            flat = _effort(f, dist)
+            T_k, _, el = allocate(f, flat)
+            c, du = _mark_times(dist, el, ends)
+            totals.append(T_k)
+            flats.append(flat)
+            el_draws.append(el)
+            cum_draws.append(c)
+            dur_draws.append(du)
+        totals, flats = np.array(totals), np.array(flats)
+        el_draws = np.array(el_draws)
+        lvl = s.level
+        result.n_draws = len(draws)
+        result.elapsed_draws = el_draws
+        result.elapsed_lo, result.elapsed_hi = _interval(el_draws, lvl)
+        result.time_ci = tuple(float(x) for x in _interval(totals, lvl))
+        result.avg_pace_ci = tuple(float(x) for x in _interval(totals / D, lvl))
+        result.avg_gap_ci = tuple(float(x) for x in _interval(totals / flats, lvl))
+        result.flat_ci = tuple(float(x) for x in _interval(flats, lvl))
+        c_lo, c_hi = _interval(np.array(cum_draws), lvl)
+        d_lo, d_hi = _interval(np.array(dur_draws), lvl)
+        for i, sp in enumerate(splits):
+            sp.elapsed_lo, sp.elapsed_hi = float(c_lo[i]), float(c_hi[i])
+            sp.duration_lo, sp.duration_hi = float(d_lo[i]), float(d_hi[i])
+        if len(pass_d):
+            p_lo, p_hi = _interval(np.array([np.interp(pass_d, dist, el) for el in el_draws]), lvl)
+            for i, sp in enumerate(pass_rows):
+                sp.elapsed_lo, sp.elapsed_hi = float(p_lo[i]), float(p_hi[i])
+
+    # Passing rows sort after split rows at the same distance.
+    result.splits = sorted(splits + pass_rows, key=lambda r: r.distance_m)
+    return result
