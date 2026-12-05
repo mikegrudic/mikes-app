@@ -186,7 +186,11 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .side-col .side-tabs { flex: 1; }
 .pane, .centre { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* map and the scrolling region below the profile share the height evenly */
-.routes:not(.phone) .centre { display: grid; grid-template-rows: minmax(200px, 3fr) auto auto minmax(0, 2fr); }
+/* The column is sized by the window, never by its contents: a chart keeps its last pixel width until it is told
+   to resize, and would otherwise hold the column open over the side panel. */
+.routes:not(.phone) .centre { display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(200px, 3fr) auto auto minmax(0, 2fr); }
+.centre > * { min-width: 0; }
 .centre-lower { min-height: 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .route-list { flex: 1; min-height: 0; display: flex; }
 #route-map { min-height: 200px; }
