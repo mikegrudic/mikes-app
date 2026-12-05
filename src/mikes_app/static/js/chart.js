@@ -31,12 +31,13 @@ export function stipple(color, level = 68) {
 /*
  * chart(el, opts) draws into el and returns {u, setData, setCursor, clearSelect, resize, destroy}.
  *
- * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true}]
+ * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true, spanGaps}]
  *                data[i + 1] belongs to series[i]; data[0] is x. line: false draws nothing (band edges,
  *                whisker ends).
  * opts.bands:    [{lower, upper, level: 68 | 95, color}]  data indices of the edges; filled with a stipple.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
- * opts.x / y:    {label}; x.time for unix-second x values; y.log for a log axis; y.range [min, max].
+ * opts.x / y:    {label}; x.time for unix-second x values; y.log for a log axis; y.range [min, max];
+ *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks.
  * opts.height:   px; omitted means fill el's height.
  * opts.group:    charts with the same group share a cursor and selection.
  * opts.legend:   show uPlot's legend under the plot.
@@ -58,6 +59,7 @@ export function chart(el, opts = {}) {
       fill: s.fill,
       dash: s.dash,
       paths: s.step ? uPlot.paths.stepped({ align: s.step === 'before' ? -1 : 1 }) : undefined,
+      spanGaps: !!s.spanGaps,
       points: { show: false },
       show: true,
     });
@@ -119,6 +121,23 @@ export function chart(el, opts = {}) {
       }],
     },
   };
+
+  if (y.invert) uOpts.scales.y.dir = -1;
+  if (y.ticks) {
+    // fixed [[value, label], ...] ticks, e.g. paces labelled m:ss; on a short plot, ones that would collide are skipped
+    uOpts.axes[1].splits = (u, i, min, max) => {
+      const out = [];
+      let last = null;
+      for (const [v] of y.ticks) {
+        if (v < min || v > max) continue;
+        const pos = u.valToPos(v, 'y');
+        if (last == null || Math.abs(pos - last) >= 13) out.push(v), (last = pos);
+      }
+      return out;
+    };
+    uOpts.axes[1].values = (u, splits) => splits.map((v) => y.ticks.find((t) => t[0] === v)?.[1] ?? '');
+    uOpts.axes[1].filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
+  }
 
   const u = new uPlot(uOpts, opts.data || [[], ...series.map(() => [])], el);
 

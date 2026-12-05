@@ -257,6 +257,8 @@ function jobController(ctx, field) {
       tick();
       return () => (alive = false);
     },
+    // Look for jobs now, e.g. after a panel submitted one through its own endpoint.
+    refresh: () => poll(),
     result: (jid) => ctx.api.get(ctx.p(`/jobs/${jid}/result`)),
     stop: (jid) => ctx.api.post(ctx.p(`/jobs/${jid}/stop`)),
     kill: (jid) => ctx.api.post(ctx.p(`/jobs/${jid}/kill`)),

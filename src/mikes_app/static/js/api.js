@@ -57,6 +57,7 @@ export const api = {
   get: (path, opts) => call('GET', path, opts),
   post: (path, body = {}, opts) => call('POST', path, { ...opts, body }),
   patch: (path, body, opts) => call('PATCH', path, { ...opts, body }),
+  put: (path, body, opts) => call('PUT', path, { ...opts, body }),
   del: (path, opts) => call('DELETE', path, opts),
   // fields: {name: string | Blob | File}; sent as multipart/form-data
   upload: (path, fields, opts) => {

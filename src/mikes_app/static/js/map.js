@@ -253,8 +253,12 @@ export class RouteMap {
     this._set('network', { type: 'FeatureCollection', features: feats });
   }
 
-  // The best route so far of a search in progress: {lat, lon} or null.
+  // The best route so far of a search in progress: {lat, lon}, a list of them (pieces drawn as one), or null.
   setLiveRoute(points) {
+    if (Array.isArray(points)) {
+      const parts = points.map((p) => line(p.lat, p.lon)).filter((c) => c.length > 1);
+      return this._set('live', parts.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: parts } } : EMPTY);
+    }
     const c = points ? line(points.lat, points.lon) : [];
     this._set('live', c.length > 1 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } } : EMPTY);
   }
@@ -368,7 +372,8 @@ export class RouteMap {
 
   _liveBounds() {
     const g = this._data.live.geometry;
-    return g ? { lon: g.coordinates.map((c) => c[0]), lat: g.coordinates.map((c) => c[1]) } : null;
+    const cs = g?.type === 'MultiLineString' ? g.coordinates.flat() : g?.coordinates;
+    return cs ? { lon: cs.map((c) => c[0]), lat: cs.map((c) => c[1]) } : null;
   }
 
   resize() {
