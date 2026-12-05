@@ -6,8 +6,9 @@ window length after the first session. Each window weights whatever sessions its
 
 Each window is fitted from the previous one's parameters (newest first, multistart only at the newest), and its
 band comes from the linearized jackknife. Results are cached in ``profiles/<pid>/cache/rolling/<key>/`` with the
-key a hash of the model, the fit options, the grade window and the (activity, file size, mtime, weight) of every session with
-weight, so a repeat recomputes nothing and a new session recomputes only the windows it falls in.
+key a hash of the model, the fit options, the grade window, the speed source and the (activity, file size, mtime,
+weight) of every session with weight, so a repeat recomputes nothing and a new session recomputes only the windows
+it falls in.
 
 Events besides ``progress``: ``{"type": "window", "date", "ess", "n_sessions", "theta", "names", "derived",
 "h_typ", "cost", "bands": {"68": {...}, "95": {...}} | null, "cached"}`` per window, newest first, and finally
@@ -73,7 +74,7 @@ def bands(model, ens, ess):
 
 
 def run(ctx):
-    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid)["grade_half_m"])
+    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
     if p["window"]["kind"] == "single":
         raise ValueError("a rolling fit needs a boxcar or exponential window")
     root, pid = ctx.data_root, ctx.pid
@@ -98,6 +99,8 @@ def run(ctx):
     dates = [s.start for s in sessions]
     fps = [A.fingerprint(root, pid, s.id) for s in sessions]
     base_key = {"model": model_key(model), "fit": kw, "hourly": p["hourly"], "grade_half_m": p["grade_half_m"]}
+    if p["speed"] not in (None, F.LEGACY_SPEED):
+        base_key["speed"] = p["speed"]  # absent for the watch's speed, so caches made before the choice still hit
     cache_root = A.cache_dir(root, pid) / "rolling"
     loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
 

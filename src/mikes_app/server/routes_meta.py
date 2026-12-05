@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from mikes_app.store.profiles import (
+    SETTING_CHOICES,
     SETTING_LIMITS,
     SETTINGS,
     create_profile,
@@ -32,6 +33,7 @@ class SettingsPatch(BaseModel):
     route_smooth_m: float | None = None
     search_smooth_m: float | None = None
     grade_half_m: float | None = None
+    speed: str | None = None
 
 
 SETTING_TEXT = {
@@ -48,18 +50,30 @@ SETTING_TEXT = {
         "Half-width of the window that turns recorded altitude into grade for the running model; "
         + "a fit keeps the window it was made with.",
     ),
+    "speed": (
+        "Running speed source",
+        "Where the running model takes speed from: the watch's own speed, which lags grade by a few seconds, "
+        + "or the change in distance over ±2 s; a fit keeps the source it was made with.",
+    ),
 }
+# How each choice is named in the dialog, and in a fit's description.
+CHOICE_TEXT = {"speed": {"watch": "Watch", "distance": "Distance"}}
+SPEED_STR = {"watch": "the watch's speed", "distance": "speed from distance"}
+
+
+def field_out(k: str, default, value) -> dict:
+    """One setting as the Settings dialog draws it: a number of metres, or a choice among options."""
+    out = {"key": k, "label": SETTING_TEXT[k][0], "help": SETTING_TEXT[k][1], "default": default}
+    if k in SETTING_CHOICES:
+        names = CHOICE_TEXT[k]
+        return {**out, "kind": "choice", "options": [{"value": c, "label": names[c]} for c in SETTING_CHOICES[k]],
+                "default_str": names[default], "str": names[value]}  # fmt: skip
+    return {**out, "kind": "number", "unit": "m", "min": SETTING_LIMITS[k][0], "max": SETTING_LIMITS[k][1],
+            "default_str": f"{default:g}", "str": f"{value:g} m"}  # fmt: skip
 
 
 def settings_out(values: dict) -> dict:
-    return {
-        "settings": values,
-        "fields": [
-            {"key": k, "label": SETTING_TEXT[k][0], "help": SETTING_TEXT[k][1], "unit": "m", "default": d,
-             "min": SETTING_LIMITS[k][0], "max": SETTING_LIMITS[k][1], "str": f"{values[k]:g} m"}
-            for k, d in SETTINGS.items()
-        ],
-    }  # fmt: skip
+    return {"settings": values, "fields": [field_out(k, d, values[k]) for k, d in SETTINGS.items()]}
 
 
 def profile_out(p: dict) -> dict:

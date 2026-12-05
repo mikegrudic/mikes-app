@@ -13,6 +13,7 @@ from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_activities import activity_out, date_str, forecast_out, speed_disp
+from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
 from mikes_app.store import fits as F
@@ -48,6 +49,18 @@ PARAM_LABELS = {
     "c_cad2": "Cadence cost, quadratic",
 }
 Z = {68: 1.0, 95: 1.959964}
+
+
+def label_unit(name: str, labels: dict, builtin: dict) -> tuple[str, str]:
+    """(label, unit) of a parameter or derived quantity: the model's own ``labels``, else the app's, else the bare
+    name."""
+    v = labels.get(name) or builtin.get(name) or (name, "")
+    return (v, "") if isinstance(v, str) else (str(v[0]), str(v[1] or ""))
+
+
+def model_labels(model) -> dict:
+    """A model's optional ``labels`` attribute: {name: (label, unit)} for quantities the app has no label for."""
+    return dict(getattr(model, "labels", None) or {})
 
 
 class CurrentPut(BaseModel):
@@ -97,9 +110,31 @@ def grade_window_out(m: dict, setting: float) -> dict:
     return {"grade_half_m": g, "grade_str": f"±{g:g} m", "grade_differs": differs, "grade_note": note}
 
 
-def fit_row(m: dict, current: dict, setting: float) -> dict:
+def speed_out(m: dict, setting: str) -> dict:
+    """The speed source a run fit was made with, and whether the profile's setting has moved since."""
+    v = F.run_speed(m.get("params") or {})
+    if v is None:
+        return {"speed": None, "speed_str": "", "speed_differs": False, "speed_note": None}
+    differs = v != setting
+    note = f"made with {SPEED_STR[v]}; the setting is now {SPEED_STR[setting]}" if differs else None
+    return {"speed": v, "speed_str": SPEED_STR[v], "speed_differs": differs, "speed_note": note}
+
+
+def made_with_out(m: dict, settings: dict) -> dict:
+    """The grade window and speed source of a fit, with one mark and one note for whichever the profile's
+    settings no longer match."""
+    gw, sp = grade_window_out(m, settings["grade_half_m"]), speed_out(m, settings["speed"])
+    what = ([f"grade window {gw['grade_str']}"] if gw["grade_differs"] else []) + (
+        [sp["speed_str"]] if sp["speed_differs"] else []
+    )
+    mark = f"{' and '.join(what)}, {'settings differ' if len(what) > 1 else 'setting differs'}" if what else None
+    notes = [n for n in (gw["grade_note"], sp["speed_note"]) if n]
+    return {**gw, **sp, "settings_differ": bool(what), "settings_mark": mark, "settings_note": "; ".join(notes) or None}
+
+
+def fit_row(m: dict, current: dict, settings: dict) -> dict:
     return {
-        **grade_window_out(m, setting),
+        **made_with_out(m, settings),
         "id": m["id"],
         "name": m["name"],
         "sport": m["sport"],
@@ -128,8 +163,8 @@ def models(request: Request):
 def list_fits(pid: str, request: Request, sport: str | None = None):
     root = _root(request)
     cur = _current(root, pid)
-    g = get_settings(root, pid)["grade_half_m"]
-    return {"fits": [fit_row(m, cur, g) for m in F.list_fits(root, pid, sport)], "current": cur}
+    st = get_settings(root, pid)
+    return {"fits": [fit_row(m, cur, st) for m in F.list_fits(root, pid, sport)], "current": cur}
 
 
 @router.put("/api/p/{pid}/fits/current")
@@ -209,12 +244,14 @@ def summary(pid: str, fid: str, request: Request):
     levels = _levels(ens) if ens is not None else []
     sd = ens.draws.std(0) if ens is not None else np.full(len(fit.names), np.nan)
     lo, hi = _band(ens, ens.draws, 68) if 68 in levels else (None, None)
+    labels = model_labels(model)
     params = []
     for j, name in enumerate(fit.names):
         free = name in fit.free
+        label, unit = label_unit(name, labels, PARAM_LABELS)
         params.append({
             "name": name,
-            "label": PARAM_LABELS.get(name, ""),
+            "label": "" if label == name else label + (f" ({unit})" if unit else ""),
             "value": fit.theta[j],
             "value_str": num(fit.theta[j]),
             "sd_str": "held" if not free else num(sd[j], ".2g"),
@@ -225,7 +262,7 @@ def summary(pid: str, fid: str, request: Request):
     if fit.derived:
         der = ens.derived(model) if ens is not None and hasattr(model, "derived") else {}
         for k, v in fit.derived.items():
-            label, unit = LABELS.get(k, (k, ""))
+            label, unit = label_unit(k, labels, LABELS)
             spec = ".1f" if unit == "bpm" else ".3f"
             dl, dh = _band(ens, der[k], 68) if k in der and 68 in levels else (None, None)
             derived.append({
@@ -237,7 +274,7 @@ def summary(pid: str, fid: str, request: Request):
             })  # fmt: skip
     comp = meta.get("comparison") or []
     base = comp[0]["rms"] if comp else None
-    gw = grade_window_out(meta, get_settings(_root(request), pid)["grade_half_m"])
+    gw = made_with_out(meta, get_settings(_root(request), pid))
     comparison = [
         {
             "label": c["label"],
@@ -254,6 +291,8 @@ def summary(pid: str, fid: str, request: Request):
         {"label": "Window", "value": window_str(meta["window"], meta.get("kind", "fit"))},
         *([{"label": "Grade window", "value": gw["grade_str"] + (f" ({gw['grade_note']})" if gw["grade_note"] else "")}]
           if gw["grade_half_m"] else []),
+        *([{"label": "Running speed", "value": gw["speed_str"] + (f" ({gw['speed_note']})" if gw["speed_note"] else "")}]
+          if gw["speed"] else []),
         {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"},
         {"label": "Effective sessions", "value": f"{fit.ess:.1f}"},
         {"label": "Loss", "value": "soft-L1 (robust)" if fit.options.get("robust") else "least squares"},
@@ -317,15 +356,23 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
                 s[f"hi{level}"] = [v[1] if v else None for v in b]
             return s
 
+        try:
+            labels = model_labels(F.model_for(fit))
+        except Exception:  # a model file since removed or broken still leaves its stored windows readable
+            labels = {}
+
+        def quantity(k, builtin, digits):
+            label, unit = label_unit(k, labels, builtin)
+            return {"key": k, "label": label, "unit": unit, "format": fmt.hint("num", unit, digits(unit))}
+
         derived = [
-            {"key": k, "label": LABELS.get(k, (k, ""))[0], "unit": LABELS.get(k, (k, ""))[1],
-             "format": fmt.hint("num", LABELS.get(k, (k, ""))[1], 1 if LABELS.get(k, (k, ""))[1] == "bpm" else 3),
+            {**quantity(k, LABELS, lambda u: 1 if u == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
             for k in (wins[0]["derived"] if wins else {})
         ]  # fmt: skip
         names = wins[0]["names"] if wins else []
         params = [
-            {"key": n, "label": PARAM_LABELS.get(n, n), "unit": "", "format": fmt.hint("num", "", 4),
+            {**quantity(n, PARAM_LABELS, lambda u: 4),
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
             for j, n in enumerate(names)
         ]  # fmt: skip

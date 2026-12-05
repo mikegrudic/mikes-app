@@ -17,7 +17,7 @@ from mikes_app.jobs.kinds import rolling_fit
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.fs import read_json
-from mikes_app.store.profiles import create_profile
+from mikes_app.store.profiles import create_profile, update_settings
 
 TESTS = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("activity_fixtures", TESTS / "server" / "test_activities_api.py")
@@ -231,6 +231,7 @@ def test_real_fit_job_matches_legacy_goldens(tmp_path):
     z = np.load(gp)
     root = tmp_path
     create_profile(root, "Me", pid="me")
+    update_settings(root, "me", speed="watch")  # the legacy scripts use the watch's speed
     files = [(str(n), (LOCAL / "model_fit" / str(n)).read_bytes()) for n in z["files"]]
     out = A.add_files(root, "me", files)
     assert not out["skipped"], out["skipped"]

@@ -43,12 +43,14 @@ def activity_fit(
     power=None,
     cadence=None,
     avg_hr=True,
+    distance=None,
 ):
-    """A minimal activity FIT file: file_id, one record per t (s from start), and a session message."""
+    """A minimal activity FIT file: file_id, one record per t (s from start), and a session message. Distance is
+    the recorded speed integrated, unless given."""
     t = np.asarray(t, float)
     n = len(t)
     speed = np.zeros(n) if speed is None else np.asarray(speed, float)
-    dist = np.r_[0, np.cumsum(speed[1:] * np.diff(t))]
+    dist = np.r_[0, np.cumsum(speed[1:] * np.diff(t))] if distance is None else np.asarray(distance, float)
     t0 = int(start.timestamp()) - FIT_EPOCH_UNIX
     body = bytearray()
     d, file_id = _message(0, 0, [(0, ENUM, "B"), (1, UINT16, "H"), (2, UINT16, "H"), (4, UINT32, "I")])

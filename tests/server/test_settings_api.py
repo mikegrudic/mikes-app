@@ -38,11 +38,12 @@ def client(tmp_path, monkeypatch):
 
 def test_round_trip_and_validation(client):
     r = client.get("/api/p/me/settings").json()
-    assert r["settings"] == {"route_smooth_m": 30.0, "search_smooth_m": 50.0, "grade_half_m": 20.0}
-    assert [f["key"] for f in r["fields"]] == ["route_smooth_m", "search_smooth_m", "grade_half_m"]
-    assert all(f["unit"] == "m" and f["help"] and f["label"] for f in r["fields"])
+    lengths = {"route_smooth_m": 30.0, "search_smooth_m": 50.0, "grade_half_m": 20.0}
+    assert {k: r["settings"][k] for k in lengths} == lengths
+    assert [f["key"] for f in r["fields"]][:3] == ["route_smooth_m", "search_smooth_m", "grade_half_m"]
+    assert all(f["unit"] == "m" and f["help"] and f["label"] for f in r["fields"][:3])
     r = client.put("/api/p/me/settings", json={"search_smooth_m": 75}).json()
-    assert r["settings"] == {"route_smooth_m": 30.0, "search_smooth_m": 75.0, "grade_half_m": 20.0}
+    assert {k: r["settings"][k] for k in lengths} == {**lengths, "search_smooth_m": 75.0}
     assert client.get("/api/p/me/settings").json()["settings"]["search_smooth_m"] == 75.0
     assert client.put("/api/p/me/settings", json={"grade_half_m": 0}).status_code in (400, 422)
     assert client.put("/api/p/me/settings", json={"route_smooth_m": -1}).status_code in (400, 422)
@@ -130,7 +131,9 @@ def test_a_fit_keeps_and_uses_its_own_window(client, monkeypatch):
 
     seen = []
     real = A.load_session
-    monkeypatch.setattr(A, "load_session", lambda r, pid, aid, g=None: seen.append(g) or real(r, pid, aid, g))
+    monkeypatch.setattr(
+        A, "load_session", lambda r, pid, aid, g=None, sp=None: seen.append(g) or real(r, pid, aid, g, sp)
+    )
     assert F.session_under_fit(root, "me", fid, ids[4])["session"].grade_half_m == 35.0
     client.get(f"/api/p/me/fits/{fid}/sessions")  # per-session errors
     arrival = F.on_arrival(root, "me", [ids[4]])  # a forecast for an activity the fit has not seen

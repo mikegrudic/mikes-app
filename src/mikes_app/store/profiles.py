@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from hrmodel.sessions import SPEEDS
+
 from mikes_app.store.fs import (
     check_id,
     now_iso,
@@ -74,18 +76,20 @@ def update_profile(root: Path, pid: str, name: str | None = None, units: str | N
     return _load(d)
 
 
-# Lengths (m) a profile sets once for everything that uses them.
+# What a profile sets once for everything that uses it: lengths (m) and one choice.
 SETTINGS = {
     "route_smooth_m": 30.0,  # route elevation smoothing: the planner and the route list's gain
     "search_smooth_m": 50.0,  # vertmaxxer's smooth_m
     "grade_half_m": 20.0,  # half-width of the window turning recorded altitude into grade for the running model
+    "speed": "distance",  # the running model's speed: the watch's speed channel, or from distance (hrmodel SPEEDS)
 }
 SETTING_LIMITS = {"route_smooth_m": (0.0, 5000.0), "search_smooth_m": (0.0, 5000.0), "grade_half_m": (1.0, 1000.0)}
+SETTING_CHOICES = {"speed": SPEEDS}
 
 
 def get_settings(root: Path, pid: str) -> dict:
     saved = read_json(profile_dir(root, pid) / "profile.json").get("settings", {})
-    return {k: float(saved.get(k, v)) for k, v in SETTINGS.items()}
+    return {k: saved.get(k, v) if k in SETTING_CHOICES else float(saved.get(k, v)) for k, v in SETTINGS.items()}
 
 
 def update_settings(root: Path, pid: str, **values) -> dict:
@@ -97,6 +101,11 @@ def update_settings(root: Path, pid: str, **values) -> dict:
         if k not in SETTINGS:
             raise ValueError(f"unknown setting {k!r}")
         if v is None:
+            continue
+        if k in SETTING_CHOICES:
+            if v not in SETTING_CHOICES[k]:
+                raise ValueError(f"{k} must be one of {', '.join(SETTING_CHOICES[k])}, not {v!r}")
+            cur[k] = v
             continue
         lo, hi = SETTING_LIMITS[k]
         if not lo <= float(v) <= hi:

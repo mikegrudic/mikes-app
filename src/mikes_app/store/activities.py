@@ -222,18 +222,22 @@ def get_activity(root: Path, pid: str, aid: str) -> dict:
     raise NotFound(f"no activity {aid!r}")
 
 
-def load_session(root: Path, pid: str, aid: str, grade_half_m: float | None = None) -> S.Session:
+def load_session(
+    root: Path, pid: str, aid: str, grade_half_m: float | None = None, speed: str | None = None
+) -> S.Session:
     """The parsed, cached session, cleaned for the model of its sport. A run's grade uses the window
-    ``grade_half_m``, by default the profile's setting."""
+    ``grade_half_m`` and its speed the source ``speed``, each by default the profile's setting."""
     p = raw_path(root, pid, aid)
     summary, _ = S.decode_cached(p, session_cache(root, pid))
     sport = SPORTS.get(summary["sport"])
     if sport == "run":
-        if grade_half_m is None:
+        if grade_half_m is None or speed is None:
             from mikes_app.store.profiles import get_settings
 
-            grade_half_m = get_settings(root, pid)["grade_half_m"]
-        return S.load_run(p, session_cache(root, pid), grade_half_m=grade_half_m)
+            st = get_settings(root, pid)
+            grade_half_m = st["grade_half_m"] if grade_half_m is None else grade_half_m
+            speed = st["speed"] if speed is None else speed
+        return S.load_run(p, session_cache(root, pid), grade_half_m=grade_half_m, speed=speed)
     if sport == "ride":
         return S.load_ride(p, session_cache(root, pid))
     raise ValueError(f"activity {aid} is a {summary['sport']} activity, not a run or ride")

@@ -66,7 +66,7 @@ def fixed_curve_model(name):
 
 
 def run(ctx):
-    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid)["grade_half_m"])
+    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
     root, pid = ctx.data_root, ctx.pid
     model, kw, sessions, w, at, skipped = select(ctx, p)
     n = len(sessions)
