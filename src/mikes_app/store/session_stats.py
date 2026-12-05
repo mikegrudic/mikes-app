@@ -88,6 +88,8 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
     out = {
         "sport": sport,
         "surface": row.get("surface"),
+        "strap_frac": row.get("strap_frac"),
+        "hr_source": row.get("hr_source"),
         "moving_s": moving,
         "elapsed_s": end,
         "excluded_s": float(sum(max(0.0, min(b, end) - max(a, 0.0)) for a, b in spans)),

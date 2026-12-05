@@ -160,12 +160,13 @@ def test_run_statistics_match_the_recording(lib):
     assert abs(v["loss_m"] - sess.get_value("total_descent")) <= 2
     # the display
     assert list(rows) == ["Distance", "Moving time", "Elapsed time", "Avg pace", "Avg GAP", "Gain / loss",
-                          "HR avg / max", "Avg cadence", "Surface"]  # fmt: skip
+                          "HR avg / max", "HR source", "Avg cadence", "Surface"]  # fmt: skip
     assert rows["Distance"]["value"] == fmt.distance(dist, "imperial")
     assert rows["Moving time"]["value"] == "40:00" and rows["Elapsed time"]["value"] == "42:00"
     assert rows["Avg pace"]["value"] == fmt.pace(moving / dist, "imperial")
     assert rows["HR avg / max"]["value"].endswith(" / 178 bpm") and rows["Avg cadence"]["value"].endswith(" spm")
     assert rows["Surface"]["value"] == "road" and "30 s" in rows["Moving time"]["tip"]
+    assert rows["HR source"]["value"] == fmt.MISSING and "not recorded" in rows["HR source"]["tip"]
 
 
 def test_gap_is_the_time_average_of_best_efforts_effort(lib):

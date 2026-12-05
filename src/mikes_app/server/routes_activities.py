@@ -76,16 +76,29 @@ def bad_str(bad: list[dict]) -> str:
     return f"{len(bad)} {'stretch' if len(bad) == 1 else 'stretches'} flagged as bad data: {items}"
 
 
+def hr_source_tip(row: dict) -> str:
+    """The heart-rate source's tooltip: ``chest strap on 96 % of heart-rate records``."""
+    frac = row.get("strap_frac")
+    if row.get("sport") != "run":
+        return "Heart-rate source: not used for rides."
+    if frac is None:
+        return "Heart-rate source not recorded in the file."
+    return f"Chest strap on {100 * frac:.0f} % of heart-rate records."
+
+
 def activity_out(row: dict, units: str) -> dict:
     """Activity: the stored row plus display strings."""
     return {
         **row,
+        "hr_source_str": row.get("hr_source") or fmt.MISSING,
+        "hr_source_tip": hr_source_tip(row),
         "bad_str": bad_str(row.get("bad")),
         "date_str": date_str(row.get("start")),
         "type_str": type_str(row),
         "duration_str": fmt.duration(row.get("timer_s")),
         "distance_str": fmt.distance(row.get("distance_m"), units),
         "avg_hr_str": hr_str(row.get("avg_hr")),
+        "avg_hr_num_str": hr_str(row.get("avg_hr")).removesuffix(" bpm"),
         "flags_str": ", ".join(row.get("flags", [])),
     }
 

@@ -92,6 +92,7 @@ def run(ctx):
     dates_grid = grid_dates(p, first, grid)
     span_start = F.window_span(p["window"], F.window_end(dates_grid[-1].isoformat()))
     rows = [r for r in rows if datetime.fromisoformat(r["start"]) >= span_start]
+    strap_out = F.strap_left_out(root, pid, p, span_start, end)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
     sessions, _ = F.load_sessions(root, pid, rows, p, log=ctx.log)
     if not sessions:
@@ -195,6 +196,7 @@ def run(ctx):
             "n_windows": len(entries),
             "skipped": [],
             "bad": F.bad_used(sessions),
+            "strap_left_out": strap_out,
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:

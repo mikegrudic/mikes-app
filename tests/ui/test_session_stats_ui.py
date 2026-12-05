@@ -12,7 +12,8 @@ mu = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mu)
 fx = mu.fx
 
-RUN_ROWS = ["Distance", "Moving time", "Elapsed time", "Avg pace", "Avg GAP", "Gain / loss", "HR avg / max", "Surface"]
+RUN_ROWS = ["Distance", "Moving time", "Elapsed time", "Avg pace", "Avg GAP", "Gain / loss", "HR avg / max",
+            "HR source", "Surface"]  # fmt: skip
 RIDE_ROWS = ["Moving time", "Elapsed time", "Power avg / max", "Work", "HR avg / max", "Avg cadence"]
 
 

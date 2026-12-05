@@ -5,6 +5,8 @@
 .m-grow { flex: 1; }
 .m-table { flex: 1; min-height: 120px; display: flex; }
 .m-table .table-scroll td { white-space: nowrap; }
+/* half 98.css's cell padding, so eight columns fit the narrow column beside a scrollbar */
+.m-table table > thead > tr > *, .m-table table > tbody > tr > * { padding: 0 3px; }
 .m-libfoot { display: flex; gap: 8px; padding: 0 2px; }
 .m-libfoot .m-count { color: var(--shadow); }
 .m-checked { color: var(--navy); }

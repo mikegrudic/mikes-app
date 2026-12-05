@@ -29,7 +29,11 @@ from mikes_app.store.fs import NotFound, new_id, profile_dir, read_json, write_b
 SPORTS = {"running": "run", "cycling": "ride"}  # FIT sport -> model sport
 SURFACES = ("road", "trail")
 MIN_MINUTES = 15.0
-INDEX_VERSION = 1
+INDEX_VERSION = 2  # 2: strap_frac. A new version rebuilds every row, from the decode caches where they exist
+# Heart-rate source of a run, from the share of its HR records with a chest-strap reading (``S.strap_fraction``).
+# Runs cluster near 0 and near 1, few in between; the bounds are symmetric, so a class means 80 % from one sensor.
+STRAP_MIN = 0.8  # at or above: strap. The strap-only fit rule keeps these (hrmodel's select(min_strap_frac=))
+WRIST_MAX = 0.2  # at or below: wrist; between the two: mixed
 PARALLEL_MIN = 4  # fewer files than this decode serially; starting worker processes costs about as much
 _AID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 _lock = threading.Lock()  # the server lists and uploads from several threads; the index is read-modify-write
@@ -97,6 +101,7 @@ def _summary_row(path: Path, cache: Path) -> dict:
         "has_hr": finite("heart_rate"),
         "has_altitude": finite("enhanced_altitude"),
         "has_power": finite("power") and bool(np.nanmax(cols["power"]) > 0),
+        "strap_frac": S.strap_fraction(cols),
     }
 
 
@@ -175,6 +180,15 @@ def effective_surface(row: dict, note: dict | None = None) -> str | None:
     return "road" if row.get("sub_sport") in S.ROAD else "trail" if row.get("sub_sport") in S.RUN_ALL else None
 
 
+def hr_source(row: dict) -> str | None:
+    """The heart-rate source of a run whose file records it, "strap", "wrist" or "mixed"; None otherwise, and for
+    rides (a trainer app's files do not record it)."""
+    frac = row.get("strap_frac")
+    if SPORTS.get(row.get("fit_sport")) != "run" or frac is None:
+        return None
+    return "strap" if frac >= STRAP_MIN else "wrist" if frac <= WRIST_MAX else "mixed"
+
+
 def flags(row: dict) -> list[str]:
     """Why an activity would be left out of a fit by the selection rules (exclusion aside)."""
     if row.get("error"):
@@ -196,7 +210,8 @@ def flags(row: dict) -> list[str]:
 
 def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict]:
     """One row per activity, newest first: id, start (ISO), sport ("run" | "ride" | None), fit_sport, sub_sport,
-    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, surface, flags, exclude, reason, bad."""
+    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, strap_frac, hr_source, surface, flags, exclude,
+    reason, bad."""
     notes = read_annotations(root, pid)
     out = []
     for row in _refresh_index(root, pid).values():
@@ -205,6 +220,7 @@ def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict
             **row,
             "sport": SPORTS.get(row.get("fit_sport")),
             "surface": effective_surface(row, note),
+            "hr_source": hr_source(row),
             "surface_override": note.get("surface"),
             "flags": flags(row),
             "exclude": bool(note.get("exclude")),
@@ -335,9 +351,11 @@ def drop_bad(s: S.Session, sp) -> S.Session:
 # --- selection ----------------------------------------------------------------------------------------------
 
 
-def eligible(rows: list[dict], sport: str, surface: str = "road") -> list[dict]:
+def eligible(rows: list[dict], sport: str, surface: str = "road", strap_only: bool = False) -> list[dict]:
     """Rows the selection rules of the fit scripts admit, minus excluded ones, oldest first. Runs need HR,
-    altitude, 15 minutes and the surface ("road" | "trail" | "both"); rides need HR, power and 15 minutes."""
+    altitude, 15 minutes and the surface ("road" | "trail" | "both"), and with ``strap_only`` the chest strap on
+    at least STRAP_MIN of their HR records (unknown source left out, as hrmodel's select(min_strap_frac=) does);
+    rides need HR, power and 15 minutes."""
     want = {"road": ("road",), "trail": ("trail",), "both": SURFACES}[surface] if sport == "run" else None
     out = []
     for r in rows:
@@ -346,6 +364,8 @@ def eligible(rows: list[dict], sport: str, surface: str = "road") -> list[dict]:
         if not r["has_hr"] or r["timer_s"] < 60 * MIN_MINUTES:
             continue
         if sport == "run" and (not r["has_altitude"] or r["surface"] not in want):
+            continue
+        if sport == "run" and strap_only and hr_source(r) != "strap":
             continue
         if sport == "ride" and not r["has_power"]:
             continue

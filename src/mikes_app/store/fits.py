@@ -7,7 +7,8 @@ One directory per fit, ``fits/<fid>/``:
                       with the grade window ``grade_half_m`` and speed source ``speed`` its runs were loaded
                       with), n_sessions, estimator, comparison, bad ({aid: [[from, to], ...]}, the stretches
                       flagged as bad data or detected (``A.detect``) that the fit left out; absent in fits made
-                      before flags existed); written last, so a directory without it is incomplete
+                      before flags existed), strap_left_out (ids of the runs the strap-only rule left out; absent
+                      in older fits); written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
@@ -45,6 +46,7 @@ BUILTIN_NAMES = ("run_gap", "ride_power")
 F_SCALE = 4.0  # bpm, soft-L1 scale of the robust loss
 STRIDE = 5
 LEGACY_SPEED = "watch"  # the speed source of run fits stored before fits recorded theirs
+STRAP_ONLY_DEFAULT = False  # run fits: only runs with chest-strap HR (``A.STRAP_MIN``), unless the request says
 _MODEL_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.py")
 _lock = threading.Lock()
 
@@ -203,7 +205,8 @@ def model_for(fit: Fit) -> HRModel:
 def normalize(params: dict, settings: dict | None = None) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
     {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
-    name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults)."""
+    name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), and
+    strap_only (runs chosen by the selection rules, not by ids; else always false)."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -238,6 +241,9 @@ def normalize(params: dict, settings: dict | None = None) -> dict:
     n_boot = int(p.get("n_boot", 200))
     if not 0 <= n_boot <= 2000:
         raise ValueError("n_boot must be between 0 and 2000")
+    strap_only = p.get("strap_only", STRAP_ONLY_DEFAULT)
+    if strap_only is not True and strap_only is not False:
+        raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     return {
         "sport": sport,
         "model": p.get("model") or "builtin",
@@ -257,6 +263,8 @@ def normalize(params: dict, settings: dict | None = None) -> dict:
         "name": (p.get("name") or "").strip() or None,
         "grade_half_m": float(p.get("grade_half_m") or st["grade_half_m"]) if sport == "run" else None,
         "speed": speed if sport == "run" else None,
+        # a selection rule: ticked activities are fitted whatever their source, as whatever their surface
+        "strap_only": strap_only and sport == "run" and not ids,
     }
 
 
@@ -319,9 +327,18 @@ def candidate_rows(root: Path, pid: str, params: dict, since: datetime | None, a
         if wrong:
             raise ValueError(f"activities {wrong} are not {params['sport']}s")
         return sorted(out, key=lambda r: r["start"] or "")
-    out = A.eligible(rows, params["sport"], params["surface"] or "both")
+    out = A.eligible(rows, params["sport"], params["surface"] or "both", params.get("strap_only", False))
     lo = since.timestamp() if since else -np.inf
     return [r for r in out if lo <= datetime.fromisoformat(r["start"]).timestamp() < at.timestamp()]
+
+
+def strap_left_out(root: Path, pid: str, params: dict, since: datetime | None, at: datetime) -> list[str]:
+    """Ids of the runs the strap-only rule leaves out of a request's selection (wrist, mixed or unknown source)."""
+    if not params.get("strap_only"):
+        return []
+    kept = {r["id"] for r in candidate_rows(root, pid, params, since, at)}
+    every = candidate_rows(root, pid, {**params, "strap_only": False}, since, at)
+    return [r["id"] for r in every if r["id"] not in kept]
 
 
 def grade_window(params: dict) -> float | None:
@@ -592,6 +609,8 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
             fid = meta["id"]
             if r["sport"] == "run" and meta["params"]["surface"] not in ("both", r["surface"]):
                 continue
+            if meta["params"].get("strap_only") and r["hr_source"] != "strap":
+                continue
             when = datetime.fromisoformat(r["start"])
             if newest is not None and when <= newest:
                 continue  # not after the fit's data, so its baseline trend would be hindsight, not a forecast
@@ -641,6 +660,7 @@ def refit_request(meta: dict) -> dict:
     jackknife band instead of the bootstrap."""
     p = json.loads(json.dumps(meta["params"]))
     p["window"]["until"] = None
+    p.setdefault("strap_only", False)  # fits from before the rule existed used every run
     # a refit is a new fit, so it takes the profile's grade window and speed source of the day
     p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None, speed=None)
     return p

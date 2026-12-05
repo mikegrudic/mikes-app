@@ -108,8 +108,9 @@ export async function mount(el, ctx) {
       { key: 'cb', title: '', width: '22px', render: box },
       { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}` },
       { key: 'type_str', title: 'Type', width: '64px' },
-      { key: 'duration_str', title: 'Time', align: 'right', width: '52px' },
-      { key: 'avg_hr_str', title: 'HR', align: 'right', width: '52px' },
+      { key: 'duration_str', title: 'Time', align: 'right', width: '42px' },
+      { key: 'avg_hr_num_str', title: 'HR', align: 'right', width: '28px', tip: (a) => a.avg_hr_str }, // bpm in the tooltip, for room
+      { key: 'hr_source_str', title: 'Src', width: '36px', tip: (a) => a.hr_source_tip }, // strap / wrist / mixed
       { key: 'bad', title: '', width: '14px', render: badMark, tip: (a) => a.bad_str },
       { key: 'mark', title: '!', width: '16px', render: mark, tip: why },
     ];
@@ -172,6 +173,12 @@ export async function mount(el, ctx) {
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
   const jobLine = h('div', { class: 'm-jobline' });
+  // runs only; until ticked or unticked here, the server's default
+  let strapDefault = false;
+  const strapOn = () => st.strap_only ?? strapDefault;
+  const strapBox = check('strap_only', 'Chest strap only');
+  strapBox.title = 'Fit only runs whose heart rate is from the chest strap (“strap” in the Src column); the others are still scored '
+    + 'out-of-sample. A selection rule: ticked activities are fitted whatever their source.';
   const fitBtn = button('Fit', () => startFit('fit'), { class: 'default' });
   const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
   const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
@@ -180,13 +187,14 @@ export async function mount(el, ctx) {
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
     h('div', { class: 'm-row' }, lab('From'), fromIn),
     h('div', { class: 'm-row' }, lab('Through'), untilIn, h('label', {}, 'Bootstrap'), bootIn),
-    h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage')),
+    h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage'), strapBox),
     h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, 'every'), stepIn, h('label', {}, 'days')),
     jobLine);
 
   function syncForm() {
     runOpts.hidden = st.sport !== 'run';
     rideOpts.hidden = st.sport !== 'ride';
+    strapBox.hidden = st.sport !== 'run';
     const single = st.kind === 'single';
     daysIn.disabled = single;
     daysLabel.textContent = st.kind === 'exp' ? 'days (τ)' : 'days';
@@ -203,7 +211,7 @@ export async function mount(el, ctx) {
       ids: checked.size ? [...checked] : null,
       surface: st.surface,
       window: { kind: st.kind, days: num(st.days), until: st.until || null, from: st.from || null },
-      robust: st.robust, hourly: st.hourly, slow: st.slow,
+      robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
       cad_form: st.cad_form, threshold: st.threshold,
       n_boot: num(st.n_boot) ?? 200,
     };
@@ -256,8 +264,8 @@ export async function mount(el, ctx) {
     if (selectId) fitId = selectId;
     if (!fits.some((f) => f.id === fitId)) fitId = current[st.sport] || fits.find((f) => f.sport === st.sport)?.id || fits[0]?.id || null;
     // a fit made with another grade window or speed source than the profile's settings says so
-    clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id, title: f.settings_note || '', class: f.settings_differ ? 'm-settings-differ' : null },
-      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})${f.settings_mark ? ` · ${f.settings_mark}` : ''}`))
+    clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id, title: [f.strap_note, f.settings_note].filter(Boolean).join('\n'), class: f.settings_differ ? 'm-settings-differ' : null },
+      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})${f.strap_only ? ` · ${f.strap_str}` : ''}${f.settings_mark ? ` · ${f.settings_mark}` : ''}`))
       : h('option', { value: '' }, 'No fits yet: press Fit'));
     pickFit(fitId);
     currentBtn.disabled = deleteBtn.disabled = !fitId;
@@ -1049,7 +1057,9 @@ export async function mount(el, ctx) {
   // ---- start -----------------------------------------------------------------------------------------
   syncForm();
   noteChecked();
-  const models = (await ctx.api.get('/models')).models;
+  const { models, strap_only_default: strapDefaultIn } = await ctx.api.get('/models');
+  strapDefault = !!strapDefaultIn;
+  strapBox.querySelector('input').checked = strapOn();
   clear(modelSel, models.map((m) => h('option', { value: m.id, disabled: m.problems.length > 0, title: m.problems.join('\n') }, m.name)));
   modelSel.value = models.some((m) => m.id === st.model && !m.problems.length) ? st.model : 'builtin';
   await refreshActivities();

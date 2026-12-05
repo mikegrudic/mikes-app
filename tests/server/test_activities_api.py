@@ -44,9 +44,12 @@ def activity_fit(
     cadence=None,
     avg_hr=True,
     distance=None,
+    strap=None,
+    wrist=None,
 ):
     """A minimal activity FIT file: file_id, one record per t (s from start), and a session message. Distance is
-    the recorded speed integrated, unless given."""
+    the recorded speed integrated, unless given. strap and wrist are Garmin's per-record chest-strap and wrist heart
+    rates (undocumented fields 144 and 136; NaN where not recorded), absent unless given."""
     t = np.asarray(t, float)
     n = len(t)
     speed = np.zeros(n) if speed is None else np.asarray(speed, float)
@@ -60,6 +63,8 @@ def activity_fit(
         fields.append((78, UINT32, "I"))
     if power is not None:
         fields += [(7, UINT16, "H"), (4, UINT8, "B")]
+    extra = [(num, np.asarray(x, float)) for num, x in ((144, strap), (136, wrist)) if x is not None]
+    fields += [(num, UINT8, "B") for num, _ in extra]
     d, record = _message(1, 20, fields)
     body += d
     for i in range(n):
@@ -68,6 +73,7 @@ def activity_fit(
             vals.append(_u(altitude[i], 5, 500))
         if power is not None:
             vals += [_u(power[i], bad=0xFFFF), _u(cadence[i], bad=0xFF)]
+        vals += [_u(x[i], bad=0xFF) for _, x in extra]
         body += record(*vals)
     d, session = _message(
         2,
@@ -92,9 +98,13 @@ def activity_fit(
     return out + struct.pack("<H", _crc(out))
 
 
-def synth_run(seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_sport="generic", corrupt=None):
+def synth_run(
+    seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_sport="generic", corrupt=None, strap_frac=None
+):
     """FIT bytes of a run whose HR follows the running model at theta with baseline h, over rolling hills.
-    corrupt(t, hr, v) -> (hr, v) spoils the recording after the model has made the HR (a strap or GPS fault)."""
+    corrupt(t, hr, v) -> (hr, v) spoils the recording after the model has made the HR (a strap or GPS fault).
+    strap_frac records the HR source: the strap's reading on that share of the records (the first ones), the
+    wrist's on all; None records neither."""
     rng = np.random.default_rng(seed)
     t = np.arange(0, minutes * 60, step)
     ph = rng.uniform(0, 2 * np.pi)
@@ -108,7 +118,11 @@ def synth_run(seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_s
     hr[0] = 115.0
     if corrupt is not None:
         hr, v = corrupt(t, hr.copy(), v.copy())
-    return activity_fit(t, hr, start=start, sport="running", sub_sport=sub_sport, speed=v, altitude=alt)
+    src = {}
+    if strap_frac is not None:
+        n_strap = round(strap_frac * len(t))
+        src = {"wrist": hr, "strap": np.where(np.arange(len(t)) < n_strap, hr, np.nan)} if n_strap else {"wrist": hr}
+    return activity_fit(t, hr, start=start, sport="running", sub_sport=sub_sport, speed=v, altitude=alt, **src)
 
 
 def synth_ride(seed, start, minutes=20, h=90.0):

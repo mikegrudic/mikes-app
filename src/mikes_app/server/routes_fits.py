@@ -19,6 +19,7 @@ from mikes_app.server.routes_activities import (
     bad_str,
     date_str,
     forecast_out,
+    hr_source_tip,
     hr_str,
     speed_disp,
 )
@@ -142,9 +143,23 @@ def made_with_out(m: dict, settings: dict) -> dict:
     return {**gw, **sp, "settings_differ": bool(what), "settings_mark": mark, "settings_note": "; ".join(notes) or None}
 
 
+STRAP_ONLY_STR = "chest strap only"
+
+
+def strap_out(m: dict) -> dict:
+    """Whether a fit kept only runs with chest-strap heart rate, and what that left out."""
+    if not (m.get("params") or {}).get("strap_only"):
+        return {"strap_only": False, "strap_str": "", "strap_note": None}
+    n = len(m.get("strap_left_out") or [])
+    note = (f"Only runs with the chest strap on at least {100 * A.STRAP_MIN:.0f} % of heart-rate records; "
+            f"{n} {'run' if n == 1 else 'runs'} in the window left out (wrist, mixed or unknown source).")  # fmt: skip
+    return {"strap_only": True, "strap_str": STRAP_ONLY_STR, "strap_note": note}
+
+
 def fit_row(m: dict, current: dict, settings: dict) -> dict:
     return {
         **made_with_out(m, settings),
+        **strap_out(m),
         "id": m["id"],
         "name": m["name"],
         "sport": m["sport"],
@@ -166,7 +181,8 @@ def _current(root, pid):
 
 @router.get("/api/models")
 def models(request: Request):
-    return {"models": F.list_models(_root(request))}
+    """The models a fit can use, and the fit form's defaults that the server owns."""
+    return {"models": F.list_models(_root(request)), "strap_only_default": F.STRAP_ONLY_DEFAULT}
 
 
 @router.get("/api/p/{pid}/fits")
@@ -303,6 +319,8 @@ def summary(pid: str, fid: str, request: Request):
           if gw["grade_half_m"] else []),
         *([{"label": "Running speed", "value": gw["speed_str"] + (f" ({gw['speed_note']})" if gw["speed_note"] else "")}]
           if gw["speed"] else []),
+        *([{"label": "Heart rate", "value": strap_out(meta)["strap_note"] or "any source"}]
+          if meta["sport"] == "run" else []),
         {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"},
         {"label": "Effective sessions", "value": f"{fit.ess:.1f}"},
         {"label": "Loss", "value": "soft-L1 (robust)" if fit.options.get("robust") else "least squares"},
@@ -678,6 +696,11 @@ def stats_rows(st: dict, units: str) -> list[dict]:
             rows.append({"label": "Avg speed", "value": num(float(sp), ".1f", unit), "tip": "Distance ÷ moving time."})
     rows.append({"label": "HR avg / max", "value": pair(hr_str(st["hr_avg"]), hr_str(st["hr_max"])),
                  "tip": "Time-average over the moving time; the highest record."})  # fmt: skip
+    if st["sport"] == "run":
+        src = {"sport": "run", "strap_frac": st["strap_frac"]}
+        rows.append({"label": "HR source", "value": st["hr_source"] or fmt.MISSING, "tip": hr_source_tip(src)
+                     + f" Strap at or above {100 * A.STRAP_MIN:.0f} %, wrist at or below {100 * A.WRIST_MAX:.0f} %,"
+                     " mixed between; over the whole file."})  # fmt: skip
     if st["cadence"] is not None or st["sport"] == "ride":
         unit = "spm" if st["sport"] == "run" else "rpm"
         rows.append({"label": "Avg cadence", "value": num(st["cadence"], ".0f", unit),

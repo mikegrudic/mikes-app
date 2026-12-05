@@ -5,12 +5,17 @@ The compute runs in a Python process on your own machine; the browser tab is its
 
 - **Routes**: a map and linked elevation profile shared by two panels. **Pacing Plan** paces a route (target time,
   GAP or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when
-  the curve carries uncertainty. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches
-  for the route with the most climbing, drawn live, and puts the result in the route list; its pacing plan starts
-  as the search scored it (the search's elevation, its road and trail curves, and the GAP or pace of a time budget).
+  the curve carries uncertainty. Its up/down bias shifts effort between climbs and descents without changing the
+  grade model: GAP figures stay unbiased, so the bias shows as slower or faster GAP on the climbs than on the
+  descents. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for the route
+  with the most climbing, drawn live, and puts the result in the route list; its pacing plan starts as the search
+  scored it (the search's elevation, its road and trail curves, and the GAP or pace of a time budget).
 - **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
   error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the
-  planner and the route finder. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
+  planner and the route finder. The library's **Src** column gives each run's heart-rate source: strap (the chest
+  strap on at least 80 % of its heart-rate records), wrist (at most 20 %) or mixed, or a dash when the file does
+  not say (rides); a session's statistics repeat it. **Chest strap only** fits strap runs alone; the others are still scored out-of-sample, and the
+  fit records the rule and how many runs it left out. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
   to flag as bad data (a strap dropout, a GPS spike); flagged stretches are hatched, listed beside the plots and
   kept with the activity, and every fit made afterwards leaves them out, restarting the modeled heart rate at the
   measured value after each. A fit records the stretches it left out; a session whose flags have changed since is

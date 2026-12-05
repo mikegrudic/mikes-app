@@ -5,7 +5,8 @@ in the data root's models/), ids (explicit activity ids, or null for the selecti
 trail | both, runs), window {kind: single | boxcar | exp, days, until: "YYYY-MM-DD" (inclusive, default
 today), from: "YYYY-MM-DD" (no session before it is eligible; default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
 n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava, Garmin and flat
-curves too; runs), workers, start_from (a fit id to warm-start from, single start), name.
+curves too; runs), workers, start_from (a fit id to warm-start from, single start), name, strap_only (runs: only
+those with chest-strap HR; meta.json lists the runs it left out as ``strap_left_out``).
 
 Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
 finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.
@@ -40,12 +41,13 @@ def window_label(p, until):
 
 def select(ctx, p):
     """Model, fit options, the sessions with positive weight and their weights, the window's end, the sessions
-    skipped, and the flagged stretches the sessions were loaded without."""
+    skipped, the flagged stretches the sessions were loaded without, and the runs the strap-only rule left out."""
     root, pid = ctx.data_root, ctx.pid
     model = F.build_model(root, p)
     kw = F.fit_kwargs(model, p)
     at = F.window_end(p["window"]["until"])
-    rows = F.candidate_rows(root, pid, p, F.eligible_since(p["window"], at), at)
+    since = F.eligible_since(p["window"], at)
+    rows = F.candidate_rows(root, pid, p, since, at)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
     sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log)
     w = F.window_weights([s.start for s in sessions], p["window"], at) if sessions else np.zeros(0)
@@ -53,7 +55,7 @@ def select(ctx, p):
     w = w[w > 0]
     if len(sessions) < 2:
         raise ValueError(f"{len(sessions)} session(s) in the window; a fit needs at least two")
-    return model, kw, sessions, w, at, skipped, F.bad_used(sessions)
+    return model, kw, sessions, w, at, skipped, F.bad_used(sessions), F.strap_left_out(root, pid, p, since, at)
 
 
 def cv_summary(err):
@@ -69,7 +71,7 @@ def fixed_curve_model(name):
 def run(ctx):
     p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
     root, pid = ctx.data_root, ctx.pid
-    model, kw, sessions, w, at, skipped, bad = select(ctx, p)
+    model, kw, sessions, w, at, skipped, bad, strap_out = select(ctx, p)
     n = len(sessions)
     until = (at - timedelta(days=1)).date().isoformat()
     ctx.log(f"{n} sessions, model {model.name} v{model.version}, {p['window']}")
@@ -152,6 +154,7 @@ def run(ctx):
             "n_draws": len(ens.draws),
             "skipped": [{"id": a, "reason": r} for a, r in skipped],
             "bad": bad,
+            "strap_left_out": strap_out,
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:
