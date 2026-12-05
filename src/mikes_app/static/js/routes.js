@@ -156,9 +156,12 @@ export async function mount(el, ctx) {
     ], routes, {
       onSelect: (rt) => select(rt.id),
       onActivate: () => rename(),
+      onDelete: () => remove(),
       empty: 'No routes yet. Use Import… to add a GPX file.',
     });
+    const hadKeys = listBox.contains(document.activeElement);
     clear(listBox, table.el);
+    if (hadKeys) table.focus();
     ctx.bus.emit('route-list-changed', { routes });
     const want = selectId !== undefined ? selectId : current?.id ?? remembered();
     if (want && routes.some((rt) => rt.id === want)) await select(want);
@@ -233,6 +236,7 @@ export async function mount(el, ctx) {
     const next = routes[i + 1] || routes[i - 1];
     current = null;
     await refresh(next ? next.id : null);
+    table.focus(); // the confirmation took the keyboard; give it back so the next key acts on the list
   }
 
   // ---- shared with the Plan and Vertmaxxer panels ----

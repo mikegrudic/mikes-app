@@ -164,7 +164,7 @@ function lookupRef(schema, ref) {
 
 // columns: [{key, title, align, render(row) -> string | Node}]. Returns {el, select(key)}; rows are keyed by
 // row[keyField]. Arrow keys move the selection when the table has focus.
-export function renderTable(columns, rows, { key = 'id', selected = null, onSelect, onActivate, empty = '' } = {}) {
+export function renderTable(columns, rows, { key = 'id', selected = null, onSelect, onActivate, onDelete, empty = '' } = {}) {
   const trs = new Map();
   const body = h('tbody');
   for (const row of rows) {
@@ -191,6 +191,17 @@ export function renderTable(columns, rows, { key = 'id', selected = null, onSele
     if (fire && onSelect) onSelect(row);
   }
   table.addEventListener('keydown', (ev) => {
+    const row = current != null ? trs.get(current)[1] : null;
+    if (row && onDelete && (ev.key === 'Delete' || ev.key === 'Backspace')) {
+      ev.preventDefault();
+      onDelete(row);
+      return;
+    }
+    if (row && onActivate && ev.key === 'Enter') {
+      ev.preventDefault();
+      onActivate(row);
+      return;
+    }
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
     ev.preventDefault();
     const keys = [...trs.keys()];
@@ -199,7 +210,7 @@ export function renderTable(columns, rows, { key = 'id', selected = null, onSele
     if (keys.length) pick(keys[j], true);
   });
   if (selected != null) pick(selected, false);
-  return { el: h('div', { class: 'sunken-panel table-scroll' }, table), select: (k) => pick(k, false) };
+  return { el: h('div', { class: 'sunken-panel table-scroll' }, table), select: (k) => pick(k, false), focus: () => table.focus() };
 }
 
 // ---- tabs ----------------------------------------------------------------
