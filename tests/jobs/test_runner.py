@@ -213,3 +213,10 @@ def test_submit_never_imports_the_kind_module(runner):
     jid = runner.submit("me", "fake", {"steps": 1, "interval": 0.01})
     wait_for(lambda: status(runner, jid) == "done", what="job done")
     assert "mikes_app.jobs.kinds.fake" not in sys.modules
+
+
+def test_a_job_error_is_reported_verbatim(runner):
+    msg = "No feasible route found: try more miles or another shape"
+    jid = runner.submit("me", "fake", {"user_error": msg})
+    wait_for(lambda: status(runner, jid) == "failed", what="failed")
+    assert runner.get("me", jid)["error"] == msg

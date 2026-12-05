@@ -11,6 +11,7 @@ import time
 import traceback
 from pathlib import Path
 
+from mikes_app.jobs import JobError
 from mikes_app.server.jsonutil import dumps
 from mikes_app.store.fs import now_iso, read_json, write_json
 
@@ -69,7 +70,7 @@ def main(job_dir: str) -> int:
     except BaseException as e:
         traceback.print_exc()
         sys.stdout.flush()
-        msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        msg = str(e) if isinstance(e, JobError) else f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
         ctx._save(status="failed", error=msg, finished=now_iso())
         return 1
     write_json(ctx.job_dir / "result.json", result)

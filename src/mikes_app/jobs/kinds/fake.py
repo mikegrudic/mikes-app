@@ -1,4 +1,5 @@
-"""Test and UI job: ``steps`` progress events ``interval`` seconds apart; raises at step ``fail_at``.
+"""Test and UI job: ``steps`` progress events ``interval`` seconds apart; raises at step ``fail_at``,
+or at once with the user-facing message ``user_error``.
 
 ``spawn_child: true`` starts a long ``sleep`` subprocess first (reported in a ``child`` event) so tests can check
 that killing a job also kills its children.
@@ -7,12 +8,16 @@ that killing a job also kills its children.
 import subprocess
 import time
 
+from mikes_app.jobs import JobError
+
 
 def run(ctx):
     p = ctx.params
     steps = int(p.get("steps", 10))
     interval = float(p.get("interval", 0.2))
     fail_at = p.get("fail_at")
+    if p.get("user_error"):
+        raise JobError(p["user_error"])
     child = None
     if p.get("spawn_child"):
         child = subprocess.Popen(["sleep", "600"])
