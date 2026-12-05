@@ -19,8 +19,8 @@ import json
 from datetime import date, datetime, timedelta
 
 import numpy as np
+from hrmodel.fit import Fit, baselines, fit, grade_curve_table, jackknife, kernel_weights
 
-from mikes_app.core.fit import Fit, baselines, fit, grade_curve_table, jackknife, kernel_weights
 from mikes_app.jobs.kinds.fit import window_label
 from mikes_app.server.jsonutil import to_jsonable
 from mikes_app.store import activities as A

@@ -2,13 +2,13 @@
 
 One directory per fit, ``fits/<fid>/``:
 
-- ``result.json``, ``samples.npz``  written by ``core.fit.Fit.save``
+- ``result.json``, ``samples.npz``  written by ``hrmodel.fit.Fit.save``
 - ``meta.json``       id, sport, created, name, window, surface, heldout_rms, model, params (the job's request),
                       n_sessions, estimator, comparison; written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
-- ``curve.npz``       ``core.fit.grade_curve_table`` output, for models with a grade factor
+- ``curve.npz``       ``hrmodel.fit.grade_curve_table`` output, for models with a grade factor
 - ``rolling.json``    rolling fits only: one entry per window
 - ``perf.json``       cache of per-session errors under this fit (deletable)
 
@@ -26,10 +26,10 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+from hrmodel.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
+from hrmodel.models import CAD_FORMS, HRModel, RidePowerModel, RunGapModel, check_model, load_model
+from hrmodel.sessions import split_segments
 
-from mikes_app.core.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
-from mikes_app.core.models import CAD_FORMS, HRModel, RidePowerModel, RunGapModel, check_model, load_model
-from mikes_app.core.sessions import split_segments
 from mikes_app.store import activities as A
 from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
 

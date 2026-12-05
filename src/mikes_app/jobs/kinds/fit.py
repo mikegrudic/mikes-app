@@ -15,10 +15,10 @@ import os
 from datetime import timedelta
 
 import numpy as np
+from hrmodel.fit import bootstrap, cross_validate, fit, grade_curve_table, jackknife
+from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
-from mikes_app.core.fit import bootstrap, cross_validate, fit, grade_curve_table, jackknife
-from mikes_app.core.models import RunGapModel
 from mikes_app.store import fits as F
 
 MIN_DRAWS = 10  # a stopped bootstrap with fewer replicates falls back to the jackknife

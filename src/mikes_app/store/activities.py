@@ -5,7 +5,7 @@
 - ``garmin.json``             {"use_default_key": bool}
 
 Derived and deletable, under ``profiles/<pid>/cache/``: ``sessions/<aid>_ACTIVITY.npz`` (decoded records, see
-``core.sessions.decode_cached``) and ``activities.json`` (one summary row per raw file, valid while the file's
+``hrmodel.sessions.decode_cached``) and ``activities.json`` (one summary row per raw file, valid while the file's
 size and mtime are unchanged).
 """
 
@@ -17,8 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
+from hrmodel import sessions as S
 
-from mikes_app.core import sessions as S
 from mikes_app.store.fs import NotFound, new_id, profile_dir, read_json, write_bytes, write_json
 
 SPORTS = {"running": "run", "cycling": "ride"}  # FIT sport -> model sport

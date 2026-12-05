@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import numpy as np
+from hrmodel.sessions import make_session, to_days
 from scipy.special import ndtr
 
-from .sessions import make_session, to_days
 from .trend import fit_trend
 from .workouts import Settings, flatten
 

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from hrmodel.fit import bootstrap, fit
+from hrmodel.models import RunGapModel
 
-from mikes_app.core.fit import bootstrap, fit
-from mikes_app.core.models import RunGapModel
 from mikes_app.jobs.kinds import fit as fit_kind
 from mikes_app.jobs.kinds import rolling_fit
 from mikes_app.store import activities as A

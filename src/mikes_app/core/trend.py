@@ -9,9 +9,8 @@ exponential average, which is how a bandwidth tau maps onto q / s2.
 from dataclasses import dataclass
 
 import numpy as np
+from hrmodel.sessions import to_days
 from scipy.optimize import minimize_scalar
-
-from .sessions import to_days
 
 
 def _filter(t, y, lam):

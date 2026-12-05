@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from hrmodel.fit import fit, jackknife
+from hrmodel.models import RunGapModel
+from hrmodel.sessions import make_session
 
-from mikes_app.core.fit import fit, jackknife
-from mikes_app.core.models import RunGapModel
-from mikes_app.core.sessions import make_session
 from mikes_app.server.app import create_app
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile

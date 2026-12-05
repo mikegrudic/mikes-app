@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from hrmodel.fit import Ensemble, fit, jackknife
+from hrmodel.models import RidePowerModel, RunGapModel
+from hrmodel.sessions import make_session
 from scipy.stats import norm
 
 from mikes_app.core import pacing
 from mikes_app.core.curves import builtin
-from mikes_app.core.fit import Ensemble, fit, jackknife
 from mikes_app.core.gpx import Track
-from mikes_app.core.models import RidePowerModel, RunGapModel
 from mikes_app.core.predict import (
     baseline_backtest,
     baseline_trend,
@@ -25,7 +26,6 @@ from mikes_app.core.predict import (
     supported_levels,
     time_above,
 )
-from mikes_app.core.sessions import make_session
 from mikes_app.core.workouts import Settings, parse_workout
 
 RUN = RunGapModel()

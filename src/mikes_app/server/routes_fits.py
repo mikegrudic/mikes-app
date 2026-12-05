@@ -5,10 +5,10 @@ from datetime import datetime
 
 import numpy as np
 from fastapi import APIRouter, Request
+from hrmodel.fit import Fit
 from pydantic import BaseModel
 
 from mikes_app.core.curves import GradeCurve
-from mikes_app.core.fit import Fit
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse

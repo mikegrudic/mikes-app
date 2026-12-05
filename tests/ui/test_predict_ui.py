@@ -7,9 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
-from mikes_app.core.fit import fit, jackknife
-from mikes_app.core.models import RunGapModel
+from hrmodel.fit import fit, jackknife
+from hrmodel.models import RunGapModel
 
 DATA = Path(__file__).parent.parent / "data"
 FID = "20261201-070000-000001"
@@ -18,7 +17,7 @@ FID = "20261201-070000-000001"
 def seed_fit(root):
     """A current run fit for profile ``me``, in the layout the fits store reads."""
     fits = pytest.importorskip("mikes_app.store.fits")
-    from mikes_app.core.sessions import make_session
+    from hrmodel.sessions import make_session
 
     model = RunGapModel()
     theta = np.array([12.0, 45.0, 0.02, 2.3, 700.0, 4.0, 15.0, 14.0])

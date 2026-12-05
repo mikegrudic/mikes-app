@@ -11,8 +11,8 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy",
     "scipy",
-    "numba",
     "fitparse",
+    "hrmodel @ git+https://github.com/mikegrudic/hrmodel",
     "matplotlib",
     "fastapi",
     "uvicorn",
