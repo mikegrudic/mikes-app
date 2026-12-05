@@ -1058,8 +1058,7 @@ export async function mount(el, ctx) {
       /* no result */
     }
     if (job.kind === 'garmin_sync') {
-      await refreshActivities();
-      if (res?.refit) await arrived({ count: res.n_new, added: [], skipped: [], forecasts: [], refit: res.refit });
+      await refreshActivities(); // the sync's message and refit offer are garmin.js's
       if (res?.forecasts?.length) perfFor = null;
     } else if (res?.fit_id) {
       perfFor = null;

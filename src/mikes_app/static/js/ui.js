@@ -413,10 +413,11 @@ export function dialog({ title, body, buttons = [{ label: 'OK', value: true, def
   return { win, body: content, close, result };
 }
 
-export function messageBox(text, { title, icon = 'info' } = {}) {
+export function messageBox(text, { title, icon = 'info', buttons } = {}) {
   return dialog({
     title,
     body: h('div', { class: 'message' }, iconEl(icon), h('div', { class: 'message-text' }, text)),
+    buttons,
   }).result;
 }
 

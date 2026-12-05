@@ -33,15 +33,19 @@ def app_url(tmp_path):
 
 @pytest.fixture
 def garmin(app, tmp_path):
-    """The page with the sync job answered here: ``app.started`` lists the jobs asked for. Every API response the
-    page sees is kept in ``app.seen``."""
-    started, seen, polls = [], [], []
+    """The page with the sync job answered here: ``app.started`` lists the sync jobs asked for, ``app.fits`` the
+    fit jobs, and ``app.result`` is the sync's result. Every API response the page sees is kept in ``app.seen``."""
+    started, seen, polls, fits = [], [], [], []
+    result = {"summary": SUMMARY, "n_new": 1, "refit": None, "forecasts": [], "fit_note": None}
 
     def jobs(route):
         req = route.request
         path = req.url.split("/api/p/me/jobs", 1)[1]
         if req.method == "POST":
             body = json.loads(req.post_data)
+            if body["kind"] == "fit":
+                fits.append(body)
+                return route.fulfill(status=202, json={**JOB, "id": "jfit", "kind": "fit", "status": "queued"})
             if body["kind"] != "garmin_sync":
                 return route.continue_()
             started.append(body)
@@ -53,14 +57,14 @@ def garmin(app, tmp_path):
         if path == "/jfake":
             return route.fulfill(json={**JOB, "status": "done"})
         if path == "/jfake/result":
-            return route.fulfill(json={"summary": SUMMARY, "n_new": 1, "refit": None, "forecasts": []})
+            return route.fulfill(json=result)
         if path.startswith("/jfake/events"):
             return route.fulfill(json={"events": [], "next": 0, "status": "done"})
         route.continue_()
 
     app.route(re.compile(r".*/api/p/me/jobs.*"), jobs)
     app.on("response", lambda r: seen.append(r.text()) if "/api/" in r.url and r.status != 204 else None)
-    app.started, app.seen, app.data = started, seen, tmp_path / "data"
+    app.started, app.seen, app.data, app.fits, app.result = started, seen, tmp_path / "data", fits, result
     return app
 
 
@@ -169,3 +173,57 @@ def test_how_far_back(garmin):
     expect(garmin.locator(".dialog")).to_have_count(0)
     assert [b["params"] for b in garmin.started] == [{}, {"since": "2025-01-01"}, {"since": "all"}]
     no_key_anywhere(garmin, KEY)
+
+
+FIRST_NOTE = (
+    "Your activities are in. Fit the heart-rate model in Data and Modeling to get your own grade adjustment and "
+    "fitness metrics."
+)
+MANY_NOTE = (
+    "12 new runs in the last 90 days: refit your model in Data and Modeling to bring your grade adjustment and "
+    "metrics up to date."
+)
+
+
+def sync_now(page):
+    A.set_garmin_key(page.data, "me", KEY)
+    open_from_menu(page).get_by_role("button", name="Sync", exact=True).click()
+    return page.locator(".dialog", has_text=page.result["summary"])
+
+
+def test_first_sync_points_to_data_and_modeling(garmin):
+    first = "Downloaded 212 runs and 40 virtual rides, dated 2025-01-04 to 2026-12-04; 0 already in the library."
+    garmin.result.update(summary=first, n_new=252, fit_note=FIRST_NOTE, library_was_empty=True)
+    box = sync_now(garmin)
+    expect(box).to_contain_text(FIRST_NOTE)
+    box.get_by_role("button", name="Open Data and Modeling").click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    expect(garmin.get_by_role("tab", name="Data and Modeling", exact=True)).to_have_attribute("aria-selected", "true")
+    garmin.get_by_role("button", name="Sync Garmin…").wait_for()
+
+
+def test_many_recent_with_a_refit_offer_is_one_message(garmin):
+    garmin.result.update(fit_note=MANY_NOTE, n_new=12, refit={"run": {"start_from": "f1", "n_boot": 0}})
+    garmin.get_by_role("tab", name="Data and Modeling", exact=True).click()  # its own refit offer would listen too
+    garmin.get_by_role("button", name="Sync Garmin…").wait_for()
+    garmin.get_by_role("tab", name="Routes and Planning", exact=True).click()
+    box = sync_now(garmin)
+    expect(box).to_contain_text(MANY_NOTE)
+    expect(box).to_contain_text("Refit the newest window of the current run fit")
+    garmin.wait_for_timeout(1500)  # long enough for a second message to arrive, were there one
+    expect(garmin.locator(".dialog")).to_have_count(1)
+    assert [b.inner_text() for b in box.locator(".dialog-buttons button").all()] == [
+        "Refit", "Open Data and Modeling", "Not now",
+    ]  # fmt: skip
+    box.get_by_role("button", name="Refit").click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    assert garmin.fits == [{"kind": "fit", "params": {"start_from": "f1", "n_boot": 0}}]
+    expect(garmin.get_by_role("tab", name="Data and Modeling", exact=True)).to_have_attribute("aria-selected", "true")
+
+
+def test_no_note_no_button(garmin):
+    box = sync_now(garmin)
+    expect(box).to_be_visible()
+    expect(box.get_by_role("button", name="Open Data and Modeling")).to_have_count(0)
+    box.get_by_role("button", name="OK").click()
+    expect(garmin.locator(".dialog")).to_have_count(0)

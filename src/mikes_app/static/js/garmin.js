@@ -92,8 +92,8 @@ function sinceControl() {
   };
 }
 
-// A finished sync job, wherever it was started: its summary in the status bar, and in a box unless the Model tab
-// offers a refit with the new sessions instead.
+// A finished sync job, wherever it was started: its summary in the status bar and in one box, which also carries
+// the job's suggestion to fit the model and the offer to refit current fits with the new sessions, when there are.
 export async function finished(ctx, job) {
   if (job.kind !== 'garmin_sync' || (job.status !== 'done' && job.status !== 'stopped')) return;
   let res;
@@ -104,5 +104,18 @@ export async function finished(ctx, job) {
   }
   if (!res?.summary) return;
   ctx.status(res.summary);
-  if (!res.refit) messageBox(res.summary, { title: 'Garmin sync' });
+  const refits = Object.entries(res.refit || {});
+  const lines = [res.summary, res.fit_note];
+  if (refits.length) {
+    lines.push(`Refit the newest window of the current ${refits.map(([sport]) => sport).join(' and ')} fit with the ` +
+      'new sessions? (Warm start; the band comes from the jackknife.)');
+  }
+  const buttons = refits.length
+    ? [{ label: 'Refit', value: 'refit', default: true }]
+    : [{ label: 'OK', value: false, default: true }];
+  if (res.fit_note) buttons.push({ label: 'Open Data and Modeling', value: 'open' });
+  if (refits.length) buttons.push({ label: 'Not now', value: false });
+  const v = await messageBox(lines.filter(Boolean).join('\n\n'), { title: 'Garmin sync', buttons });
+  if (v === 'refit') for (const [, params] of refits) await ctx.jobs.start('fit', params);
+  if (v === 'refit' || v === 'open') ctx.showTab('model');
 }

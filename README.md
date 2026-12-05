@@ -100,7 +100,9 @@ Bring in activities by any of:
   **How far back** is new since the latest activity in the library (the default: a week of overlap; with an
   empty library, a year of runs and every ride), since a date, or everything. Going far back downloads each missing
   activity at about a second apiece; Stop keeps what has arrived and syncing again with the same choice carries on.
-  Sessions older than the current fit's newest get no forecast error and prompt no refit.
+  Sessions older than the current fit's newest get no forecast error and prompt no refit. After the first sync into
+  an empty library, or one that brings more than 10 activities from the last 90 days, the summary suggests fitting
+  the model in Data and Modeling and has a button that opens it.
 - A folder of FIT files, and optionally existing grade tables:
 
   ```

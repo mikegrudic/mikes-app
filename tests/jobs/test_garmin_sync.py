@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -553,3 +553,92 @@ def test_worker_backfill_never_writes_the_key(root, api, monkeypatch, capsys):
     events = [json.loads(line) for line in files["events.jsonl"].splitlines()]
     assert sum(e["type"] == "downloaded" for e in events) == 153
     assert all(FAKE_KEY not in text for text in files.values()) and FAKE_KEY not in out.out + out.err
+
+
+# --- the note suggesting a fit or refit --------------------------------------------------------------------
+
+FIRST_NOTE = "Fit the heart-rate model in Data and Modeling to get your own grade adjustment and fitness metrics."
+
+
+def recent_acts(n_runs, n_rides=0, days_ago=0, first=6000):
+    """Runs and virtual rides started ``days_ago`` + k days before now, one per day."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    runs = [(str(first + k), "running", "running", fx.synth_run(k, now - timedelta(days=days_ago + k), minutes=2))
+            for k in range(n_runs)]  # fmt: skip
+    rides = [(str(first + 500 + k), "cycling", "virtual_ride", fx.synth_ride(k, now - timedelta(days=days_ago + k)))
+             for k in range(n_rides)]  # fmt: skip
+    return runs + rides
+
+
+def with_old_library(root):
+    """A library that already has one activity, imported from a FIT file long ago."""
+    A.add_files(root, "me", [("99_ACTIVITY.fit", fx.synth_run(0, fx.T0 - timedelta(days=400)))])
+
+
+def sync_stub(root, monkeypatch, acts, **params):
+    client = StubClient(acts)
+    monkeypatch.setattr(garmin_sync, "make_client", lambda key, cache: client)
+    A.set_garmin_key(root, "me", KEY)
+    return garmin_sync.run(fj.FakeCtx(root, {"sleep": 0, "days_back": 0, **params}))
+
+
+def test_first_sync_suggests_a_fit(root, monkeypatch):
+    res = sync_stub(root, monkeypatch, activities())  # dated 2026-09-01, more than 90 days back
+    assert res["library_was_empty"] is True and res["recent"] == {"run": 0, "ride": 0}
+    assert res["fit_note"] == "Your activities are in. " + FIRST_NOTE
+
+
+def test_first_sync_of_one_sport_names_it(root, monkeypatch):
+    res = sync_stub(root, monkeypatch, activities(), sports=["run"])
+    assert res["fit_note"] == "Your runs are in. " + FIRST_NOTE
+
+
+def test_first_sync_that_brings_nothing_has_no_note(root, monkeypatch):
+    res = sync_stub(root, monkeypatch, [])
+    assert res["library_was_empty"] is True and res["n_new"] == 0 and res["fit_note"] is None
+
+
+def test_imported_files_count_as_a_library(root, monkeypatch):
+    with_old_library(root)
+    res = sync_stub(root, monkeypatch, activities())
+    assert res["library_was_empty"] is False and res["fit_note"] is None
+
+
+def test_eleven_recent_suggest_a_refit(root, monkeypatch):
+    with_old_library(root)
+    res = sync_stub(root, monkeypatch, recent_acts(11, days_ago=1))
+    assert res["recent"] == {"run": 11, "ride": 0} and garmin_sync.MANY_RECENT == 10
+    assert res["fit_note"] == (
+        "11 new runs in the last 90 days: refit your model in Data and Modeling to bring your grade adjustment and "
+        + "metrics up to date."
+    )
+
+
+def test_recent_of_both_sports_are_activities(root, monkeypatch):
+    with_old_library(root)
+    res = sync_stub(root, monkeypatch, recent_acts(6, 6))
+    assert res["recent"] == {"run": 6, "ride": 6} and res["fit_note"].startswith("12 new activities in the last 90")
+
+
+def test_ten_recent_are_not_many(root, monkeypatch):
+    with_old_library(root)
+    res = sync_stub(root, monkeypatch, recent_acts(10) + recent_acts(5, days_ago=95, first=7000))
+    assert res["recent"] == {"run": 10, "ride": 0} and res["n_new"] == 15 and res["fit_note"] is None
+
+
+def test_many_old_have_no_note(root, monkeypatch):
+    with_old_library(root)
+    res = sync_stub(root, monkeypatch, recent_acts(30, 3, days_ago=91), since="all", days_back=None)
+    assert res["n_new"] == 33 and res["recent"] == {"run": 0, "ride": 0} and res["fit_note"] is None
+
+
+def test_stopped_sync_keeps_the_note(root, monkeypatch):
+    with_old_library(root)
+    client = StubClient(recent_acts(20))
+    monkeypatch.setattr(garmin_sync, "make_client", lambda key, cache: client)
+    A.set_garmin_key(root, "me", KEY)
+    ctx = fj.FakeCtx(root, {"sleep": 0, "days_back": 0})
+    ctx.should_stop = lambda: len(ctx.of("downloaded")) >= 12
+    res = garmin_sync.run(ctx)
+    assert res["summary"].startswith("Stopped.") and res["recent"]["run"] == 12
+    assert res["fit_note"].startswith("12 new runs")

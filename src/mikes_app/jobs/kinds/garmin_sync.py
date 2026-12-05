@@ -16,15 +16,16 @@ with a message saying what to do next.
 
 Events besides ``progress``: ``{"type": "found", "sport", "found", "new"}`` per sport after its search, and
 ``{"type": "downloaded", "id", "sport"}`` per file. Result: {"downloaded": {sport: n}, "found": {sport: n}, "n_new",
-"present": n, "skipped": n, "dates": [first, last] | null, "summary": str, "forecasts": [...], "refit": {sport: fit
-request} | null}.
+"present": n, "skipped": n, "dates": [first, last] | null, "library_was_empty": bool (no activity, synced or
+imported, before this sync), "recent": {sport: n new within RECENT_DAYS}, "fit_note": str | null (see ``fit_note``),
+"summary": str, "forecasts": [...], "refit": {sport: fit request} | null}.
 """
 
 import fcntl
 import io
 import time
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 
 from mikes_app.jobs import JobError
@@ -33,12 +34,16 @@ from mikes_app.store import fits as F
 
 SEARCH = {"run": ("running", None), "ride": ("cycling", "virtual_ride")}  # (activity type, type key)
 NOUN = {"run": ("run", "runs"), "ride": ("virtual ride", "virtual rides")}
+SHORT = {"run": "runs", "ride": "rides"}
 DEFAULT_DAYS = {"run": 365, "ride": None}
 OVERLAP_DAYS = 7
 PAGE = 100
 MAX_PAGES = 1000  # per search: 100,000 activities, far past any real history, so a search always ends
 WINDOW_DAYS = 365  # longest search from start date to end date, the span known to work with Garmin
 RATE_LIMIT_WAITS = (30, 120)  # s to wait after each HTTP 429 before trying again
+# More new activities than this within RECENT_DAYS of now earn a note suggesting a refit.
+MANY_RECENT = 10
+RECENT_DAYS = 90
 
 
 def make_client(key, token_cache):
@@ -226,6 +231,7 @@ def run(ctx):
         present = A.present_ids(root, pid)
         n_present = len(present)
         downloaded, found, skipped, new_ids, failure = {s: 0 for s in sports}, {}, 0, [], None
+        new_sports = {}  # id -> sport of each file that arrived
         try:
             with make_client(key, A.garmin_token_cache(root, pid)) as client:
                 for k, sport in enumerate(sports):
@@ -261,6 +267,7 @@ def run(ctx):
                         A.add_raw(root, pid, aid, data)
                         present.add(aid)
                         new_ids.append(aid)
+                        new_sports[aid] = sport
                         downloaded[sport] += 1
                         ctx.emit({"type": "downloaded", "id": aid, "sport": sport})
         except Exception as e:
@@ -275,7 +282,9 @@ def run(ctx):
     arrival = F.on_arrival(root, pid, new_ids, log=ctx.log) if new_ids else {"forecasts": [], "refit": None}
     if failure is not None:
         raise failure
-    span = date_span(root, pid, new_ids)
+    rows = {r["id"]: r for r in A.list_activities(root, pid)}
+    span = date_span(rows, new_ids)
+    recent = recent_counts(rows, new_sports, sports)
     text = summary(downloaded, skipped, n_present, ctx.should_stop(), span)
     progress(1.0, text)
     ctx.log(text)
@@ -286,18 +295,53 @@ def run(ctx):
         "present": n_present,
         "skipped": skipped,
         "dates": span,
+        "library_was_empty": n_present == 0,
+        "recent": recent,
+        "fit_note": fit_note(n_present == 0, downloaded, recent),
         "summary": text,
         **arrival,
     }
 
 
-def date_span(root, pid, aids) -> list[str] | None:
-    """[first, last] local date of the activities, as YYYY-MM-DD."""
-    rows = {r["id"]: r for r in A.list_activities(root, pid)}
+def date_span(rows: dict, aids) -> list[str] | None:
+    """[first, last] local date of the activities (``rows``: id -> library row), as YYYY-MM-DD."""
     days = sorted(
         datetime.fromisoformat(rows[a]["start"]).astimezone().date() for a in aids if rows.get(a, {}).get("start")
     )
     return [str(days[0]), str(days[-1])] if days else None
+
+
+def recent_counts(rows: dict, new_sports: dict, sports) -> dict:
+    """{sport: n} of the new activities (``new_sports``: id -> sport) that started within RECENT_DAYS of now."""
+    since = datetime.now(UTC) - timedelta(days=RECENT_DAYS)
+    out = dict.fromkeys(sports, 0)
+    for aid, sport in new_sports.items():
+        start = rows.get(aid, {}).get("start")
+        if start and datetime.fromisoformat(start) >= since:
+            out[sport] += 1
+    return out
+
+
+def fit_note(library_was_empty: bool, downloaded: dict, recent: dict) -> str | None:
+    """A suggestion to fit, or refit, the heart-rate model: after the first sync that brought anything, or one that
+    brought more than MANY_RECENT activities from the last RECENT_DAYS. Names the sport when only one is involved."""
+
+    def what(counts, many="activities"):
+        sports = [s for s, n in counts.items() if n]
+        return SHORT[sports[0]] if len(sports) == 1 else many
+
+    if library_was_empty and any(downloaded.values()):
+        return (
+            f"Your {what(downloaded)} are in. Fit the heart-rate model in Data and Modeling to get your own grade "
+            + "adjustment and fitness metrics."
+        )
+    n = sum(recent.values())
+    if n > MANY_RECENT:
+        return (
+            f"{n} new {what(recent)} in the last {RECENT_DAYS} days: refit your model in Data and Modeling to bring "
+            + "your grade adjustment and metrics up to date."
+        )
+    return None
 
 
 def summary(downloaded: dict, skipped: int, n_present: int, stopped: bool, span: list | None = None) -> str:
