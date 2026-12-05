@@ -9,6 +9,7 @@ numpy and the standard library only, so the planner can also run in the browser 
 
 import re
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -46,6 +47,7 @@ class RouteProfile:
     lat: np.ndarray
     lon: np.ndarray
     time_s: np.ndarray  # s since the first timed point; NaN when absent or reversed
+    road: np.ndarray | None = None  # per segment (len - 1): on a road; only when the caller gave surfaces
 
 
 def haversine(lat1, lon1, lat2, lon2):
@@ -67,21 +69,26 @@ def _iir_smooth(values, step, length):
     return out
 
 
-def build_profile(track, smoothing_m=30.0, reverse=False):
+def build_profile(track, smoothing_m=30.0, reverse=False, road=None):
     """Distance, smoothed elevation and grade along a track. Repeated points are dropped; ``reverse`` runs the
-    route end to start (before smoothing, which is directional) and discards the times."""
+    route end to start (before smoothing, which is directional) and discards the times. ``road`` (per point) flags
+    road points; a segment takes the flag of its first point in the recorded direction, as vertmaxxer does."""
     lat, lon, elevation, time_abs = (np.asarray(a, dtype=float) for a in (track.lat, track.lon, track.ele, track.time))
+    seg_road = None if road is None else np.asarray(road, dtype=bool)[:-1]
     if reverse:
         lat = lat[::-1]
         lon = lon[::-1]
         elevation = elevation[::-1]
         time_abs = np.full_like(time_abs, np.nan)
+        seg_road = None if seg_road is None else seg_road[::-1]
     if len(lat) < 2:
         raise ValueError("the track has fewer than 2 points with elevation")
 
     segment_lengths = haversine(lat[:-1], lon[:-1], lat[1:], lon[1:])
     keep = np.concatenate(([True], segment_lengths > 0))
     lat, lon, elevation, time_abs = lat[keep], lon[keep], elevation[keep], time_abs[keep]
+    if seg_road is not None:
+        seg_road = seg_road[segment_lengths > 0]  # a dropped repeat's zero-length segment carries no distance
     if len(lat) < 2:
         raise ValueError("the track has fewer than 2 distinct points")
     segment_lengths = haversine(lat[:-1], lon[:-1], lat[1:], lon[1:])
@@ -96,7 +103,9 @@ def build_profile(track, smoothing_m=30.0, reverse=False):
         time_s = time_abs
 
     grade = np.gradient(elevation, distance) * 100.0
-    return RouteProfile(distance=distance, elevation=elevation, grade=grade, lat=lat, lon=lon, time_s=time_s)
+    return RouteProfile(
+        distance=distance, elevation=elevation, grade=grade, lat=lat, lon=lon, time_s=time_s, road=seg_road
+    )
 
 
 def total_gain(profile):
@@ -145,6 +154,16 @@ class PlanSettings:
             raise ValueError("level must be between 0 and 1")
         if self.smoothing_m < 0:
             raise ValueError("smoothing_m must be >= 0")
+
+
+@dataclass(eq=False)
+class Searched:
+    """A route as a search scored it: its own elevation per track point, used without further smoothing, and
+    which points are on roads. Planned this way, effort is summed per segment, ``ds * f(100 dz / ds)`` with the
+    road or trail curve by the segment's surface, which is how the search budgets a route."""
+
+    elevation: np.ndarray
+    road: np.ndarray
 
 
 @dataclass(eq=False)
@@ -269,16 +288,27 @@ def _adjust(factor, grade, distance, bias, technical):
 
 
 def _effort(factor, distance):
-    """Flat-equivalent distance (m): trapezoid integral of the factor."""
-    avg_factor = 0.5 * (factor[:-1] + factor[1:])
-    return float(np.sum(avg_factor * np.diff(distance)))
+    """Flat-equivalent distance (m): trapezoid integral of a per-point factor."""
+    return _segment_effort(0.5 * (factor[:-1] + factor[1:]), distance)
 
 
-def _elapsed_minutes(factor, distance, total_time_minutes, fatigue_rate_per_hour):
+def _segment_effort(seg_factor, distance):
+    """Flat-equivalent distance (m): each segment's factor times its length, summed."""
+    return float(np.sum(seg_factor * np.diff(distance)))
+
+
+def _point_factor(seg_factor, distance):
+    """Per-point factor from per-segment ones: the factor np.gradient of an even-effort elapsed time implies,
+    so planned GAP pace (pace / factor) is flat where the effort is even."""
+    h = np.diff(distance)
+    inner = (h[:-1] * seg_factor[1:] + h[1:] * seg_factor[:-1]) / (h[:-1] + h[1:])
+    return np.concatenate((seg_factor[:1], inner, seg_factor[-1:]))
+
+
+def _elapsed_minutes(seg_factor, distance, total_time_minutes, fatigue_rate_per_hour):
     """Elapsed minutes at each point for an even effort finishing in ``total_time_minutes``; with fatigue, GAP
     pace grows as (1 + rate)**hours and the total is still conserved."""
-    avg_factor = 0.5 * (factor[:-1] + factor[1:])
-    segment_effort = avg_factor * np.diff(distance)
+    segment_effort = seg_factor * np.diff(distance)
     cumulative_effort = np.concatenate(([0.0], np.cumsum(segment_effort)))
     g_ratio = cumulative_effort / cumulative_effort[-1]
     if fatigue_rate_per_hour == 0.0:
@@ -448,6 +478,23 @@ def _overlay(profile, factor, edges):
     )
 
 
+def _outside(curve, grade):
+    lo, hi = curve.support
+    return ((grade < lo) | (grade > hi)).astype(float)
+
+
+def _paired_draws(road_curve, trail_curve, grade, road):
+    """(K, n) raw factors per segment: road and trail draws paired by index, K the fewer of the two; a curve
+    without draws gives its best estimate in every row. None when neither curve has draws."""
+    r, t = road_curve.draws_at(grade), trail_curve.draws_at(grade)
+    if r is None and t is None:
+        return None
+    k = min(len(d) for d in (r, t) if d is not None)
+    r = np.broadcast_to(road_curve(grade), (k, len(grade))) if r is None else r[:k]
+    t = np.broadcast_to(trail_curve(grade), (k, len(grade))) if t is None else t[:k]
+    return np.where(road, r, t)
+
+
 def _interval(values, level):
     lo, hi = np.quantile(values, [(1.0 - level) / 2.0, (1.0 + level) / 2.0], axis=0)
     return lo, hi
@@ -456,25 +503,59 @@ def _interval(values, level):
 # ---------------------------------------------------------------- plan
 
 
-def plan(track, curve, settings=PlanSettings(), waypoints=()):
+def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
     """Even-effort pacing plan for ``track`` (a gpx.Track) under ``curve`` (a curves.GradeCurve).
 
     With curve draws, every draw goes through the same allocation and the plan carries intervals:
     with a time or pace target all draws finish together, so bands pinch at start and finish and the average
     GAP the total requires gets the interval; with a GAP target each draw's total is gap * its own
-    flat-equivalent distance, so bands grow along the route and the finish time gets the interval."""
+    flat-equivalent distance, so bands grow along the route and the finish time gets the interval.
+
+    ``searched`` (a Searched) plans the route as a search scored it, and then ``curve`` may be a (road, trail)
+    pair; settings.smoothing_m is not used. The pair's draws go together by index, up to the shorter set; a curve
+    without draws contributes its best estimate to every draw, and with no draws at all there are no intervals."""
     s = settings
     s.validate()
-    profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse)
+    if searched is None:
+        if isinstance(curve, tuple):
+            raise ValueError("a (road, trail) pair of curves needs the route's surfaces (searched)")
+        profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse)
+    else:
+        road_curve, trail_curve = curve if isinstance(curve, tuple) else (curve, curve)
+        as_scored = SimpleNamespace(lat=track.lat, lon=track.lon, ele=searched.elevation, time=track.time)
+        profile = build_profile(as_scored, smoothing_m=0.0, reverse=s.reverse, road=searched.road)
     dist = profile.distance
     D = float(dist[-1])
     technical = [(D - end, D - start, frac) if s.reverse else (start, end, frac) for start, end, frac in s.technical]
 
-    def factor_of(raw):
-        return _adjust(raw, profile.grade, dist, s.bias, technical)
+    if searched is None:
+        # factor per point, trapezoid per segment
+        def factors(raw):
+            f = _adjust(raw, profile.grade, dist, s.bias, technical)
+            return f, 0.5 * (f[:-1] + f[1:])
 
-    factor = factor_of(curve(profile.grade))
-    flat_m = _effort(factor, dist)
+        raw = curve(profile.grade)
+        draws = curve.draws_at(profile.grade)
+        lo, hi = curve.support
+        out = ((profile.grade < lo) | (profile.grade > hi)).astype(float)
+        outside = float(np.sum(0.5 * (out[:-1] + out[1:]) * np.diff(dist)) / D)
+    else:
+        # factor per segment, at the segment's own grade
+        seg_grade = 100.0 * np.diff(profile.elevation) / np.diff(dist)
+        seg_mid = 0.5 * (dist[:-1] + dist[1:])
+        road = profile.road
+
+        def factors(raw):
+            f = _adjust(raw, seg_grade, seg_mid, s.bias, technical)
+            return _point_factor(f, dist), f
+
+        raw = np.where(road, road_curve(seg_grade), trail_curve(seg_grade))
+        draws = _paired_draws(road_curve, trail_curve, seg_grade, road)
+        out = np.where(road, _outside(road_curve, seg_grade), _outside(trail_curve, seg_grade))
+        outside = float(np.sum(out * np.diff(dist)) / D)
+
+    factor, seg_factor = factors(raw)
+    flat_m = _segment_effort(seg_factor, dist)
 
     if np.nanmax(profile.time_s, initial=0.0) > 0:
         default_time_s = float(np.nanmax(profile.time_s))
@@ -487,12 +568,12 @@ def plan(track, curve, settings=PlanSettings(), waypoints=()):
     def total_time(flat):
         return value if kind == "time" else value * D if kind == "pace" else value * flat
 
-    def allocate(f, flat):
+    def allocate(seg, flat):
         T = total_time(flat)
         fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
-        return T, fatigue, _elapsed_minutes(f, dist, T / 60.0, fatigue) * 60.0
+        return T, fatigue, _elapsed_minutes(seg, dist, T / 60.0, fatigue) * 60.0
 
-    T, fatigue, elapsed = allocate(factor, flat_m)
+    T, fatigue, elapsed = allocate(seg_factor, flat_m)
 
     pace = np.gradient(elapsed, dist)
     vspeed = np.gradient(profile.elevation, elapsed)
@@ -505,10 +586,6 @@ def plan(track, curve, settings=PlanSettings(), waypoints=()):
     else:
         initial_gap = 3600.0 * (1.0 - np.exp(-k_eff * T_hours)) / (k_eff * flat_m)
     final_gap = initial_gap * (1.0 + fatigue) ** T_hours
-
-    lo, hi = curve.support
-    out = ((profile.grade < lo) | (profile.grade > hi)).astype(float)
-    outside = float(np.sum(0.5 * (out[:-1] + out[1:]) * np.diff(dist)) / D)
 
     edges = np.array([0.0] + _unit_marks(profile, s.split_unit))
     steps = Steps(
@@ -584,13 +661,12 @@ def plan(track, curve, settings=PlanSettings(), waypoints=()):
         overlay=_overlay(profile, factor, edges),
     )
 
-    draws = curve.draws_at(profile.grade)
     if draws is not None:
         totals, flats, el_draws, cum_draws, dur_draws = [], [], [], [], []
-        for raw in draws:
-            f = factor_of(raw)
-            flat = _effort(f, dist)
-            T_k, _, el = allocate(f, flat)
+        for raw_k in draws:
+            _, seg = factors(raw_k)
+            flat = _segment_effort(seg, dist)
+            T_k, _, el = allocate(seg, flat)
             c, du = _mark_times(dist, el, ends)
             totals.append(T_k)
             flats.append(flat)
