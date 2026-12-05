@@ -542,12 +542,14 @@ export function mount(el, ctx) {
     const nodes = [];
     for (const s of res.strips) {
       if (!shownStrips[s.key]) continue;
-      const series = s.series.map((ser, i) => ({ label: ser.label, color: i ? VGA.red : VGA.navy, step: ser.step ? 'after' : false, spanGaps: true }));
+      // Every series has a value wherever it covers the route, so an empty point is a real gap (a stop, a pace past
+      // the slowest drawn) and the line breaks there.
+      const series = s.series.map((ser, i) => ({ label: ser.label, color: i ? VGA.red : VGA.navy, step: ser.step ? 'after' : false }));
       const y = { ...s.y, format: s.y_format };
       const data = [s.x, ...s.series.map((ser) => ser.y)];
       const bands = [];
       if (s.band) {
-        series.push({ label: 'low', line: false, spanGaps: true }, { label: 'high', line: false, spanGaps: true });
+        series.push({ label: 'low', line: false }, { label: 'high', line: false });
         data.push(s.band.lo, s.band.hi);
         bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy, of: 1 });
       }
@@ -620,7 +622,7 @@ export function mount(el, ctx) {
     const data = [r.x, r.median];
     const bands = [];
     for (const lv of r.levels) {
-      series.push({ label: `${lv} % low`, line: false, spanGaps: true }, { label: `${lv} % high`, line: false, spanGaps: true });
+      series.push({ label: `${lv} % low`, line: false }, { label: `${lv} % high`, line: false });
       data.push(r.bands[lv][0], r.bands[lv][1]);
       bands.push({ lower: data.length - 2, upper: data.length - 1, level: lv, color: VGA.navy, of: 1 });
     }

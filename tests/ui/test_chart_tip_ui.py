@@ -251,3 +251,37 @@ def test_tip_reads_the_recording_all_along(app):
                     missing[label] += 1
         assert missing["Plan"] == 0, (key, missing)
         assert missing["Actual (GPX)"] <= 2, (key, missing)  # the recording's pause, at most
+
+
+# (spanGaps, nulls inside the series' first and last values, values) of each uPlot series of a strip, x excluded
+SERIES = """el => el.chart.u.series.slice(1).map((s, k) => {
+  const y = el.chart.u.data[k + 1], ok = y.map((v) => v != null && Number.isFinite(v));
+  const a = ok.indexOf(true), b = ok.lastIndexOf(true);
+  return [!!s.spanGaps, a < 0 ? 0 : ok.slice(a, b + 1).filter((v) => !v).length, ok.filter(Boolean).length];
+})"""
+
+
+@pytest.mark.parametrize("steps", [False, True])
+def test_a_stop_breaks_the_recorded_line_and_nothing_else(app, tmp_path, steps):
+    """No strip bridges a gap. The recording's pause is a run of empty points in its pace and GAP (so a break in
+    those lines); the plan, the other recorded series and the bands have no empty points inside their span."""
+    rid = httpx.post(app.base + "/api/p/me/routes", files={"file": (TIMED.name, TIMED.read_bytes())}).json()["id"]
+    settings = {"curve": bootstrapped(tmp_path, app.base), "overlay": True, "step_averages": steps}
+    assert httpx.put(f"{app.base}/api/p/me/routes/{rid}/plan/settings", json=settings).status_code == 200
+    app.reload()
+    for name in ("Grade", "Effort", "Vert. speed", "GAP"):
+        app.locator("#route-show").get_by_text(name, exact=True).click()
+    expect(app.locator("[data-strip=pace] .plan-keys")).to_contain_text("Actual (GPX)")
+    seen = {}
+    for key in ("grade", "effort", "pace", "elapsed", "vspeed", "gap"):
+        plot = app.locator(f"[data-strip={key}] .plan-strip-plot")
+        plot.locator("canvas").first.wait_for()
+        seen[key] = plot.evaluate(SERIES)
+        assert all(not span for span, _, _ in seen[key]), (key, seen[key])
+    holes = {k: [h for _, h, _ in v] for k, v in seen.items()}
+    assert holes["grade"] == holes["effort"] == [0]
+    assert holes["elapsed"] == [0, 0, 0, 0]  # plan, recording, band
+    assert holes["pace"] == [0, 0, 0, 0] if steps else holes["pace"][0] == 0 and holes["pace"][1] > 0
+    assert holes["pace"][2:] == [0, 0]  # the band
+    assert holes["vspeed"] == [0, 0]
+    assert holes["gap"] == [0, 0] if steps else holes["gap"][0] == 0 and holes["gap"][1] > 0
