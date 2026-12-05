@@ -13,6 +13,11 @@ The compute runs in a Python process on your own machine; the browser tab is its
   planner and the route finder.
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
 
+Under the map, **Plots** and **Splits** are tabs. Each plot has a checkbox that shows or hides it and a button that
+fills the screen with it; for a route recorded with times, **Actual (GPX times)** draws the recorded pace over the
+plan's and adds the recorded times and GAP to the splits. The split table sorts by any column and saves as CSV. The
+thin bars under and beside the map fold the lower half and the side panel away, leaving the map.
+
 **Profile → Settings…** holds the profile's smoothing lengths: the route elevation smoothing (planner and route
 list), the vertmaxxer search smoothing, and the running model's grade window; and the running model's speed source,
 the change in distance over ±2 s or the watch's own speed, which lags grade by a few seconds. A stored fit keeps the

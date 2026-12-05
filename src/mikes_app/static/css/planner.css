@@ -24,9 +24,6 @@
 .plan-note:empty { display: none; }
 .plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }
 .plan-hint { margin-top: 2px; }
-.plan-strip-checks { display: flex; gap: 4px; margin-top: 4px; }
-.plan-strip-checks > div { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
-.plan-strip-checks .field-row + .field-row { margin-top: 0; }
 .plan-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 3px 0 0 78px; }
 .plan-legend:empty { display: none; }
 .plan-swatch, .plan-key { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
@@ -56,16 +53,20 @@
 .plan-metric-label { color: #000; font-size: 11px; white-space: nowrap; }
 .plan-metric-value { font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plan-strips { display: flex; flex-direction: column; gap: 3px; }
-.plan-strip-plot { min-width: 0; }
+.plan-strip-plot { min-width: 0; height: 105px; }
+body.phone .plan-strip-plot { height: 87px; }
 .plan-splits { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
-.plan-splits-head { padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-splits-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+.plan-splits-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-splits-save { flex: none; min-height: 19px; padding: 0 8px; }
+.plan-splits-table th { cursor: pointer; }
 .plan-splits-table { overflow: auto; min-height: 0; }
 .plan-splits-table table { width: 100%; font-variant-numeric: tabular-nums; }
 .plan-splits-table td, .plan-splits-table th { white-space: nowrap; padding: 0 6px; }
 .plan-splits-table tbody tr { cursor: pointer; }
 .plan-splits-table tbody tr:hover { background: var(--navy); color: #fff; }
 .plan-splits-table tr.waypoint td { font-style: italic; background: #ffffe1; }
-.plan-splits-table tr.waypoint:hover td { background: var(--navy); }
+.plan-splits-table tr.waypoint:hover td, .plan-splits-table tr.waypoint.highlighted td { background: var(--navy); }
 
 body.phone .plan-label { width: 96px; }
 body.phone .plan-ci-row, body.phone .plan-legend { padding-left: 100px; margin-left: 0; }

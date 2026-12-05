@@ -1,7 +1,7 @@
 // Pacing Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
 // Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
-import { h, clear, load, save, dialog, messageBox, confirmBox, promptBox, renderTable } from './ui.js';
+import { h, clear, load, save, dialog, messageBox, confirmBox, promptBox, renderTable, scrollHint, fullscreenButton } from './ui.js';
 import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
@@ -31,9 +31,9 @@ const TARGETS = [
 let uid = 0;
 const id = (s) => `plan-${s}-${++uid}`;
 
-function check(label, attrs = {}) {
+function check(label, attrs = {}, cls = '') {
   const input = h('input', { type: 'checkbox', id: id('cb'), ...attrs });
-  return { input, el: h('div', { class: 'field-row' }, input, h('label', { for: input.id }, label)) };
+  return { input, el: h('div', { class: ('field-row ' + cls).trim() }, input, h('label', { for: input.id }, label)) };
 }
 
 function labelled(label, input, suffix = null) {
@@ -186,14 +186,17 @@ export function mount(el, ctx) {
     settings.step_averages = steps.input.checked;
     run();
   });
-  const overlay = check('Actual pace from the GPX times');
+  // Beside the plots' own boxes, and only for a route recorded with times.
+  const overlay = check('Actual (GPX times)', { name: 'overlay' }, 'plan-show');
+  overlay.el.title = "Draw the pace this route was recorded at over the plan's, and add its times to the splits";
+  overlay.el.hidden = true;
   overlay.input.addEventListener('change', () => {
     settings.overlay = overlay.input.checked;
     run();
   });
 
   const stripChecks = STRIPS.map((s) => {
-    const c = check(s.label, { checked: !!shownStrips[s.key] });
+    const c = check(s.label, { checked: !!shownStrips[s.key], name: 'show-' + s.key }, 'plan-show');
     c.input.addEventListener('change', () => {
       shownStrips = { ...shownStrips, [s.key]: c.input.checked };
       save('plan-strips', shownStrips);
@@ -201,6 +204,9 @@ export function mount(el, ctx) {
     });
     return c.el;
   });
+
+  ctx.slots.show.querySelectorAll('.plan-show').forEach((n) => n.remove());
+  ctx.slots.show.append(...stripChecks, overlay.el);
 
   const segBox = h('fieldset', { class: 'plan-segment', hidden: true });
 
@@ -227,9 +233,8 @@ export function mount(el, ctx) {
     h('fieldset', {}, h('legend', {}, 'Splits and display'),
       labelled('Splits', splitMode),
       labelled('Units', units),
-      steps.el, overlay.el,
-      labelled('Colour route', colour), colourLegend,
-      h('div', { class: 'plan-strip-checks' }, h('span', { class: 'plan-label' }, 'Strips'), h('div', {}, stripChecks))),
+      steps.el,
+      labelled('Colour route', colour), colourLegend),
     segBox,
     h('div', { class: 'button-row plan-downloads' }, fitBtn, gpxBtn));
   const empty = h('div', { class: 'sunken-panel placeholder' }, 'Select or import a route to plan it.');
@@ -239,6 +244,13 @@ export function mount(el, ctx) {
   const metricsEl = h('div', { class: 'plan-metrics' });
   const stripsEl = h('div', { class: 'plan-strips' });
   const splitsEl = h('div', { class: 'plan-splits' });
+  const splitsHead = h('div', { class: 'plan-splits-head' });
+  const splitsBox = scrollHint(h('div', { class: 'sunken-panel plan-splits-table' }));
+  const saveSplits = h('button', { type: 'button', class: 'plan-splits-save', title: 'The split table as a CSV file, for a spreadsheet' }, 'Save as CSV');
+  saveSplits.addEventListener('click', () => download('splits.csv'));
+  splitsEl.append(splitsHead, splitsBox);
+  let splitSort = null; // { key, dir }: a column and 1 (ascending) or -1; null is the order along the route
+  let splitAt = null; // x of the row last clicked
 
   // ---- server round trips ----
   function showError(msg) {
@@ -488,8 +500,7 @@ export function mount(el, ctx) {
     levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 curve draws' : 'This curve has no draws';
     supportNote.textContent = res.notes.support;
     uncNote.textContent = res.notes.uncertainty;
-    overlay.input.disabled = !res.has_times;
-    overlay.el.title = res.has_times ? '' : 'This route has no timestamps';
+    overlay.el.hidden = !res.has_times;
 
     clear(colourLegend, res.map_colour ? res.map_colour.legend.map((l) =>
       h('span', { class: 'plan-swatch' }, h('i', { style: { background: l.color } }), l.label)) : null);
@@ -509,7 +520,6 @@ export function mount(el, ctx) {
 
   function renderStrips(res) {
     while (charts.length) charts.pop().destroy();
-    const height = ctx.phone ? 72 : 90;
     const nodes = [];
     for (const s of res.strips) {
       if (!shownStrips[s.key]) continue;
@@ -527,8 +537,10 @@ export function mount(el, ctx) {
         s.band ? h('span', { class: 'plan-key band' }, h('i', { class: `stipple-${s.band.level}` }), s.band.label) : null,
       ];
       const plot = h('div', { class: 'plan-strip-plot' });
-      nodes.push(h('div', { class: 'strip', 'data-strip': s.key }, h('div', { class: 'strip-head' }, h('span', {}, s.label), h('span', { class: 'plan-keys' }, legend)), plot));
-      charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, height, series, bands, x: { format: s.x_format }, y, data } });
+      const strip = h('div', { class: 'strip', 'data-strip': s.key });
+      strip.append(h('div', { class: 'strip-head' }, h('span', {}, s.label), h('span', { class: 'plan-keys' }, legend, fullscreenButton(strip))), plot);
+      nodes.push(strip);
+      charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, series, bands, x: { format: s.x_format }, y, data } });
     }
     clear(stripsEl, nodes);
     if (!ctx.slots.strips.contains(stripsEl)) ctx.slots.strips.append(stripsEl);
@@ -536,19 +548,44 @@ export function mount(el, ctx) {
     for (let i = 0; i < charts.length; i++) charts[i] = chart(charts[i].plot, charts[i].opts);
   }
 
+  // A header click sorts by that column: ascending, then descending, then back to the order along the route.
   function renderSplits(res) {
     const sp = res.splits;
     const cols = sp.columns;
-    const body = h('tbody', {}, sp.rows.map((r) => {
-      const tr = h('tr', { class: r.kind === 'distance' ? null : 'waypoint', title: 'Show on the profile and map' },
+    if (splitSort && !cols.some((c) => c.key === splitSort.key)) splitSort = null;
+    let rows = sp.rows;
+    if (splitSort) {
+      const { key, dir } = splitSort;
+      const missing = (r) => r.num[key] == null;
+      rows = [...rows].sort((a, b) => missing(a) - missing(b) || dir * (a.num[key] - b.num[key]));
+    }
+    const head = h('tr', {}, cols.map((c) => {
+      const on = splitSort?.key === c.key ? splitSort.dir : 0;
+      return h('th', {
+        class: c.align === 'right' ? 'num' : null, 'data-key': c.key, title: 'Sort by this column',
+        'aria-sort': on > 0 ? 'ascending' : on < 0 ? 'descending' : 'none',
+        onclick: () => {
+          splitSort = on > 0 ? { key: c.key, dir: -1 } : on < 0 ? null : { key: c.key, dir: 1 };
+          renderSplits(res);
+        },
+      }, c.title, on > 0 ? ' ▲' : on < 0 ? ' ▼' : null);
+    }));
+    const body = h('tbody', {}, rows.map((r) => {
+      const cls = [r.kind === 'distance' ? null : 'waypoint', r.x === splitAt ? 'highlighted' : null].filter(Boolean).join(' ');
+      const tr = h('tr', { class: cls || null, title: 'Show on the profile and map' },
         cols.map((c) => h('td', { class: c.align === 'right' ? 'num' : null }, r[c.key])));
-      tr.addEventListener('click', () => ctx.cursorTo?.(r.x));
+      tr.addEventListener('click', () => {
+        splitAt = r.x;
+        body.querySelector('tr.highlighted')?.classList.remove('highlighted');
+        tr.classList.add('highlighted');
+        ctx.cursorTo?.(r.x);
+      });
       return tr;
     }));
-    clear(splitsEl,
-      h('div', { class: 'plan-splits-head' }, h('b', {}, sp.title), res.interval_label ? h('span', { class: 'muted' }, ` Intervals ${res.level} %, ${res.interval_label}`) : null),
-      h('div', { class: 'sunken-panel plan-splits-table' },
-        h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.align === 'right' ? 'num' : null }, c.title)))), body)));
+    clear(splitsHead,
+      h('span', { class: 'plan-splits-title' }, h('b', {}, sp.title), res.interval_label ? h('span', { class: 'muted' }, ` Intervals ${res.level} %, ${res.interval_label}`) : null),
+      saveSplits);
+    clear(splitsBox, h('table', {}, h('thead', {}, head), body));
     if (!ctx.slots.splits.contains(splitsEl)) ctx.slots.splits.append(splitsEl);
   }
 
@@ -578,6 +615,7 @@ export function mount(el, ctx) {
     metricsEl.remove();
     stripsEl.remove();
     splitsEl.remove();
+    overlay.el.hidden = true;
     clear(el, empty);
   }
 
@@ -587,6 +625,7 @@ export function mount(el, ctx) {
     rid = det ? det.id : null;
     rangeX = null;
     last = null;
+    splitSort = splitAt = null;
     showError('');
     if (!rid) return clearOutputs();
     const want = rid;

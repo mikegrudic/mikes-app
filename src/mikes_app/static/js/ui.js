@@ -244,6 +244,37 @@ export function tabs(items, { onChange, cls = '' } = {}) {
   return { el, panels, select, current: () => cur };
 }
 
+// Marks a scrolling element while content lies below its visible part; the stylesheet then says so at its
+// bottom edge. The marker is laid out as the element's last child, so use it on plain blocks and columns only.
+export function scrollHint(el) {
+  el.classList.add('scroll-hint');
+  let queued = false;
+  const update = () => {
+    queued = false;
+    const scrolls = /auto|scroll/.test(getComputedStyle(el).overflowY);
+    el.classList.toggle('more-below', scrolls && el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  };
+  const later = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(update);
+  };
+  el.addEventListener('scroll', later, { passive: true });
+  new ResizeObserver(later).observe(el);
+  new MutationObserver(later).observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  return el;
+}
+
+// A button that fills the screen with ``target`` (Esc, or the button again, returns); null where the browser
+// has no fullscreen.
+export function fullscreenButton(target) {
+  if (!document.fullscreenEnabled) return null;
+  return h('button', {
+    type: 'button', class: 'fs-button', title: 'Fill the screen with this plot; Esc returns',
+    onclick: () => (document.fullscreenElement === target ? document.exitFullscreen() : target.requestFullscreen()),
+  }, '□');
+}
+
 // ---- menus ---------------------------------------------------------------
 
 let openMenu = null;

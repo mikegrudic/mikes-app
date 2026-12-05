@@ -179,17 +179,41 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .goto-credit { margin: 6px 0 0; color: #404040; }
 
 /* ---- routes workspace ---- */
-.routes { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 6px; }
+.routes { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 300px; gap: 3px; }
+.routes.no-side:not(.phone) { grid-template-columns: minmax(0, 1fr) auto; }
+.routes.no-side:not(.phone) .side-col { display: none; }
 .side-col { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .side-col .list-pane { flex: none; }
 .side-col .route-list { flex: none; height: 142px; } /* about seven rows; scrolls beyond */
 .side-col .side-tabs { flex: 1; }
 .pane, .centre { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-/* map and the scrolling region below the profile share the height evenly */
+/* The map takes what the metrics and the Plots | Splits tabs leave; the tabs take what they show, up to half. */
 /* The column is sized by the window, never by its contents: a chart keeps its last pixel width until it is told
    to resize, and would otherwise hold the column open over the side panel. */
 .routes:not(.phone) .centre { display: grid; grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(200px, 3fr) auto auto minmax(0, 2fr); }
+  grid-template-rows: minmax(200px, 1fr) auto auto fit-content(50%); }
+.routes:not(.phone) #route-map { grid-row: 1; }
+.routes:not(.phone) .pane-handle.horizontal { grid-row: 2; }
+.routes:not(.phone) .metrics-row { grid-row: 3; }
+.routes:not(.phone) .view-tabs { grid-row: 4; overflow: hidden; }
+.routes.no-lower:not(.phone) .metrics-row, .routes.no-lower:not(.phone) .view-tabs { display: none; }
+.view-tabs .tab-panel { overflow-y: auto; }
+.view-tabs .tab-panel[data-tab=splits] { display: flex; flex-direction: column; overflow: hidden; }
+.view-tabs .centre-lower { overflow: visible; }
+.view-tabs .splits, .view-tabs .plan-splits, .view-tabs .plan-splits-table { flex: 1 1 auto; }
+.view-tabs .splits { display: flex; flex-direction: column; }
+/* Thin bars between the map and what lies under and beside it; a click folds that part away or brings it back. */
+.pane-handle { min-width: 0; min-height: 0; padding: 0; font-size: 7px; line-height: 1; color: #404040; }
+.pane-handle.horizontal { height: 11px; width: 100%; }
+.pane-handle.vertical { width: 11px; height: 100%; }
+.routes.phone .pane-handle { display: none; }
+.show-row { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 0 2px; }
+.show-row .field-row { margin: 0; }
+.show-label { color: #404040; }
+/* A plot filling the screen: its chart takes all the height. */
+.fs-button { min-width: 0; min-height: 0; width: 15px; height: 13px; padding: 0; margin-left: 6px; font-size: 9px; line-height: 1; }
+.strip:fullscreen { background: var(--face); padding: 8px; box-sizing: border-box; }
+.strip:fullscreen .profile-plot, .strip:fullscreen .plan-strip-plot { flex: 1 1 0; height: auto; min-height: 0; }
 .centre > * { min-width: 0; }
 .centre-lower { min-height: 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .route-list { flex: 1; min-height: 0; display: flex; }
@@ -201,6 +225,11 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .profile-plot { height: 140px; }
 .strips { flex: none; display: flex; flex-direction: column; gap: 4px; }
 .splits { flex: none; min-height: 0; }
+/* A scrolling element with content below what it shows says so at its bottom edge (ui.js scrollHint). */
+.scroll-hint::after { content: '▼ more below'; position: sticky; bottom: 2px; z-index: 5; display: block; box-sizing: border-box;
+  width: max-content; height: 16px; line-height: 14px; margin: -16px auto 0; align-self: center; flex: none; padding: 0 6px;
+  font-size: 11px; color: #000; background: #ffffe1; border: 1px solid #000; pointer-events: none; visibility: hidden; }
+.scroll-hint.more-below::after { visibility: visible; }
 .metrics-row:empty, .strips:empty, .splits:empty { display: none; }
 .side-tabs { min-height: 0; min-width: 0; }
 .side-tabs .tab-panel, .phone-tabs .tab-panel { overflow: auto; }

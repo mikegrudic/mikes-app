@@ -1,6 +1,6 @@
 // Routes workspace: route list, map, linked elevation profile, and the Pacing Plan | Vertmaxxer | Info tabs.
 
-import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save } from './ui.js';
+import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save, scrollHint, fullscreenButton } from './ui.js';
 import { RouteMap } from './map.js';
 import { chart, VGA } from './chart.js';
 import * as planner from './planner.js';
@@ -19,7 +19,8 @@ export async function mount(el, ctx) {
   const mapEl = h('div', { id: 'route-map' });
   const metrics = h('div', { id: 'route-metrics', class: 'metrics-row' });
   const profileEl = h('div', { id: 'route-profile', class: 'profile-plot' });
-  const profileStrip = h('div', { class: 'strip' }, h('div', { class: 'strip-head' }, h('span', {}, 'Elevation')), profileEl);
+  const profileStrip = h('div', { class: 'strip' });
+  profileStrip.append(h('div', { class: 'strip-head' }, h('span', {}, 'Elevation'), fullscreenButton(profileStrip) || ''), profileEl);
   const strips = h('div', { id: 'route-strips', class: 'strips' });
   const splits = h('div', { id: 'route-splits', class: 'splits' });
 
@@ -27,19 +28,57 @@ export async function mount(el, ctx) {
   const planEl = h('div', { id: 'route-plan' });
   const findEl = h('div', { id: 'route-find' });
 
-  // Desktop: the centre holds the map, then the profile at a fixed height, then a region of its own that scrolls
-  // (strips, splits), so switching on more output never shrinks the map; the compact route list sits above the
-  // Pacing Plan | Vertmaxxer | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
+  // One box per plot; the Pacing Plan adds its strips' boxes.
+  const showElev = h('input', { type: 'checkbox', id: 'show-elevation', checked: load('show-elevation', true) !== false });
+  const showRow = h('div', { id: 'route-show', class: 'show-row' }, h('span', { class: 'show-label' }, 'Show'),
+    h('div', { class: 'field-row' }, showElev, h('label', { for: 'show-elevation' }, 'Elevation')));
+  const applyElev = () => (profileStrip.hidden = !showElev.checked);
+  showElev.addEventListener('change', () => {
+    save('show-elevation', showElev.checked);
+    applyElev();
+  });
+  applyElev();
+
+  // Desktop: the centre holds the map, the metrics, and Plots | Splits tabs that take what they need up to half
+  // the height, so hiding plots gives the map the room; the compact route list sits above the Pacing Plan |
+  // Vertmaxxer | Info tabs. Everything under the map, and the side column, each fold away on a handle. Phone: the
+  // map is pinned at the top and everything else scrolls beneath it.
+  let viewReady = false;
+  const view = tabs([{ id: 'plots', label: 'Plots' }, { id: 'splits', label: 'Splits' }],
+    { cls: 'view-tabs', onChange: (id) => viewReady && save('route-view', id) });
+  view.select(load('route-view', 'plots'));
+  viewReady = true;
+  const open = { lower: load('pane-lower', true) !== false, side: load('pane-side', true) !== false };
+  const handle = (pane, cls) => h('button', {
+    type: 'button', class: 'pane-handle ' + cls, 'data-pane': pane,
+    onclick: () => {
+      open[pane] = !open[pane];
+      save('pane-' + pane, open[pane]);
+      applyPanes();
+    },
+  });
+  const lowerHandle = handle('lower', 'horizontal');
+  const sideHandle = handle('side', 'vertical');
+  function applyPanes() {
+    root.classList.toggle('no-lower', !open.lower);
+    root.classList.toggle('no-side', !open.side);
+    lowerHandle.textContent = open.lower ? '▼' : '▲';
+    lowerHandle.title = open.lower ? 'Hide the plots and splits, leaving the map' : 'Show the plots and splits';
+    sideHandle.textContent = open.side ? '▶' : '◀';
+    sideHandle.title = open.side ? 'Hide the side panel' : 'Show the side panel';
+  }
   const side = tabs([{ id: 'plan', label: 'Pacing Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
   let phoneTabsReady = false;
   const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Pacing Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'splits', label: 'Splits' }],
     { cls: 'phone-tabs', onChange: () => phoneTabsReady && phoneTabs.el.scrollIntoView({ block: 'start' }) });
   phoneTabsReady = true;
+  [view.panels.plots, ...Object.values(side.panels)].forEach(scrollHint);
   const lower = h('div', { class: 'centre-lower' });
   const centre = h('div', { class: 'centre' });
   const sideCol = h('div', { class: 'side-col' });
   const root = h('div', { class: 'routes' }, centre, sideCol);
   el.append(root);
+  applyPanes();
 
   function layout(phone) {
     if (phone) {
@@ -47,17 +86,19 @@ export async function mount(el, ctx) {
       phoneTabs.panels.plan.append(planEl);
       phoneTabs.panels.find.append(findEl);
       phoneTabs.panels.splits.append(splits);
-      clear(lower, metrics, profileStrip, strips, phoneTabs.el);
+      clear(lower, metrics, showRow, profileStrip, strips, phoneTabs.el);
       clear(centre, mapEl, lower);
       clear(root, centre);
     } else {
       side.panels.plan.append(planEl);
       side.panels.find.append(findEl);
       side.panels.info.append(infoEl);
-      clear(lower, strips, splits);
-      clear(centre, mapEl, metrics, profileStrip, lower);
+      clear(lower, showRow, profileStrip, strips);
+      view.panels.plots.append(lower);
+      view.panels.splits.append(splits);
+      clear(centre, mapEl, lowerHandle, metrics, view.el);
       clear(sideCol, listPane, side.el);
-      clear(root, centre, sideCol);
+      clear(root, centre, sideHandle, sideCol);
     }
     root.classList.toggle('phone', phone);
   }
@@ -241,7 +282,7 @@ export async function mount(el, ctx) {
   ctx.profile = profile;
   ctx.chartGroup = GROUP;
   ctx.route = null;
-  ctx.slots = { metrics, strips, splits };
+  ctx.slots = { metrics, strips, splits, show: showRow };
   ctx.showTrack = showTrack;
   ctx.cursorTo = cursorTo;
   ctx.selectRoute = (rid) => select(rid);
