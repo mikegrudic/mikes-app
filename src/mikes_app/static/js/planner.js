@@ -1,4 +1,4 @@
-// Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
+// Pacing Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
 // Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
 import { h, clear, load, save, dialog, messageBox, confirmBox, promptBox, renderTable } from './ui.js';
@@ -6,7 +6,7 @@ import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
   target: null, fatigue_pct: 0, split_pct: 0, units: null, curve: null, bias: 0, technical: '',
-  technical_unit: null, technical_reversed: null, smoothing_m: 30, reverse: false, split_mode: 'distance',
+  technical_unit: null, technical_reversed: null, as_searched: false, reverse: false, split_mode: 'distance',
   level: 68, step_averages: false, overlay: false, colour: 'none',
 };
 
@@ -98,14 +98,44 @@ export function mount(el, ctx) {
     return { input, val, show };
   };
   const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
-  const smooth = slider('smoothing_m', { min: 0, max: 1000, step: 10 }, (v) => `${v} m`);
+
+  // Smoothing is the profile's route setting (also under Settings…), not this plan's; moving it here also
+  // plans this route ordinarily.
+  const smooth = { input: h('input', { type: 'range', name: 'smoothing_m', min: 0, max: 1000, step: 10 }), val: h('span', { class: 'plan-slider-val' }) };
+  smooth.show = () => (smooth.val.textContent = `${smooth.input.value} m`);
+  smooth.input.addEventListener('input', smooth.show);
+  smooth.input.addEventListener('change', async () => {
+    settings.as_searched = false;
+    settings.level = 68;
+    try {
+      const r = await ctx.api.put(ctx.p('/settings'), { route_smooth_m: Number(smooth.input.value) });
+      ctx.settings = r.settings;
+    } catch {
+      return; // the message box has the reason
+    }
+    ctx.bus.emit('settings-changed', ctx.settings); // redraws this plan and the route list
+  });
 
   const curveSel = h('select', { name: 'curve', class: 'plan-curve' });
+  const searchedOpt = h('option', { value: '' }, 'Road and trail curves of the search');
   curveSel.addEventListener('change', () => {
+    if (!curveSel.value) return;
     settings.curve = curveSel.value;
+    settings.as_searched = false;
     settings.level = 68;
     run();
   });
+
+  // As searched (the search's elevation and road/trail curves) or ordinary; offered only for a found route.
+  const searchedNote = h('p', { class: 'plan-note plan-searched-note' });
+  const searchedBtn = h('button', { type: 'button', class: 'plan-searched-btn' });
+  searchedBtn.addEventListener('click', () => {
+    settings.as_searched = !last?.as_searched;
+    if (!settings.as_searched) settings.curve = null; // the profile's current road curve
+    settings.level = 68;
+    run();
+  });
+  const searchedBox = h('fieldset', { class: 'plan-searched', hidden: true }, h('legend', {}, 'Elevation and curves'), searchedNote, h('div', { class: 'button-row' }, searchedBtn));
   const importBtn = h('button', { type: 'button' }, 'Import…');
   importBtn.addEventListener('click', () => importCurve(true));
   const curvesBtn = h('button', { type: 'button', title: 'Every grade curve, and which are current for roads and trails' }, 'Curves…');
@@ -181,6 +211,7 @@ export function mount(el, ctx) {
 
   const form = h('div', { class: 'plan-form' },
     error,
+    searchedBox,
     h('fieldset', {}, h('legend', {}, 'Target'), targetRows, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
     h('fieldset', {}, h('legend', {}, 'Effort'),
       labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
@@ -281,7 +312,9 @@ export function mount(el, ctx) {
       return h('option', { value: c.id, title: `${c.support_str}${c.n_draws ? `, ${c.n_draws} draws` : ''}` },
         (c.kind === 'builtin' ? c.name : `${c.name}${c.n_draws ? ` (${c.n_draws} draws)` : ''}`) + (cur ? ` · current ${cur}` : ''));
     }));
-    if (curves.some((c) => c.id === settings.curve)) curveSel.value = settings.curve;
+    if (last?.as_searched) curveSel.prepend(searchedOpt);
+    if (last?.as_searched) curveSel.value = '';
+    else if (curves.some((c) => c.id === settings.curve)) curveSel.value = settings.curve;
   }
   const curvesReady = loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
 
@@ -412,9 +445,16 @@ export function mount(el, ctx) {
     splitPct.value = String(s.split_pct);
     bias.input.value = String(s.bias);
     bias.show();
-    smooth.input.value = String(s.smoothing_m);
+    smooth.input.value = String(last?.smoothing_m ?? ctx.settings?.route_smooth_m ?? 30);
     smooth.show();
-    if (s.curve && [...curveSel.options].some((o) => o.value === s.curve)) curveSel.value = s.curve;
+    if (last?.as_searched) {
+      if (!curveSel.contains(searchedOpt)) curveSel.prepend(searchedOpt);
+      curveSel.value = '';
+    } else {
+      searchedOpt.remove();
+      if (s.curve && [...curveSel.options].some((o) => o.value === s.curve)) curveSel.value = s.curve;
+      else if (last?.curve?.id) curveSel.value = last.curve.id;
+    }
     reverse.input.checked = !!s.reverse;
     technical.value = s.technical || '';
     splitMode.value = s.split_mode;
@@ -430,6 +470,13 @@ export function mount(el, ctx) {
     const u = res.dist_unit;
     targetUnit.gap.textContent = `/${u}`;
     targetUnit.pace.textContent = `/${u}`;
+    const as = res.as_searched;
+    searchedBox.hidden = !as && !res.searchable;
+    searchedNote.textContent = as ? as.note
+      : `Planned ordinarily: this route's elevation smoothed over ${res.smoothing_str} (the route setting) and one grade curve.`;
+    searchedBtn.textContent = as ? 'Plan ordinarily' : 'Plan as searched';
+    searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and one grade curve instead` : "Use the search's own elevation and its road and trail curves";
+    el.classList.toggle('as-searched', !!as);
     const t = res.targets;
     driverNote.textContent = t.is_default ? 'default target' : `set from ${TARGETS.find((x) => x.field === t.driver).label.toLowerCase()}`;
     techHint.textContent = `One per line: start-end % extra effort, in ${u} along the route as shown.`;
@@ -467,6 +514,7 @@ export function mount(el, ctx) {
     for (const s of res.strips) {
       if (!shownStrips[s.key]) continue;
       const series = s.series.map((ser, i) => ({ label: ser.label, color: i ? VGA.red : VGA.navy, step: ser.step ? 'after' : false, spanGaps: true }));
+      const y = { ...s.y, format: s.y_format };
       const data = [s.x, ...s.series.map((ser) => ser.y)];
       const bands = [];
       if (s.band) {
@@ -480,7 +528,7 @@ export function mount(el, ctx) {
       ];
       const plot = h('div', { class: 'plan-strip-plot' });
       nodes.push(h('div', { class: 'strip', 'data-strip': s.key }, h('div', { class: 'strip-head' }, h('span', {}, s.label), h('span', { class: 'plan-keys' }, legend)), plot));
-      charts.push({ plot, opts: { group: ctx.chartGroup, height, series, bands, y: s.y, data } });
+      charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, height, series, bands, x: { format: s.x_format }, y, data } });
     }
     clear(stripsEl, nodes);
     if (!ctx.slots.strips.contains(stripsEl)) ctx.slots.strips.append(stripsEl);
@@ -508,6 +556,8 @@ export function mount(el, ctx) {
     const seg = res.segment;
     segBox.hidden = !seg;
     if (!seg) return;
+    const zoomBtn = h('button', { type: 'button', title: 'The profile and strips show only this stretch; double-click a chart for the whole route' }, 'Zoom to selection');
+    zoomBtn.addEventListener('click', () => ctx.profile?.zoomTo(seg.x0, seg.x1));
     const add = h('button', { type: 'button' }, 'Add as technical section');
     add.addEventListener('click', async () => {
       const pct = await promptBox(`Extra effort (%) on ${seg.technical_range} ${res.dist_unit}:`, { title: 'Technical section', value: '20' });
@@ -519,7 +569,7 @@ export function mount(el, ctx) {
     });
     clear(segBox, h('legend', {}, 'Selection'),
       h('table', { class: 'kv' }, h('tbody', {}, seg.rows.map((r) => h('tr', {}, h('th', {}, r.label), h('td', {}, r.value))))),
-      h('div', { class: 'button-row' }, add));
+      h('div', { class: 'button-row' }, zoomBtn, add));
   }
 
   function clearOutputs() {
@@ -555,6 +605,9 @@ export function mount(el, ctx) {
       settings = { ...DEFAULTS };
       if (await run()) showError(`The saved settings were not usable (${why}); showing the defaults.`);
     }
+  });
+  ctx.bus.on('settings-changed', () => {
+    if (rid && last) run();
   });
   ctx.bus.on('range-selected', (r) => {
     rangeX = r ? [r.x0, r.x1] : null;

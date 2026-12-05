@@ -3,14 +3,20 @@
 Heart-rate model fitting, HR prediction, pacing plans and max-gain route finding in one browser app.
 The compute runs in a Python process on your own machine; the browser tab is its window.
 
-- **Routes**: a map and linked elevation profile shared by two panels. **Plan** paces a route (target time, GAP
-  or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when the
-  curve carries uncertainty. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for
-  the route with the most climbing, drawn live, and puts the result in the route list.
+- **Routes**: a map and linked elevation profile shared by two panels. **Pacing Plan** paces a route (target time,
+  GAP or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when
+  the curve carries uncertainty. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches
+  for the route with the most climbing, drawn live, and puts the result in the route list; its pacing plan starts
+  as the search scored it (the search's elevation, its road and trail curves, and the GAP or pace of a time budget).
 - **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
   error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the
   planner and the route finder.
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
+
+**Profile → Settings…** holds the profile's smoothing lengths: the route elevation smoothing (planner and route
+list), the vertmaxxer search smoothing, and the running model's grade window (a stored fit keeps the window it was
+made with). Every chart prints the values under its cursor on a line beneath it; on the Model and Predict charts a
+drag zooms and a double-click shows everything again.
 
 ## Install
 

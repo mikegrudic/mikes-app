@@ -10,12 +10,13 @@ const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every
 const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
 const DEFAULT_DAYS = { run: 91, ride: 120 };
 const DEFAULTS = {
-  sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', until: '', robust: false, hourly: false,
+  sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
-  quantity: 'HR_10', raw: false, level: '68',
+  quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
 };
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
+const TREND_GROUP = 'model-trends';
 
 export async function mount(el, ctx) {
   const key = 'model:' + ctx.pid;
@@ -54,7 +55,7 @@ export async function mount(el, ctx) {
   };
   const draw = (name, target, opts) => {
     charts.get(name)?.destroy();
-    const c = chart(target, opts);
+    const c = chart(target, { zoom: true, ...opts });
     charts.set(name, c);
     return c;
   };
@@ -148,6 +149,9 @@ export async function mount(el, ctx) {
   modelSel.addEventListener('change', () => { st.model = modelSel.value; keep(); });
   const daysIn = input('days', { type: 'number', min: 1, step: 'any', class: 'm-num', placeholder: '91' });
   const untilIn = input('until', { type: 'date', class: 'm-date' });
+  const fromIn = input('from', { type: 'date', class: 'm-date' });
+  fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling: one window length after the first session).';
+  untilIn.title = 'The last day of the window (rolling: the last window end). Blank: today.';
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
   const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
@@ -163,6 +167,7 @@ export async function mount(el, ctx) {
     h('div', { class: 'm-row' }, lab('Model'), modelSel),
     runOpts, rideOpts,
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
+    h('div', { class: 'm-row' }, lab('From'), fromIn),
     h('div', { class: 'm-row' }, lab('Through'), untilIn, h('label', {}, 'Bootstrap'), bootIn),
     h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage')),
     h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, 'every'), stepIn, h('label', {}, 'days')),
@@ -186,7 +191,7 @@ export async function mount(el, ctx) {
       model: st.model,
       ids: checked.size ? [...checked] : null,
       surface: st.surface,
-      window: { kind: st.kind, days: num(st.days), until: st.until || null },
+      window: { kind: st.kind, days: num(st.days), until: st.until || null, from: st.from || null },
       robust: st.robust, hourly: st.hourly, slow: st.slow,
       cad_form: st.cad_form, threshold: st.threshold,
       n_boot: num(st.n_boot) ?? 200,
@@ -238,8 +243,9 @@ export async function mount(el, ctx) {
     current = r.current;
     if (selectId) fitId = selectId;
     if (!fits.some((f) => f.id === fitId)) fitId = current[st.sport] || fits.find((f) => f.sport === st.sport)?.id || fits[0]?.id || null;
-    clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id },
-      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})`))
+    // a fit made with another grade window than the profile's setting says so
+    clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id, title: f.grade_note || '', class: f.grade_differs ? 'm-grade-differs' : null },
+      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})${f.grade_differs ? ` · grade window ${f.grade_str}, setting differs` : ''}`))
       : h('option', { value: '' }, 'No fits yet: press Fit'));
     pickFit(fitId);
     currentBtn.disabled = deleteBtn.disabled = !fitId;
@@ -342,7 +348,7 @@ export async function mount(el, ctx) {
     if (s.response) {
       const r = s.response;
       const b = banded(r.x, r.mid, r, VGA.navy, 'Steady HR');
-      draw('resp', resp, { ...b, x: { label: r.x_label }, y: { label: 'bpm' } });
+      draw('resp', resp, { ...b, x: { label: r.x_label, format: r.x_format }, y: { label: 'bpm', format: r.y_format } });
     }
   }
 
@@ -446,26 +452,26 @@ export async function mount(el, ctx) {
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
     if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
     // one shared time axis: only the bottom chart is labelled
-    draw('hr', hrBox, { series, data, group: SESSION_GROUP, legend: true, y: { label: 'HR, bpm' } });
+    draw('hr', hrBox, { series, data, group: SESSION_GROUP, legend: true, x: { format: s.t_format }, y: { label: 'HR, bpm', format: s.hr_format } });
     const rs = [{ label: 'Model − measured', color: VGA.navy }];
     const rd = [s.t_min, s.residual];
     if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }
     rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2] });
     rd.push(s.t_min.map(() => 0));
-    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, y: { label: 'bpm' } });
+    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, x: { format: s.t_format }, y: { label: 'bpm', format: s.residual_format } });
     const want = s.inputs.filter((i) => i.key !== 'grade');
     const grade = s.inputs.find((i) => i.key === 'grade');
     clear(inBox);
     const b1 = plotBox('m-in');
     inBox.append(b1);
     draw('in1', b1, {
-      series: want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1 })),
-      data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, legend: true, x: { label: grade ? '' : 'minutes' },
+      series: want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format })),
+      data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, legend: true, x: { label: grade ? '' : 'minutes', format: s.t_format },
     });
     if (grade) {
       const b2 = plotBox('m-in');
       inBox.append(b2);
-      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: { label: 'minutes' } });
+      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: { label: 'minutes', format: s.t_format } });
     }
   }
 
@@ -476,7 +482,7 @@ export async function mount(el, ctx) {
     tauIn.addEventListener('change', apply);
     const t = await ctx.api.get(ctx.p(`/fits/${fitId}/trends?tau=${encodeURIComponent(st.tau)}`));
     if (token !== viewToken) return;
-    const parts = [];
+    const parts = [rangeBar()];
     const r = t.rolling;
     if (r) {
       const list = st.raw ? r.params : r.derived;
@@ -500,7 +506,7 @@ export async function mount(el, ctx) {
         const ch = banded(r.x, q.mid, b, VGA.navy, q.label);
         ch.series[0].label = q.label;
         ch.whiskers = [{ mid: 1 }];
-        setTimeout(() => draw('roll', box, { ...ch, x: { time: true }, y: { label: q.unit || q.key } }));
+        setTimeout(() => draw('roll', box, { ...ch, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: q.unit || q.key, format: q.format } }));
       }
     }
     const bbox = plotBox('m-base m-fill');
@@ -520,7 +526,51 @@ export async function mount(el, ctx) {
       data.push(...b.data.slice(1));
       for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1 });
     }
-    setTimeout(() => draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], x: { time: true }, y: { label: 'bpm' } }));
+    setTimeout(() => {
+      draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: 'bpm', format: t.y_format } });
+      applyTrendRange();
+    });
+  }
+
+  // The Trends charts' x range: From and Through here, independent of the fit's own dates; a drag-zoom fills them,
+  // and clearing them or a double-click shows everything.
+  const trendFromIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Show from' });
+  const trendThroughIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Show through' });
+  for (const [inp, k] of [[trendFromIn, 'trendFrom'], [trendThroughIn, 'trendThrough']]) {
+    inp.addEventListener('change', () => { st[k] = inp.value; keep(); applyTrendRange(); });
+  }
+  const rangeBar = () => {
+    trendFromIn.value = st.trendFrom;
+    trendThroughIn.value = st.trendThrough;
+    return h('div', { class: 'toolbar m-range' }, h('label', {}, 'Show from '), trendFromIn, h('label', {}, ' through '), trendThroughIn,
+      button('All', () => { st.trendFrom = st.trendThrough = trendFromIn.value = trendThroughIn.value = ''; keep(); applyTrendRange(); }),
+      ctx.phone ? null : h('span', { class: 'muted' }, ' drag on a chart to zoom, double-click for all'));
+  };
+  const dayStart = (d) => new Date(`${d}T00:00:00`).getTime() / 1000;
+  const isoDay = (sec) => {
+    const d = new Date(sec * 1000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  let settingRange = false;
+  function applyTrendRange() {
+    const c = charts.get('base') || charts.get('roll');
+    if (!c) return;
+    settingRange = true;
+    try {
+      if (!st.trendFrom && !st.trendThrough) return c.resetZoom();
+      const [lo, hi] = c.xRange();
+      c.zoomTo(st.trendFrom ? dayStart(st.trendFrom) : lo, st.trendThrough ? dayStart(st.trendThrough) + 86400 : hi);
+    } finally {
+      settingRange = false;
+    }
+  }
+  function trendZoomed(x0, x1) {
+    if (settingRange) return;
+    st.trendFrom = x0 == null ? '' : isoDay(x0);
+    st.trendThrough = x1 == null ? '' : isoDay(x1);
+    trendFromIn.value = st.trendFrom;
+    trendThroughIn.value = st.trendThrough;
+    keep();
   }
 
   // ---- Grade curve ----
@@ -547,8 +597,9 @@ export async function mount(el, ctx) {
     b.series.push({ label: 'Strava', color: VGA.gray, dash: [4, 3] }, { label: 'Garmin', color: VGA.teal, dash: [2, 2] }, { label: 'Minetti', color: VGA.olive, dash: [6, 2] });
     b.data.push(c.comparators.strava, c.comparators.garmin, c.comparators.minetti);
     setTimeout(() => {
-      draw('curve', fBox, { ...b, x: { label: 'grade, %' }, y: { label: 'factor' } });
-      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], x: { label: 'grade, %' }, y: { label: 'min' } });
+      // both charts span exactly the grades with data; the server sets the limits
+      draw('curve', fBox, { ...b, group: 'model-curve', x: { label: 'grade, %', range: c.x_range, format: c.x_format }, y: { label: 'factor', range: c.y_range, format: c.y_format } });
+      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], group: 'model-curve', x: { label: 'grade, %', range: c.x_range, format: c.x_format }, y: { label: 'min', format: c.minutes_format } });
     });
   }
 
@@ -598,7 +649,7 @@ export async function mount(el, ctx) {
       const x = c.trend.x;
       setTimeout(() => draw('z', zBox, {
         series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2] }, { label: '−1', color: VGA.gray, dash: [2, 2] }],
-        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], x: { time: true }, y: { label: 'z' },
+        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], x: { time: true, format: c.x_format }, y: { label: 'z', format: c.y_format },
       }));
     }
   }
@@ -692,6 +743,7 @@ export async function mount(el, ctx) {
   });
   ctx.bus.on('layout', () => renderView());
   ctx.bus.on('curves-changed', () => views.current() === 'curve' && renderView());
+  ctx.bus.on('settings-changed', () => refreshFits());
 
   // ---- start -----------------------------------------------------------------------------------------
   syncForm();

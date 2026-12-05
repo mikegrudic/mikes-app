@@ -103,7 +103,7 @@ export function mount(el, ctx) {
   const routeSel = h('select', { class: 'pred-route' });
   routeSel.addEventListener('change', () => save('predict-route', routeSel.value));
   const routeBox = h('fieldset', { class: 'pred-routebox' }, h('legend', {}, 'Route'), row('Route', routeSel),
-    h('p', { class: 'pred-hint' }, 'Paced with the plan settings last saved for the route on the Plan tab.'));
+    h('p', { class: 'pred-hint' }, 'Paced with the plan settings last saved for the route on the Pacing Plan tab.'));
 
   // ---- prediction settings ----
   const fitSel = h('select', { class: 'pred-fit' });
@@ -228,9 +228,10 @@ export function mount(el, ctx) {
     previewHead.lastChild.textContent = `${r.totals.duration_str}${r.totals.distance_str ? ' · ' + r.totals.distance_str : ''} · ${r.steps.length} steps`;
     previewChart = chart(previewPlot, {
       height: ctx.phone ? 64 : 70,
+      zoom: true,
       series: [{ label: r.intensity.label, color: VGA.maroon, step: 'after' }],
-      x: { label: '' },
-      y: { invert: r.intensity.invert, ticks: r.intensity.ticks || undefined },
+      x: { label: '', format: r.intensity.x_format },
+      y: { invert: r.intensity.invert, ticks: r.intensity.ticks || undefined, format: r.intensity.y_format },
       data: [r.intensity.t, r.intensity.y],
     });
   }, 250);
@@ -458,9 +459,9 @@ export function mount(el, ctx) {
     const group = 'predict';
     const xLabel = 'Elapsed (min)';
     resultCharts.push(chart(intensityPlot, {
-      height: ctx.phone ? 60 : 72, group,
+      height: ctx.phone ? 60 : 72, group, zoom: true,
       series: [{ label: it.label, color: VGA.maroon, step: 'after' }],
-      x: { label: '' }, y: { invert: it.invert, ticks: it.ticks || undefined },
+      x: { label: '', format: it.x_format }, y: { invert: it.invert, ticks: it.ticks || undefined, format: it.y_format },
       data: [it.t, it.y],
     }));
 
@@ -482,7 +483,7 @@ export function mount(el, ctx) {
       keys.push(key('dash', `${lv} % with scatter`));
     }
     clear(hrHead.lastChild, keys);
-    resultCharts.push(chart(hrPlot, { group, series, bands, data, x: { label: xLabel }, y: {} }));
+    resultCharts.push(chart(hrPlot, { group, zoom: true, series, bands, data, x: { label: xLabel, format: c.x_format }, y: { format: c.y_format } }));
 
     excluded.textContent = r.excluded;
     thresholdOut.textContent = r.threshold ? r.threshold.str : '—';

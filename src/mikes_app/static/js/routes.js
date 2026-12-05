@@ -1,4 +1,4 @@
-// Routes workspace: route list, map, linked elevation profile, and the Plan | Vertmaxxer | Info tabs.
+// Routes workspace: route list, map, linked elevation profile, and the Pacing Plan | Vertmaxxer | Info tabs.
 
 import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save } from './ui.js';
 import { RouteMap } from './map.js';
@@ -18,9 +18,8 @@ export async function mount(el, ctx) {
 
   const mapEl = h('div', { id: 'route-map' });
   const metrics = h('div', { id: 'route-metrics', class: 'metrics-row' });
-  const readout = h('span', { class: 'readout' });
   const profileEl = h('div', { id: 'route-profile', class: 'profile-plot' });
-  const profileStrip = h('div', { class: 'strip' }, h('div', { class: 'strip-head' }, h('span', {}, 'Elevation'), readout), profileEl);
+  const profileStrip = h('div', { class: 'strip' }, h('div', { class: 'strip-head' }, h('span', {}, 'Elevation')), profileEl);
   const strips = h('div', { id: 'route-strips', class: 'strips' });
   const splits = h('div', { id: 'route-splits', class: 'splits' });
 
@@ -30,10 +29,10 @@ export async function mount(el, ctx) {
 
   // Desktop: the centre holds the map, then the profile at a fixed height, then a region of its own that scrolls
   // (strips, splits), so switching on more output never shrinks the map; the compact route list sits above the
-  // Plan | Vertmaxxer | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
-  const side = tabs([{ id: 'plan', label: 'Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
+  // Pacing Plan | Vertmaxxer | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
+  const side = tabs([{ id: 'plan', label: 'Pacing Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
   let phoneTabsReady = false;
-  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'splits', label: 'Splits' }],
+  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Pacing Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'splits', label: 'Splits' }],
     { cls: 'phone-tabs', onChange: () => phoneTabsReady && phoneTabs.el.scrollIntoView({ block: 'start' }) });
   phoneTabsReady = true;
   const lower = h('div', { class: 'centre-lower' });
@@ -71,10 +70,6 @@ export async function mount(el, ctx) {
   let track = null;
   let xs = null; // profile x values (display units when the server provides them)
 
-  const showReadout = (i) => {
-    if (i == null || !track) return (readout.textContent = '');
-    readout.textContent = `${xs[i].toFixed(2)} ${track.dist_unit || 'm'}   ${Math.round((track.ele_disp || track.ele_m)[i])} ${track.ele_unit || 'm'}`;
-  };
   const idxOf = (xv) => {
     // binary search for the first point at or beyond xv
     let lo = 0, hi = xs.length - 1;
@@ -88,9 +83,9 @@ export async function mount(el, ctx) {
 
   const profile = chart(profileEl, {
     group: GROUP,
+    zoom: true, // with onSelect: a drag selects; the Pacing Plan's Zoom to selection and double-click zoom
     series: [{ label: 'Elevation', color: VGA.navy, fill: VGA.silver }],
     onCursor: (x, i) => {
-      showReadout(i);
       map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
       ctx.bus.emit('route-cursor', { i });
     },
@@ -113,6 +108,7 @@ export async function mount(el, ctx) {
     const flipped = !track || t.lat.length !== track.lat.length || t.lat[0] !== track.lat[0];
     track = t;
     xs = t.dist_disp || t.dist_m;
+    profile.setFormat({ x: t.x_format, y: t.y_format });
     profile.setData([xs, t.ele_disp || t.ele_m]);
     map.setRoute(t, colouring ? { scalar: colouring.scalar, colours: colouring.stops } : {});
     if (flipped && range) {
@@ -125,13 +121,11 @@ export async function mount(el, ctx) {
   function cursorTo(x) {
     profile.setCursor(x);
     const i = x == null || !xs ? null : idxOf(x);
-    showReadout(i);
     map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
   }
   map.onHover = (i) => {
     if (!track) return;
     profile.setCursor(i == null ? null : xs[i]);
-    showReadout(i);
     map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
     ctx.bus.emit('route-cursor', { i });
   };
@@ -145,7 +139,7 @@ export async function mount(el, ctx) {
   // keeps that view instead of fitting.
   let keepViewFor = map.restored ? remembered() : null;
 
-  async function refresh(selectId = undefined) {
+  async function refresh(selectId = undefined, reselect = true) {
     const r = await ctx.api.get(ctx.p('/routes'));
     routes = r.routes;
     table = renderTable([
@@ -163,6 +157,7 @@ export async function mount(el, ctx) {
     clear(listBox, table.el);
     if (hadKeys) table.focus();
     ctx.bus.emit('route-list-changed', { routes });
+    if (!reselect) return table.select(current?.id);
     const want = selectId !== undefined ? selectId : current?.id ?? remembered();
     if (want && routes.some((rt) => rt.id === want)) await select(want);
     else if (routes.length) await select(routes[0].id);
@@ -171,6 +166,7 @@ export async function mount(el, ctx) {
 
   async function select(rid) {
     range = null;
+    if (rid !== current?.id) profile.resetZoom(); // a zoom belongs to one route
     const keepView = rid != null && rid === keepViewFor;
     keepViewFor = null;
     if (rid == null) {
@@ -191,6 +187,7 @@ export async function mount(el, ctx) {
     xs = track.dist_disp || track.dist_m;
     save('route:' + ctx.pid, rid);
     profile.clearSelect();
+    profile.setFormat({ x: track.x_format, y: track.y_format });
     profile.setData([xs, track.ele_disp || track.ele_m]);
     map.setRoute(track);
     map.setWaypoints(det.waypoints);
@@ -250,6 +247,8 @@ export async function mount(el, ctx) {
   ctx.selectRoute = (rid) => select(rid);
   ctx.refreshRoutes = (selectId) => refresh(selectId);
   ctx.bus.on('import-gpx', () => importGpx(ctx));
+  // the list's gain follows the route smoothing; the Pacing Plan redraws the selected route itself
+  ctx.bus.on('settings-changed', () => refresh(undefined, false));
 
   planner.mount(planEl, ctx);
   finder.mount(findEl, ctx);

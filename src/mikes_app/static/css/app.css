@@ -233,3 +233,14 @@ body.phone .layer-picker { width: 240px; }
 .routes.phone .phone-tabs { flex: 1 0 auto; min-height: 100%; }
 .routes.phone .list-pane { min-height: 220px; height: 60%; }
 .routes.phone .route-info { margin-top: 8px; }
+
+/* One line under every chart: x and the series' values at the cursor. */
+.chart-readout { height: 15px; line-height: 15px; font-size: 11px; padding: 0 2px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* Settings dialog */
+.settings-row { margin: 8px 0 4px; }
+.settings-label { width: 170px; }
+.settings-num { width: 64px; }
+.settings-default { margin-left: 6px; }
+.settings-help { margin: 2px 0 0 0; color: #404040; }

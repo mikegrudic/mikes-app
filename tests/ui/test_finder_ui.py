@@ -165,7 +165,7 @@ def test_advanced_options_reach_the_request(app):
     body = fake.posted("/finder/search")[0]
     assert body["turn_penalty"] == 50 and body["marked_only"] is True and body["dem"] == "terrarium"
     assert body["start"] == [f"{START[0]}, {START[1]}"] and body["distance"] == 6 and body["topology"] == "lollipop"
-    assert body["roads"] is False and body["max_road_fraction"] is None and body["smooth"] is None
+    assert body["roads"] is False and body["max_road_fraction"] is None and body.get("smooth") is None
 
 
 def test_search_draws_network_and_improving_route_then_stop_keeps_it(app):

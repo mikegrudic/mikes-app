@@ -112,7 +112,7 @@ def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     app.get_by_role("tab", name="Vertmaxxer", exact=True).click()
     road = app.locator("#route-find select[aria-label='Road curve'] option").first
     expect(road).to_have_text("Current (Strava)")
-    app.get_by_role("tab", name="Plan", exact=True).click()
+    app.get_by_role("tab", name="Pacing Plan", exact=True).click()
     table = tmp_path / "hill_table.dat"
     table.write_text("-10 0.8\n0 1.0\n10 1.3\n")
     r = httpx.post(

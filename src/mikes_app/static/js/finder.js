@@ -209,19 +209,39 @@ export async function mount(el, ctx) {
     }
   }
 
+  // The smoothing field is the profile's search setting (also under Settings…), so it is never a search option here.
+  delete st.advanced.smooth;
   const advancedSet = () => Object.entries(st.advanced).filter(([k, v]) => schema.advanced.includes(k) && v !== schema.defaults[k]).length;
   const advLabel = () => (advBtn.textContent = advancedSet() ? `Advanced… (${advancedSet()} set)` : 'Advanced…');
   function advancedDialog() {
     const props = Object.fromEntries(schema.advanced.map((k) => [k, schema.schema.properties[k]]));
-    const form = schemaForm({ properties: props, $defs: schema.schema.$defs }, st.advanced);
+    const smoothing = ctx.settings?.search_smooth_m ?? null;
+    const form = schemaForm({ properties: props, $defs: schema.schema.$defs }, { ...st.advanced, smooth: smoothing });
+    const setSmoothing = async (m) => {
+      if (m == null || m === smoothing) return;
+      const r = await ctx.api.put(ctx.p('/settings'), { search_smooth_m: m });
+      ctx.settings = r.settings;
+      ctx.bus.emit('settings-changed', ctx.settings);
+    };
     dialog({
       title: 'Advanced search options',
       width: 470,
       body: form.el,
       buttons: [{ label: 'OK', value: 'ok', default: true }, { label: 'Defaults', value: 'reset' }, { label: 'Cancel', value: false }],
-      onButton: (v) => {
-        if (v === 'ok') st.advanced = form.values();
-        if (v === 'reset') st.advanced = {};
+      onButton: async (v) => {
+        try {
+          if (v === 'ok') {
+            const { smooth, ...rest } = form.values();
+            await setSmoothing(smooth);
+            st.advanced = rest;
+          }
+          if (v === 'reset') {
+            await setSmoothing(schema.search_smooth_default);
+            st.advanced = {};
+          }
+        } catch {
+          return false; // the message box has the reason
+        }
         keep();
         advLabel();
         return true;
@@ -243,8 +263,8 @@ export async function mount(el, ctx) {
   const plot = chart(chartEl, {
     height: 110,
     series: [{ label: 'Gain', color: VGA.navy, step: 'after', width: 2 }, { label: 'Bound', color: VGA.maroon, step: 'after', dash: [4, 3] }],
-    x: { label: 'seconds' },
-    y: { label: u.climb },
+    x: { label: 'seconds', format: schema.chart?.x_format },
+    y: { label: u.climb, format: schema.chart?.y_format },
   });
 
   let job = null, gotRoute = false, stopping = false, clock = null;

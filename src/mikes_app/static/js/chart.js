@@ -36,17 +36,28 @@ export function stipple(color, level = 68) {
  *                whisker ends).
  * opts.bands:    [{lower, upper, level: 68 | 95, color}]  data indices of the edges; filled with a stipple.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
- * opts.x / y:    {label}; x.time for unix-second x values; y.log for a log axis; y.range [min, max];
+ * opts.x / y:    {label, format}; x.time for unix-second x values; y.log for a log axis; range [min, max];
  *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks.
+ *                format is the server's hint for printing a value at the cursor (see fmtValue); a series may
+ *                carry its own.
  * opts.height:   px; omitted means fill el's height.
  * opts.group:    charts with the same group share a cursor and selection.
  * opts.legend:   show uPlot's legend under the plot.
  * opts.onCursor(x | null, idx | null)   user moved the cursor (not called for setCursor()).
  * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a click.
+ * opts.zoom:     a drag zooms x to the dragged span (with onSelect, the drag selects and zoomTo() zooms);
+ *                a double-click restores the full range. Charts of one group zoom together.
+ * opts.onZoom(x0, x1) | onZoom(null) the x range changed by zooming, or went back to the full range.
+ *
+ * Under the plot a one-line readout shows x and each series' value at the cursor.
  */
 export function chart(el, opts = {}) {
   const { series = [], bands = [], whiskers = [], x = {}, y = {}, group = null, legend = false, onCursor, onSelect } = opts;
+  const zoom = !!opts.zoom;
   el.classList.add('chart');
+  const formats = { x: x.format, y: y.format };
+  const readout = h('div', { class: 'chart-readout' }, '\u00a0');
+  const readoutH = 15; // fixed in CSS, so the plot height is known before the readout is in the document
 
   const colors = series.map((s, i) => s.color || PALETTE[i % PALETTE.length]);
   const uSeries = [{ label: x.label || 'x' }];
@@ -74,17 +85,21 @@ export function chart(el, opts = {}) {
 
   let quiet = false; // set while the cursor is moved from code, so onCursor only reports the user's moves
   let selected = false;
+  let dragging = false; // a drag started on this chart (not one synced from another)
+  let zoomed = null; // [x0, x1] while zoomed
+  let u = null;
 
   const uOpts = {
     width: el.clientWidth || 300,
-    height: opts.height || el.clientHeight || 150,
+    height: opts.height || Math.max(40, (el.clientHeight || 165) - readoutH),
     pxAlign: 1,
     // series drawn without a line get no legend swatch; their values still show
     legend: { show: legend, markers: { stroke: (u, i) => (series[i - 1]?.line === false ? 'transparent' : colors[i - 1]) } },
     padding: [8, 10, 0, 0],
     scales: {
       // whisker charts plot discrete points, which need room at both ends
-      x: { time: !!x.time, range: whiskers.length ? padRange : undefined },
+      // a zoom is taken as given; otherwise the server's fixed range, or room for whiskers at both ends
+      x: { time: !!x.time, range: x.range || whiskers.length ? (uu, min, max) => (zoomed ? [min, max] : x.range || padRange(uu, min, max)) : undefined },
       y: { distr: y.log ? 3 : 1, range: y.range },
     },
     axes: [axis(x.label, 2), axis(y.label, 3)],
@@ -94,9 +109,9 @@ export function chart(el, opts = {}) {
       y: false,
       points: { show: false },
       sync: group ? { key: group, setSeries: false } : undefined,
-      drag: { x: !!onSelect, y: false, setScale: false },
+      drag: { x: !!onSelect || zoom, y: false, setScale: false },
     },
-    select: { show: !!onSelect },
+    select: { show: !!onSelect || zoom },
     hooks: {
       drawClear: [(u) => {
         const b = u.bbox;
@@ -108,16 +123,23 @@ export function chart(el, opts = {}) {
         drawBevel(u);
       }],
       setCursor: [(u) => {
+        showReadout(u.cursor.idx);
         if (quiet || !onCursor) return;
         const i = u.cursor.idx;
         onCursor(i == null ? null : u.data[0][i], i ?? null);
       }],
       setSelect: [(u) => {
-        if (!onSelect || u.select.width < 1) return;
-        selected = true;
+        // only the chart dragged on acts; a synced chart sees the same selection
+        if (!dragging || u.select.width < 1) return;
         const a = u.posToVal(u.select.left, 'x');
         const b = u.posToVal(u.select.left + u.select.width, 'x');
-        onSelect(Math.min(a, b), Math.max(a, b));
+        if (onSelect) {
+          selected = true;
+          onSelect(Math.min(a, b), Math.max(a, b));
+        } else if (zoom) {
+          u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+          zoomGroup(Math.min(a, b), Math.max(a, b));
+        }
       }],
     },
   };
@@ -139,7 +161,65 @@ export function chart(el, opts = {}) {
     uOpts.axes[1].filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
   }
 
-  const u = new uPlot(uOpts, opts.data || [[], ...series.map(() => [])], el);
+  // ---- cursor readout ----
+  const bandEdges = new Set(bands.flatMap((b) => [b.lower, b.upper]));
+  function showReadout(i) {
+    const xs = u?.data?.[0];
+    if (i == null || !xs || xs[i] == null) {
+      readout.textContent = '\u00a0';
+      return;
+    }
+    const parts = [fmtValue(xs[i], formats.x, x.time)];
+    series.forEach((sr, k) => {
+      if (bandEdges.has(k + 1)) return;
+      const label = series.length > 1 || !y.label ? sr.label : null;
+      const v = fmtValue(u.data[k + 1]?.[i], sr.format || formats.y);
+      parts.push(label ? `${label} ${v}` : v);
+    });
+    for (const b of bands) {
+      const lo = u.data[b.lower]?.[i], hi = u.data[b.upper]?.[i];
+      if (lo == null || hi == null) continue;
+      const f = series[b.lower - 1]?.format || formats.y;
+      parts.push(`${b.level} %: ${fmtValue(Math.min(lo, hi), f, false, true)}–${fmtValue(Math.max(lo, hi), f)}`);
+    }
+    readout.textContent = parts.join('  ·  ');
+    readout.title = readout.textContent;
+  }
+
+  u = new uPlot(uOpts, opts.data || [[], ...series.map(() => [])], el);
+  el.append(readout);
+
+  // ---- zoom ----
+  // uPlot reports a selection after the mouseup, possibly a frame later, so "this chart was pressed last" is
+  // tracked from mousedown to the next mousedown anywhere
+  const pressed = (ev) => (dragging = u.over.contains(ev.target));
+  document.addEventListener('mousedown', pressed, true);
+  function fullRange() {
+    if (x.range) return x.range;
+    const xs = u.data[0] || [];
+    let lo = null, hi = null;
+    for (const v of xs) if (v != null) { lo = lo == null ? v : Math.min(lo, v); hi = hi == null ? v : Math.max(hi, v); }
+    return lo == null ? null : [lo, hi]; // whisker charts pad it in their range function
+  }
+  function applyZoom(range) {
+    zoomed = range;
+    const r = range || fullRange();
+    if (r && r[1] > r[0]) u.setScale('x', { min: r[0], max: r[1] });
+    opts.onZoom?.(range ? range[0] : null, range ? range[1] : null);
+  }
+  const self = { applyZoom };
+  const members = group ? GROUPS.get(group) || GROUPS.set(group, { charts: new Set(), range: null }).get(group) : null;
+  if (members && zoom) members.charts.add(self);
+  function zoomGroup(x0, x1) {
+    const range = x0 == null ? null : [x0, x1];
+    if (!members) return applyZoom(range);
+    members.range = range;
+    for (const c of members.charts) c.applyZoom(range);
+  }
+  if (zoom) {
+    u.over.addEventListener('dblclick', () => zoomGroup(null));
+    if (members?.range) applyZoom(members.range); // joining a zoomed group
+  }
 
   // A click without a drag clears the selection. uPlot handles mouseup on the document, so check afterwards.
   if (onSelect) {
@@ -168,7 +248,7 @@ export function chart(el, opts = {}) {
   const resize = () => {
     const legendH = legend ? u.root.querySelector('.u-legend')?.offsetHeight || 0 : 0;
     const w = el.clientWidth;
-    const hgt = opts.height || el.clientHeight - legendH;
+    const hgt = opts.height || el.clientHeight - legendH - readoutH;
     if (w > 0 && hgt > 0 && (w !== lastW || hgt !== lastH)) {
       lastW = w;
       lastH = hgt;
@@ -179,11 +259,28 @@ export function chart(el, opts = {}) {
   ro.observe(el);
   document.fonts?.ready.then(() => u.redraw(false, true)); // axis sizes depend on the web font's metrics
 
-  return {
+  const handle = {
     u,
     setData(data, resetScales = true) {
       u.setData(data, resetScales);
+      if (resetScales && zoomed) applyZoom(zoomed); // new data keeps the zoom; resetZoom() to drop it
     },
+    // The server's format hints for the readout, for charts whose data (and so units) arrive later.
+    setFormat({ x: fx, y: fy } = {}) {
+      if (fx) formats.x = fx;
+      if (fy) formats.y = fy;
+    },
+    // Zoom x to [x0, x1] (with the group), or back to the full range with null.
+    zoomTo(x0, x1) {
+      zoomGroup(x0, x1);
+    },
+    resetZoom() {
+      zoomGroup(null);
+    },
+    xRange() {
+      return [u.scales.x.min, u.scales.x.max];
+    },
+    readout,
     // Move the cursor to the data point nearest x, or hide it with null.
     setCursor(xv) {
       quiet = true;
@@ -201,9 +298,50 @@ export function chart(el, opts = {}) {
     resize,
     destroy() {
       ro.disconnect();
+      document.removeEventListener('mousedown', pressed, true);
+      members?.charts.delete(self);
+      if (members && !members.charts.size) GROUPS.delete(group);
+      readout.remove();
       u.destroy();
     },
   };
+  el.chart = handle; // for the browser console and the UI tests
+  return handle;
+}
+
+const GROUPS = new Map(); // group -> {charts, range}: charts that zoom together and the range they share
+
+function h(tag, attrs, text) {
+  const e = document.createElement(tag);
+  e.className = attrs.class;
+  e.textContent = text;
+  return e;
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// A value as the server's hint says to print it: {kind: num | pace | clock | date, unit, digits, scale}. Without a
+// hint, three significant figures (a date on a time axis). bare: leave the unit off (the low end of a range).
+export function fmtValue(v, f, time = false, bare = false) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const kind = f?.kind || (time ? 'date' : 'num');
+  const unit = !bare && f?.unit ? (f.unit === '%' ? ' %' : ` ${f.unit}`) : '';
+  if (kind === 'date') {
+    const d = new Date(v * 1000);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  if (kind === 'pace') {
+    const s = Math.round(v * 60);
+    return `${Math.floor(s / 60)}:${pad2(s % 60)}${unit}`;
+  }
+  if (kind === 'clock') {
+    const s = Math.round(Math.abs(v) * (f.scale || 1));
+    const hms = s >= 3600 ? `${Math.floor(s / 3600)}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}` : `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+    return (v < 0 ? '−' : '') + hms + unit;
+  }
+  const digits = f ? f.digits : Math.max(0, 2 - Math.floor(Math.log10(Math.abs(v) || 1)));
+  // grouped like the axis ticks (1,500)
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−') + unit;
 }
 
 function padRange(u, min, max) {

@@ -1,7 +1,7 @@
 // Application shell: profile choice, menu bar, top-level tabs, status bar with the running job.
 
 import { api } from './api.js';
-import { h, clear, load, save, tabs, menuBar, messageBox, confirmBox, promptBox } from './ui.js';
+import { h, clear, load, save, tabs, menuBar, messageBox, confirmBox, promptBox, dialog } from './ui.js';
 import * as routes from './routes.js';
 import * as model from './model.js';
 import * as predict from './predict.js';
@@ -63,7 +63,13 @@ async function main() {
     status: (msg) => (statusMsg.textContent = msg || ''),
     jobs: null,
     showTab: null,
+    settings: null, // the profile's smoothing lengths; 'settings-changed' on the bus when they change
   };
+  try {
+    ctx.settings = (await api.get(ctx.p('/settings'), { quiet: true })).settings;
+  } catch {
+    /* the panels fall back to the server's own defaults */
+  }
   const setPhone = () => {
     ctx.phone = phoneQuery.matches;
     document.body.classList.toggle('phone', ctx.phone);
@@ -112,6 +118,7 @@ async function main() {
       items: () => [
         ...profiles.map((p) => ({ label: p.name, checked: p.id === ctx.pid, onClick: () => switchProfile(p.id) })),
         { separator: true },
+        { label: 'Settings…', onClick: () => settingsDialog(ctx, profile.name) },
         { label: 'New…', disabled: !meta.local_mode, onClick: () => newProfile() },
       ],
     },
@@ -140,6 +147,54 @@ async function newProfile() {
   if (!name) return;
   const p = await api.post('/profiles', { name });
   switchProfile(p.id);
+}
+
+// The profile's smoothing lengths, each with the server's one-line explanation.
+async function settingsDialog(ctx, profileName) {
+  const r = await ctx.api.get(ctx.p('/settings'));
+  const err = h('div', { class: 'error-text' });
+  const inputs = {};
+  const rows = r.fields.map((f) => {
+    const id = `set-${f.key}`;
+    inputs[f.key] = h('input', { type: 'number', id, name: f.key, min: f.min, max: f.max, step: 'any', value: r.settings[f.key], class: 'settings-num' });
+    return h('div', { class: 'settings-row' },
+      h('div', { class: 'field-row' }, h('label', { for: id, class: 'settings-label' }, f.label), inputs[f.key], h('span', {}, f.unit),
+        h('span', { class: 'muted settings-default' }, `default ${f.default}`)),
+      h('p', { class: 'settings-help' }, f.help));
+  });
+  await dialog({
+    title: `Settings – ${profileName}`,
+    width: 460,
+    body: [h('p', {}, 'Smoothing lengths for this profile, in metres.'), ...rows, err],
+    buttons: [{ label: 'OK', value: true, default: true }, { label: 'Cancel', value: false }, { label: 'Defaults', value: 'reset' }],
+    onButton: async (v) => {
+      if (v === 'reset') {
+        for (const f of r.fields) inputs[f.key].value = f.default;
+        return false;
+      }
+      if (!v) return true;
+      const body = {};
+      for (const f of r.fields) {
+        const x = Number(inputs[f.key].value);
+        if (inputs[f.key].value === '' || !Number.isFinite(x)) {
+          err.textContent = `${f.label}: enter a number of metres.`;
+          return false;
+        }
+        body[f.key] = x;
+      }
+      try {
+        const out = await ctx.api.put(ctx.p('/settings'), body, { quiet: true });
+        const changed = r.fields.some((f) => out.settings[f.key] !== ctx.settings?.[f.key]);
+        ctx.settings = out.settings;
+        if (changed) ctx.bus.emit('settings-changed', ctx.settings);
+        ctx.status('Settings saved');
+        return true;
+      } catch (e) {
+        err.textContent = e.message;
+        return false;
+      }
+    },
+  }).result;
 }
 
 async function garminSync(ctx) {
