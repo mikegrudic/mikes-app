@@ -220,24 +220,49 @@ def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
             line.draws = np.where(np.isnan(v).all(axis=2), np.nan, np.nanmax(np.where(np.isnan(v), -np.inf, v), axis=2))
 
 
-def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple[date | None, date | None]], surface=None):
-    """(source, [Line per range], skipped): the best efforts of the fit's sport in each date range (inclusive
-    local dates, None for open). Runs only of ``surface`` (see ``candidates``; None: the fit's own, see
-    ``fit_surface``), which ``source.surface`` then holds."""
+def fit_range(meta: dict) -> tuple[date | None, date | None]:
+    """The local dates a fit's window covers: from its start to its end date (``until``). The start is the end
+    minus the boxcar's days, or minus EXP_CUT time constants for an exponential window (where its weight is cut
+    to 0), raised to the fit's From date; a single window starts at its From date, open (None) without one. A
+    rolling fit is stored as its newest window, whose From is the first window's end, so From does not apply."""
+    w = meta["window"]
+    end = F.window_end(w["until"])
+    span = F.window_span(w, end)
+    lo = span.astimezone().date() if span is not None else None
+    if w.get("from") and meta.get("kind") != "rolling":
+        f = date.fromisoformat(w["from"])
+        lo = f if lo is None else max(lo, f)
+    return lo, date.fromisoformat(w["until"])
+
+
+def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None):
+    """(source, [Line per range], skipped): the best efforts of the fit's sport in each range. A range is (from,
+    through), inclusive local dates (None for open), over the runs of ``surface`` (see ``candidates``; None: the
+    fit's own, see ``fit_surface``, which ``source.surface`` then holds); or (from, through, ids), exactly the
+    sessions in ``ids``, whatever their dates and surface."""
     src = Source(root, pid, fid)
     src.surface = None if src.sport != "run" else surface or fit_surface(src.meta)
     if src.surface not in (None, *SURFACES):
         raise ValueError(f"surface must be one of {', '.join(SURFACES)}, not {surface!r}")
-    rows = candidates(root, pid, src.sport, src.surface or "all")
-    want = [r for r in rows if any(in_range(r, lo, hi) for lo, hi in ranges)]
-    by_id, skipped = curves(src, want)
+    everything = candidates(root, pid, src.sport)
+    of_surface = {r["id"] for r in candidates(root, pid, src.sport, src.surface or "all")}
+
+    def pick(rng):
+        lo, hi, *ids = rng
+        if ids and ids[0] is not None:
+            return [r for r in everything if r["id"] in ids[0]]
+        return [r for r in everything if r["id"] in of_surface and in_range(r, lo, hi)]
+
+    picked = [pick(rng) for rng in ranges]
+    want = list({r["id"]: r for rs in picked for r in rs}.values())
+    by_id, skipped = curves(src, sorted(want, key=lambda r: r["start"]))
     D = len(E.DURATIONS)
     lines = []
-    for lo, hi in ranges:
-        rs = [r for r in want if r["id"] in by_id and in_range(r, lo, hi)]
+    for rng, rows in zip(ranges, picked, strict=True):
+        rs = [r for r in rows if r["id"] in by_id]
         best = np.array([by_id[r["id"]][0] for r in rs]).reshape(len(rs), D)
         start = np.array([by_id[r["id"]][1] for r in rs]).reshape(len(rs), D)
-        lines.append(Line(lo, hi, rs, E.envelope(best, start)))
+        lines.append(Line(rng[0], rng[1], rs, E.envelope(best, start)))
     ens = src.fit.ensemble
     if src.sport == "run" and ens is not None and len(ens.draws):
         draw_envelopes(src, lines, by_id)

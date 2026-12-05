@@ -35,6 +35,9 @@ RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609
 RIDE_DURATIONS = (5, 15, 60, 300, 1200, 3600)  # always listed
 RIDE_LONGER = (7200, 14400, 28800)  # listed when the data reach them
 NOT_COVERED = "not yet covered"
+MONO_STR = ("The monotone curve takes, at each duration, the best effort held for that long or longer, since a "
+            "longer effort was also held for every shorter time.")  # fmt: skip
+SESSIONS = ("", "all", "range", "fit", "custom")  # all dates, the fit's dates, the fit's sessions, typed dates
 SURFACE_STR = {"road": "road runs", "trail": "trail runs", "all": "all runs"}
 
 
@@ -133,15 +136,18 @@ def series_out(line: SE.Line, env: E.Envelope, label: str, cols: np.ndarray, to_
             "from_min": lo_min, "to_min": hi_min}  # fmt: skip
 
 
-def line_out(line: SE.Line, label: str, cols: np.ndarray, to_y, ens) -> dict:
-    """The monotone curve with its 68 / 95 % bands (each draw's curve made monotone, then percentiles), and the
-    observed curve under ``observed``."""
-    out = {**series_out(line, line.mono, label, cols, to_y), "n": len(line.rows), "bands": False}
-    raw = line.env.best[cols]
-    out["observed"] = {"label": f"{label.split(' (')[0]}, observed", "y": to_y(raw), "raw": raw}
-    if line.mono_draws is not None and ens is not None:
+def line_out(line: SE.Line, label: str, cols: np.ndarray, to_y, ens, monotone: bool = True) -> dict:
+    """The line drawn as the main one with its 68 / 95 % bands (percentiles of the draws' curves): with
+    ``monotone`` the monotone curve, each draw's curve made monotone, and the observed curve under ``observed``;
+    without, the observed curve alone."""
+    env, draws = (line.mono, line.mono_draws) if monotone else (line.env, line.draws)
+    out = {**series_out(line, env, label, cols, to_y), "n": len(line.rows), "bands": False}
+    if monotone:
+        raw = line.env.best[cols]
+        out["observed"] = {"label": f"{label.split(' (')[0]}, observed", "y": to_y(raw), "raw": raw}
+    if draws is not None and ens is not None:
         for level in LEVELS:
-            lo, hi = _band(ens, line.mono_draws[:, cols], level)
+            lo, hi = _band(ens, draws[:, cols], level)
             if lo is None:
                 out[f"lo{level}"] = out[f"hi{level}"] = None
                 continue
@@ -202,7 +208,8 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
         rows.append(r)
     note = (
         "Flat-equivalent, not race results: where the monotone curve's grade-adjusted pace first covers "
-        "each distance, interpolated between its durations. Nothing is extrapolated past the longest effort."
+        "each distance, interpolated between its durations. Nothing is extrapolated past the longest effort. "
+        f"{MONO_STR}"
     )
     return {"title": "Grade-adjusted distance covered, from the monotone curve", "columns": columns, "rows": rows,
             "note": note, "unit": unit, "banded": banded, "cmp_label": cmp_label}  # fmt: skip
@@ -238,7 +245,7 @@ def ride_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray) -> dict
             r["cmp_power"] = f"{c:.0f} W" if np.isfinite(c) else fmt.MISSING
         rows.append(r)
     return {"title": "Best power at standard durations, from the monotone curve", "columns": columns, "rows": rows,
-            "note": "Each value may be held longer than its duration: the stretch says how long.",
+            "note": f"Each value may be held longer than its duration: the stretch says how long. {MONO_STR}",
             "cmp_label": cmp_label}  # fmt: skip
 
 
@@ -278,18 +285,45 @@ def table_csv(sport: str, table: dict) -> str:
 # --- the view -----------------------------------------------------------------------------------------------
 
 
+def plural(n: int, what: str) -> str:
+    """``1 road run``, ``2 road runs``."""
+    return f"{n} {what[:-1] if n == 1 else what}"
+
+
 def compute(request: Request, pid: str, fid: str, from_: str, through: str, compare: str, cmp_from: str,
-            cmp_through: str, surface: str) -> dict:  # fmt: skip
+            cmp_through: str, surface: str, monotone: bool = True, sessions: str = "") -> dict:  # fmt: skip
     root = request.app.state.root
     units = get_profile(root, pid)["units"]
-    ranges = [_range(_day(from_, "From"), _day(through, "Through"))]
-    labels = [range_label(*ranges[0])]
+    meta = F.read_meta(root, pid, fid)
+    fit_lo, fit_hi = SE.fit_range(meta)
+    fit_ids = set(F.load_fit(root, pid, fid).session_ids)
+    # each range: (from, through) or (from, through, ids), with how its label starts ("fit" for the fit's set)
+    if sessions not in SESSIONS:
+        raise ValueError(f"sessions must be one of {', '.join(SESSIONS)}, not {sessions!r}")
+    if sessions == "all":
+        ranges, labels = [(None, None)], ["All"]
+    elif sessions == "range":
+        ranges, labels = [(fit_lo, fit_hi)], [f"Fit's dates, {range_label(fit_lo, fit_hi).lower()}"]
+    elif sessions == "fit":
+        ranges, labels = [(fit_lo, fit_hi, fit_ids)], ["fit"]
+    else:
+        ranges = [_range(_day(from_, "From"), _day(through, "Through"))]
+        labels = [range_label(*ranges[0])]
     if compare == "dates":
         ranges.append(_range(_day(cmp_from, "Compare from"), _day(cmp_through, "Compare through")))
         labels.append(range_label(*ranges[1]))
+    elif compare == "fit_range":
+        ranges.append((fit_lo, fit_hi))
+        labels.append(f"Fit's dates, {range_label(fit_lo, fit_hi).lower()}")
+    elif compare == "fit":
+        ranges.append((fit_lo, fit_hi, fit_ids))
+        labels.append("fit")
+    elif compare == "all":
+        ranges.append((None, None))
+        labels.append("All")
     elif compare:
         if not compare.isdigit() or int(compare) < 1:
-            raise ValueError(f"compare must be 'dates' or a number of days, not {compare!r}")
+            raise ValueError(f"compare must be dates, fit_range, fit, all or a number of days, not {compare!r}")
         today = datetime.now().astimezone().date()
         ranges.append((today - timedelta(days=int(compare) - 1), today))
         labels.append(range_label(None, None, int(compare)))
@@ -297,10 +331,29 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     run = src.sport == "run"
     ens = src.fit.ensemble
     what = "rides" if not run else "runs" if src.surface == "all" else f"{src.surface} runs"
+    fit_surface = SE.fit_surface(meta)
+    fit_what = "rides" if not run else "runs" if fit_surface == "all" else f"{fit_surface} runs"
     labels = [
-        f"{lab} ({len(ln.rows)} {what[:-1] if len(ln.rows) == 1 else what})"  # "1 road run", "2 road runs"
+        f"The fit's {plural(len(ln.rows), fit_what)}" if lab == "fit" else f"{lab} ({plural(len(ln.rows), what)})"
         for lab, ln in zip(labels, lines, strict=True)
     ]
+    # the fit's sessions that are no longer usable
+    lost = None
+    if "fit" in (sessions, compare):
+        rows = {r["id"]: r for r in A.list_activities(root, pid)}
+        used = {r["id"] for ln, rng in zip(lines, ranges, strict=True) if len(rng) == 3 for r in ln.rows}
+        gone = [a for a in fit_ids if a not in used]
+        excluded = sum(1 for a in gone if a in rows and rows[a]["exclude"])
+        missing = sum(1 for a in gone if a not in rows)
+        other = len(gone) - excluded - missing
+        parts = [f"{n} {w}" for n, w in ((excluded, "now excluded"), (missing, "no longer in the library"),
+                                         (other, "unreadable or without the data")) if n]  # fmt: skip
+        if parts:
+            lost = f"Of the fit's {len(fit_ids)} sessions, " + ", ".join(parts) + "; left out."
+    main_set = "the fit's " + fit_what if sessions == "fit" else SURFACE_STR[src.surface] if run else "rides"
+    iso = lambda d: d.isoformat() if d else None
+    in_force = {"from": iso(ranges[0][0]), "through": iso(ranges[0][1]),
+                "surface": fit_surface if sessions == "fit" else src.surface}  # fmt: skip
 
     # durations from the shortest shown up to the longest any line reaches
     reach = np.zeros(len(E.DURATIONS), bool)
@@ -324,14 +377,17 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         def to_y(v):
             return np.asarray(v, float)
 
-    out_lines = [line_out(ln, lab, cols, to_y, ens) for ln, lab in zip(lines, labels, strict=True)]
+    out_lines = [line_out(ln, lab, cols, to_y, ens, monotone) for ln, lab in zip(lines, labels, strict=True)]
     arrays = [ln.get(k) for ln in out_lines for k in ("y", "lo95", "hi95", "lo68", "hi68")]
-    values = _finite(arrays + [ln["observed"]["y"] for ln in out_lines])
+    values = _finite(arrays + [ln["observed"]["y"] for ln in out_lines if "observed" in ln])
     out = {
         "sport": src.sport,
-        "title": f"Best grade-adjusted pace by duration, {SURFACE_STR[src.surface]}"
-        if run
-        else "Best power by duration",
+        "title": f"Best {'grade-adjusted pace' if run else 'power'} by duration"
+        + ("" if main_set == "rides" else f", {main_set}"),
+        "set": main_set,
+        "sessions": sessions or "custom",
+        "in_force": in_force,
+        "sessions_note": lost,
         "surface": src.surface,
         "surfaces": [[k, v.capitalize()] for k, v in SURFACE_STR.items()] if run else None,
         "x": d,
@@ -360,16 +416,19 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
             "y_label": "kJ",
             "y_format": fmt.hint("num", "kJ", 1),
             "lines": [ln["raw"] * d / 1e3 for ln in out_lines],
-            "observed": [ln["observed"]["raw"] * d / 1e3 for ln in out_lines],
+            "observed": [ln["observed"]["raw"] * d / 1e3 for ln in out_lines] if monotone else None,
         }
         out["table"] = ride_rows(lines, labels, cols) if len(d) else None
     for ln in out_lines:
-        del ln["raw"], ln["observed"]["raw"]
+        ln.pop("raw")
+        ln.get("observed", {}).pop("raw", None)
 
     gw, sp = F.grade_window(src.params), F.run_speed(src.params)
     mono = (
         "The thick line is monotone: at each duration, the best effort held for that long or longer, since "
         "a longer effort was also held for every shorter time; the thin dotted line is the observed best. "
+        if monotone
+        else "The lines are the observed bests, as recorded. "
     )
     rules = ("Windows never span a pause, a recording gap or a stretch flagged as bad data or found automatically "
              f"(heart rate outside {A.HR_MIN_BPM:.0f}–{A.HR_MAX_BPM:.0f} bpm"
@@ -389,7 +448,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
             note += "The fit has too few parameter draws for a band. "
     else:
         note = (f"Recorded power. {mono}{rules}The dashed curve is constant work, P = W / t, fitted to the first "
-                "monotone line. ")  # fmt: skip
+                f"{'monotone' if monotone else 'observed'} line. ")  # fmt: skip
     if skipped:
         note += f"{len(skipped)} {what} could not be read. "
     out["note"] = note + "Click a point or a table row to open the session that set it."
@@ -408,14 +467,18 @@ def efforts(
     cmp_from: str = "",
     cmp_through: str = "",
     surface: str = "",
+    monotone: bool = True,
+    sessions: str = "",
 ):
     """Best efforts of every non-excluded session of the fit's sport from ``from`` through ``through`` (local
     dates, empty for open), and with ``compare`` ("dates" for cmp_from..cmp_through, or a number of days ending
-    today) a second line; for runs, those of ``surface`` (road, trail or all; empty for the fit's). Each line
-    comes monotone (with bands for runs under a fit with draws) and as observed.
-    Runs: grade-adjusted pace under the fit's grade factor and the race-distance table; rides: power, the
-    constant-work reference curve, work against duration and the standard-duration table."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface)
+    today) a second line; for runs, those of ``surface`` (road, trail or all; empty for the fit's). With
+    ``monotone`` (the default) each line comes monotone (with bands for runs under a fit with draws) and as
+    observed; without, as observed only, with its own bands, notes and the reference fitted to it. Runs:
+    grade-adjusted pace under the fit's grade factor and the race-distance table; rides: power, the constant-work
+    reference curve, work against duration and the standard-duration table. The tables are always from the
+    monotone curve."""
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, monotone, sessions)
     if out["table"]:
         for r in out["table"]["rows"]:
             del r["csv"]
@@ -433,11 +496,12 @@ def efforts_csv(
     cmp_from: str = "",
     cmp_through: str = "",
     surface: str = "",
+    sessions: str = "",
 ):
-    """The Best efforts table as CSV, for the same query as the view."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface)
+    """The Best efforts table as CSV, for the same query as the view (always from the monotone curve)."""
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, sessions=sessions)
     if not out["table"]:
         raise ValueError("no sessions in this range")
-    name = "best efforts " + (SURFACE_STR[out["surface"]] if out["sport"] == "run" else "rides") + ".csv"
+    name = f"best efforts {out['set']}.csv"
     return Response(table_csv(out["sport"], out["table"]).encode(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(name)}"})  # fmt: skip

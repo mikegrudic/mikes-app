@@ -14,14 +14,16 @@ const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
-  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '',
+  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effSessions: '',
 };
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
 const EFFORT_GROUP = 'model-efforts';
 const EFFORT_SURFACES = [['road', 'Road'], ['trail', 'Trail'], ['all', 'All']];
-const COMPARE = [['', 'nothing'], ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
+const COMPARE = [['', 'nothing'], ['all', 'all runs of this surface'], ['fit_range', "the fit's date range"], ['fit', "the fit's sessions"],
+  ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
+const EFFORT_SESSIONS = [['all', 'All dates'], ['range', "Fit's date range"], ['fit', "Only the fit's sessions"], ['custom', 'Custom dates']];
 
 export async function mount(el, ctx) {
   const key = 'model:' + ctx.pid;
@@ -743,7 +745,19 @@ export async function mount(el, ctx) {
   }
 
   // ---- Best efforts ----
-  // Sessions from From through Through (independent of the fit's window), and optionally a second range to compare.
+  // Which sessions: all dates, the fit's date range, exactly the fit's sessions, or typed dates (editing a date
+  // makes them custom); optionally a second set to compare.
+  const sessSel = h('select', { 'aria-label': 'Sessions', title: "Fit's date range: the dates the selected fit covers, as a date filter only; "
+    + 'the Surface choice still applies, and sessions in those dates that the fit left out for other reasons are included.\n'
+    + "Only the fit's sessions: exactly those it was fitted to, whatever their dates and surface." },
+  EFFORT_SESSIONS.map(([v, l]) => h('option', { value: v }, l)));
+  sessSel.addEventListener('change', () => {
+    st.effSessions = sessSel.value;
+    if (sessSel.value === 'all') st.effFrom = st.effThrough = '';
+    keep();
+    renderView();
+  });
+  const effMode = () => st.effSessions || (st.effFrom || st.effThrough ? 'custom' : 'all');
   const effFromIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Sessions from' });
   const effThroughIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Sessions through' });
   const cmpSel = h('select', { 'aria-label': 'Compare with' }, COMPARE.map(([v, l]) => h('option', { value: v }, l)));
@@ -753,23 +767,39 @@ export async function mount(el, ctx) {
   // runs of one surface; until chosen here, the selected fit's
   const surfSel = h('select', { 'aria-label': 'Surface' }, EFFORT_SURFACES.map(([v, l]) => h('option', { value: v }, l)));
   const surfBox = h('span', { class: 'm-effsurf' }, h('label', {}, 'Surface '), surfSel);
-  for (const [inp, k] of [[surfSel, 'effSurface'], [effFromIn, 'effFrom'], [effThroughIn, 'effThrough'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
+  for (const [inp, k] of [[surfSel, 'effSurface'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
     inp.addEventListener('change', () => { st[k] = inp.value; keep(); renderView(); });
   }
+  for (const inp of [effFromIn, effThroughIn]) {
+    inp.addEventListener('change', () => {
+      [st.effSessions, st.effFrom, st.effThrough] = ['custom', effFromIn.value, effThroughIn.value];
+      keep();
+      renderView();
+    });
+  }
   const effortsBar = () => {
-    effFromIn.value = st.effFrom;
-    effThroughIn.value = st.effThrough;
+    const mode = effMode();
+    sessSel.value = mode;
+    if (mode === 'all' || mode === 'custom') {
+      effFromIn.value = st.effFrom;
+      effThroughIn.value = st.effThrough;
+    }
+    effFromIn.disabled = effThroughIn.disabled = surfSel.disabled = mode === 'fit';
+    const ride = fits.find((f) => f.id === fitId)?.sport === 'ride';
+    cmpSel.querySelector('option[value=all]').textContent = ride ? 'all rides' : 'all runs of this surface';
     cmpSel.value = st.effCmp;
     cmpFromIn.value = st.effCmpFrom;
     cmpThroughIn.value = st.effCmpThrough;
     cmpDates.hidden = st.effCmp !== 'dates';
     surfBox.hidden = fits.find((f) => f.id === fitId)?.sport !== 'run';
     if (st.effSurface) surfSel.value = st.effSurface;
-    return h('div', { class: 'toolbar m-range' }, surfBox, h('label', {}, 'Sessions from '), effFromIn, h('label', {}, ' through '), effThroughIn,
-      button('All', () => { st.effFrom = st.effThrough = ''; keep(); renderView(); }),
-      h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates);
+    return h('div', { class: 'toolbar m-range' }, surfBox, h('label', {}, 'Sessions '), sessSel,
+      h('span', { class: 'm-effdates' }, effFromIn, h('label', {}, '–'), effThroughIn), // so later labels are not greyed with them
+      h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates,
+      check('effMono', 'Monotone', { onchange: () => renderView() }));
   };
-  // per range: the monotone curve (with bands; its points name their sessions) and the observed one (thin, dotted)
+  // per range: the main curve with bands, its points naming their sessions (the monotone curve, or the observed one
+  // when Monotone is off), and with the monotone one the observed curve thin and dotted
   const LINE_STYLE = [{ color: VGA.black, band: VGA.navy, width: 3 }, { color: VGA.maroon, band: VGA.maroon, width: 1 }];
 
   async function renderEfforts(panel, token) {
@@ -779,18 +809,23 @@ export async function mount(el, ctx) {
     const q = effortsQuery();
     const e = await ctx.api.get(ctx.p(`/fits/${fitId}/efforts?${q}`), { quiet: true }).catch((err) => ({ error: err.message }));
     if (token !== viewToken) return;
-    if (e.surface) surfSel.value = e.surface;
+    if (e.in_force?.surface) surfSel.value = e.in_force.surface;
+    if (e.in_force && (effMode() === 'range' || effMode() === 'fit')) {
+      // the dates in force, from the selected fit
+      effFromIn.value = e.in_force.from || '';
+      effThroughIn.value = e.in_force.through || '';
+    }
     if (e.error || !e.x.length) {
       clear(panel, bar, h('p', { class: e.error ? 'error-text' : 'm-empty' }, e.error || 'No sessions in this range.'));
       return;
     }
     // a click on a line opens the session that set the point
-    const build = (mono, observed, banded) => {
+    const build = (mainYs, observed, banded) => {
       const series = [], data = [e.x], bands = [], items = [], lineOf = {};
       e.lines.forEach((ln, li) => {
         const sty = LINE_STYLE[li];
         series.push({ label: ln.label, color: sty.color, width: sty.width, notes: ln.notes });
-        data.push(mono[li]);
+        data.push(mainYs[li]);
         const at = data.length - 1;
         lineOf[at] = ln;
         items.push([ln.label, sty.color]);
@@ -804,6 +839,7 @@ export async function mount(el, ctx) {
         if (ln.bands) items.push(['68 %', sty.band, 'band68'], ['95 %', sty.band, 'band95']);
       });
       e.lines.forEach((ln, li) => {
+        if (!ln.observed) return; // the monotone curve is off: the observed one is the main line
         const sty = LINE_STYLE[li];
         series.push({ label: ln.observed.label, color: sty.color, width: 1, dash: [1, 2] });
         data.push(observed[li]);
@@ -816,7 +852,7 @@ export async function mount(el, ctx) {
       if (ln?.aid[i]) openSessionAt(ln.aid[i], ln.from_min[i], ln.to_min[i]);
     };
     const x = { label: 'duration', log: true, ticks: e.x_ticks, range: e.x_range, format: e.x_format };
-    const main = build(e.lines.map((ln) => ln.y), e.lines.map((ln) => ln.observed.y), true);
+    const main = build(e.lines.map((ln) => ln.y), e.lines.map((ln) => ln.observed?.y), true);
     if (e.reference) {
       main.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
       main.data.push(e.reference.y);
@@ -826,21 +862,23 @@ export async function mount(el, ctx) {
     const plots = [plotHead(e.title, main.items, 'm-plothead m-h4'), box];
     let work = null, wbox = null;
     if (e.work) {
-      work = build(e.work.lines, e.work.observed, false);
+      work = build(e.work.lines, e.work.observed || [], false);
       work.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
       work.data.push(e.x.map(() => e.reference?.work_kj ?? null));
       if (e.reference) work.items.push([e.reference.work_label, VGA.gray, 'dash']);
       wbox = plotBox('m-effwork m-fill');
       plots.push(plotHead(e.work.title, work.items, 'm-plothead m-h4'), wbox);
     }
+    // the fit's sessions that are no longer usable, said under the toolbar
+    const top = [bar, e.sessions_note ? h('p', { class: 'm-note m-efflost' }, e.sessions_note) : null];
     // the runs' wide table goes under the plot; the rides' narrow one beside their two plots, in a folding column
-    if (!e.table) clear(panel, bar, plots, h('p', { class: 'm-note' }, e.note));
-    else if (!e.work) clear(panel, bar, plots, effortsTable(e.table, q, false), h('p', { class: 'm-note' }, e.note));
+    if (!e.table) clear(panel, top, plots, h('p', { class: 'm-note' }, e.note));
+    else if (!e.work) clear(panel, top, plots, effortsTable(e.table, q, false), h('p', { class: 'm-note' }, e.note));
     else {
       const open = st.effTable !== false;
       const handle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', title: open ? 'Hide the table' : 'Show the table',
         onclick: () => { st.effTable = !open; keep(); renderView(); } }, open ? '▶' : '◀');
-      clear(panel, bar, h('div', { class: 'm-effpane' + (open ? '' : ' m-side-folded') }, h('div', { class: 'm-effplots' }, plots), handle,
+      clear(panel, top, h('div', { class: 'm-effpane' + (open ? '' : ' m-side-folded') }, h('div', { class: 'm-effplots' }, plots), handle,
         open ? h('div', { class: 'm-effside' }, effortsTable(e.table, q, true)) : null), h('p', { class: 'm-note' }, e.note));
     }
     setTimeout(() => {
@@ -850,7 +888,7 @@ export async function mount(el, ctx) {
     });
   }
 
-  const effortsQuery = () => new URLSearchParams({ surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+  const effortsQuery = () => new URLSearchParams({ sessions: effMode(), monotone: st.effMono ? 'true' : 'false', surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
 
   // The table from the monotone curve; a row opens the session that set it. Under a plot it folds under its
   // heading; in a side column the column folds instead.

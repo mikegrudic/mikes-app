@@ -468,3 +468,122 @@ def test_a_steep_hike_is_not_a_record_by_the_bare_quadratic(root, client):
     assert line.env.best[j] == pytest.approx(brute_best(per_s, 120), rel=1e-9)
     bare = s.channels["v"] * src.model.grade_factor(src.fit.theta, g)
     assert brute_best(bare, 120) > 1.15 * line.env.best[j]  # what the quadratic made of the climb
+
+
+# --- the observed curve as the main line --------------------------------------------------------------------------
+
+
+def test_without_the_monotone_curve_the_observed_line_has_its_own_bands_and_notes(root, client):
+    ids, fid = model_ui.seed(root)
+    on, off = efforts(client, fid), efforts(client, fid, monotone="false")
+    (m,), (o,) = on["lines"], off["lines"]
+    assert "observed" in m and "observed" not in o and o["label"] == m["label"]
+    assert np.allclose(np.array(o["y"], float), np.array(m["observed"]["y"], float), equal_nan=True)
+    # the bands are percentiles of the draws' observed curves, not of their monotone ones
+    src, (line,), _ = SE.best_efforts(root, "me", fid, [(None, None)])
+    cols = np.searchsorted(E.DURATIONS, off["x"])
+    lo, hi = src.fit.ensemble.band(line.draws[:, cols], 0.68)
+    to_pace = lambda v: 1609.344 / v / 60
+    assert np.allclose(o["lo68"], np.fmin(to_pace(lo), to_pace(hi)), rtol=1e-12)
+    assert np.allclose(o["hi68"], np.fmax(to_pace(lo), to_pace(hi)), rtol=1e-12)
+    assert not np.allclose(o["hi68"], m["hi68"])  # the monotone ones differ where the curve has bumps
+    # every point names the session and stretch that set it, held for exactly its duration
+    for k, d in enumerate(off["x"]):
+        assert o["aid"][k] in ids and not o["notes"][k].startswith("held ")
+        a, b = (seconds(x) for x in o["notes"][k].split(", ")[1].split(" into")[0].split("–"))
+        assert b - a == pytest.approx(d, abs=1)
+    assert "observed bests" in off["note"] and "monotone" not in off["note"] and "thick line is monotone" in on["note"]
+    # the tables are those of the monotone curve either way
+    assert off["table"] == on["table"] and "monotone curve takes" in off["table"]["note"]
+
+
+def test_rides_reference_follows_the_main_line(root, client):
+    _, fid = seed_rides(root)
+    on, off = efforts(client, fid), efforts(client, fid, monotone="false")
+    d = np.array(off["x"], float)
+    p = np.array(off["lines"][0]["y"], float)
+    assert np.allclose(off["reference"]["y"], np.exp(np.mean(np.log(p * d))) / d)
+    assert np.allclose(off["work"]["lines"][0], p * d / 1e3) and off["work"]["observed"] is None
+    assert "fitted to the first observed line" in off["note"] and "fitted to the first monotone line" in on["note"]
+    assert off["table"] == on["table"]
+    r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"monotone": "false"})
+    assert r.text == client.get(f"/api/p/me/fits/{fid}/efforts.csv").text
+
+
+# --- the fit's date range and the fit's own sessions ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "window, kind, want",
+    [
+        ({"kind": "boxcar", "days": 90.0, "until": "2026-08-30", "from": None}, "fit", ("2026-06-02", "2026-08-30")),
+        ({"kind": "boxcar", "days": 90.0, "until": "2026-08-30", "from": "2026-07-01"}, "fit",
+         ("2026-07-01", "2026-08-30")),
+        ({"kind": "exp", "days": 10.0, "until": "2026-08-30", "from": None}, "fit", ("2026-07-12", "2026-08-30")),
+        ({"kind": "single", "days": 91.0, "until": "2026-08-30", "from": None}, "fit", (None, "2026-08-30")),
+        ({"kind": "single", "days": 91.0, "until": "2026-08-30", "from": "2026-05-04"}, "fit",
+         ("2026-05-04", "2026-08-30")),
+        # a rolling fit is its newest window; its From is the first window's end
+        ({"kind": "boxcar", "days": 30.0, "until": "2026-08-30", "from": "2026-04-01"}, "rolling",
+         ("2026-08-01", "2026-08-30")),
+    ],
+)  # fmt: skip
+def test_fit_range_for_each_window_kind(window, kind, want):
+    lo, hi = SE.fit_range({"window": window, "kind": kind})
+    assert (lo and lo.isoformat(), hi.isoformat()) == want
+
+
+def test_the_fits_sessions_against_all(root, client, monkeypatch):
+    ids, fid = model_ui.seed(root)  # the fit has the first 4 of 6 runs
+    raw = fx.synth_run(60, fx.T0 + timedelta(days=5), corrupt=fast_stretch)
+    (planted,) = A.add_files(root, "me", [("8800_ACTIVITY.fit", raw)])["added"]
+    every = efforts(client, fid, sessions="all")
+    fit = efforts(client, fid, sessions="fit")
+    assert every["lines"][0]["label"] == "All (7 road runs)" and at(every, 0, 300, "aid") == planted["id"]
+    assert fit["lines"][0]["label"] == "The fit's 4 road runs" and set(fit["lines"][0]["aid"]) <= set(ids[:4])
+    assert fit["title"] == "Best grade-adjusted pace by duration, the fit's road runs" and fit["sessions_note"] is None
+    mile = {o["sessions"]: next(r for r in o["table"]["rows"] if r["name"] == "1 mile") for o in (every, fit)}
+    assert mile["all"]["aid"] == planted["id"] and mile["fit"]["aid"] in ids[:4]
+    # the two pairings, one click each
+    both = efforts(client, fid, sessions="fit", compare="all")
+    assert [ln["label"] for ln in both["lines"]] == ["The fit's 4 road runs", "All (7 road runs)"]
+    assert at(both, 1, 300, "aid") == planted["id"] and at(both, 0, 300, "aid") in ids[:4]
+    rev = efforts(client, fid, sessions="all", compare="fit")
+    assert [ln["label"] for ln in rev["lines"]] == ["All (7 road runs)", "The fit's 4 road runs"]
+    assert rev["table"]["columns"][-1]["title"] == "Pace, The fit's 4 road runs"
+    # the CSV says which set it holds
+    r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"sessions": "fit"})
+    assert "best%20efforts%20the%20fit%27s%20road%20runs.csv" in r.headers["content-disposition"]
+    # the fit's sessions, whatever the surface chosen; what is in force is said
+    assert efforts(client, fid, sessions="fit", surface="trail")["lines"][0]["label"] == "The fit's 4 road runs"
+    assert fit["in_force"]["surface"] == "road"
+    # a fit session excluded since is left out, and said
+    client.patch(f"/api/p/me/activities/{ids[1]}", json={"exclude": True, "reason": "test"})
+    out = efforts(client, fid, sessions="fit")
+    assert out["lines"][0]["label"] == "The fit's 3 road runs" and ids[1] not in out["lines"][0]["aid"]
+    assert out["sessions_note"] == "Of the fit's 4 sessions, 1 now excluded; left out."
+    # the fit's date range is a date filter: the surface applies, sessions the fit left out are in
+    rng = efforts(client, fid, sessions="range")
+    lo, hi = SE.fit_range(F.read_meta(root, "me", fid))
+    assert rng["in_force"]["from"] == (lo and lo.isoformat()) and rng["in_force"]["through"] == hi.isoformat()
+    assert rng["lines"][0]["label"].startswith("Fit's dates, ")
+    assert client.get(f"/api/p/me/fits/{fid}/efforts", params={"sessions": "some"}).status_code == 400
+    # switching only selects sessions: every curve comes from the cache
+    loaded = []
+    real = SE.Source.session
+    monkeypatch.setattr(SE.Source, "session", lambda self, aid: loaded.append(aid) or real(self, aid))
+    monkeypatch.setattr(SE, "draw_envelopes", lambda *a: None)
+    for q in ({"sessions": "fit"}, {"sessions": "all"}, {"sessions": "range", "compare": "fit"}):
+        efforts(client, fid, **q)
+    assert loaded == []
+
+
+def test_rides_the_fits_sessions(root, client):
+    _ids, fid = seed_rides(root)
+    files = [
+        (f"{5100 + i}_ACTIVITY.fit", fx.synth_ride(70 + i, fx.T0 + timedelta(days=20 + i, hours=5))) for i in range(2)
+    ]
+    A.add_files(root, "me", files)
+    out = efforts(client, fid, sessions="fit", compare="all")
+    assert [ln["label"] for ln in out["lines"]] == ["The fit's 4 rides", "All (6 rides)"]
+    assert out["title"] == "Best power by duration, the fit's rides"

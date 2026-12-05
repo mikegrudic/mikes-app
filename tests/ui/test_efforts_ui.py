@@ -166,3 +166,106 @@ def test_surface_choice_changes_the_curve_and_is_remembered(model, tmp_path):
     model.locator(".m-eff canvas").first.wait_for()
     expect(model.locator("select[aria-label='Surface']")).to_have_value("all")
     expect(model.locator("[data-tab=efforts] .m-plothead").first).to_contain_text("All (8 runs)")
+
+
+def test_monotone_toggle(model):
+    open_view(model)
+    head = model.locator("[data-tab=efforts] .m-plothead").first
+    table = model.locator("[data-tab=efforts] .m-efftable")
+    before = table.inner_text()
+    expect(head).to_contain_text("All, observed")
+    n_on = model.locator(".m-eff").evaluate("el => el.chart.u.series.length")
+    assert n_on == 7  # x, the monotone line, 4 band edges, the observed line
+
+    model.locator("[data-tab=efforts] label", has_text="Monotone").click()  # 98.css hides the box itself
+    expect(head).not_to_contain_text("observed")
+    model.wait_for_function("document.querySelector('.m-eff')?.chart?.u.series.length === 6")
+    labels = model.locator(".m-eff").evaluate("el => el.chart.u.series.map((s) => s.label)")
+    assert labels[1] == "All (6 road runs)" and not any("observed" in x for x in labels)
+    note = model.locator("[data-tab=efforts] .m-note").last.inner_text()
+    assert "thick line is monotone" not in note and "observed bests" in note
+    expect(head).to_contain_text("68 %")  # the observed line has the bands now
+    assert table.inner_text() == before  # the table is the monotone curve's either way
+
+    # its tooltip names the session and stretch, and a click opens it
+    over = model.locator(".m-eff .u-over").bounding_box()
+    p = model.locator(".m-eff").evaluate(POINT)
+    model.mouse.move(over["x"] + p["x"], over["y"] + p["y"])
+    tip = model.locator(".m-eff .chart-tip")
+    expect(tip).to_contain_text(re.compile(r"All \(6 road runs\) \d+:\d\d /mi \(68 %: "))
+    line = httpx.get(f"{model.base}/api/p/me/fits/{model.fid}/efforts", params={"monotone": "false"}).json()["lines"][0]
+    assert line["notes"][p["i"]] in tip.inner_text() and "held" not in tip.inner_text()
+    model.mouse.click(over["x"] + p["x"], over["y"] + p["y"])
+    expect(model.locator(".m-views > menu > li", has_text="Sessions")).to_have_attribute("aria-selected", "true")
+    model.wait_for_function(
+        "([lo, hi]) => { const r = document.querySelector('.m-hr')?.chart?.xRange();"
+        " return r && Math.abs(r[0] - lo) < 1e-6 && Math.abs(r[1] - hi) < 1e-6; }",
+        arg=[line["from_min"][p["i"]], line["to_min"][p["i"]]],
+    )
+
+    # the choice survives a reload
+    model.reload()
+    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Best efforts").click()
+    model.locator(".m-eff canvas").first.wait_for()
+    expect(model.locator("[data-tab=efforts] .m-plothead").first).not_to_contain_text("observed")
+    assert not model.locator("[data-tab=efforts] input[type=checkbox]").last.is_checked()
+
+
+def test_sessions_choice_follows_the_fit(model, tmp_path):
+    from mikes_app.jobs.kinds import fit as fit_kind
+
+    params = {"ids": model.ids[:2], "slow": False, "n_boot": 0, "compare": False, "cv": False,
+              "window": {"kind": "boxcar", "days": 10, "until": "2026-09-06"}}  # fmt: skip
+    fid2 = fit_kind.run(model_ui.Ctx(tmp_path / "data", params))["fit_id"]
+    model.reload()
+    model.get_by_role("tab", name="Model", exact=True).click()
+    model.locator(".m-fitsel").select_option(model.fid)
+    open_view(model)
+    sess = model.locator("select[aria-label='Sessions']")
+    lo, hi = model.locator("input[aria-label='Sessions from']"), model.locator("input[aria-label='Sessions through']")
+    surface = model.locator("select[aria-label='Surface']")
+    head = model.locator("[data-tab=efforts] .m-plothead").first
+    expect(sess).to_have_value("all")
+    expect(head).to_contain_text("All (6 road runs)")
+
+    # exactly the fit's sessions: the dates and surface do not apply, and say what is in force
+    sess.select_option("fit")
+    expect(head).to_contain_text("The fit's 4 road runs")
+    expect(head).to_contain_text("Best grade-adjusted pace by duration, the fit's road runs")
+    expect(lo).to_be_disabled()
+    expect(hi).to_be_disabled()
+    expect(surface).to_be_disabled()
+    expect(surface).to_have_value("road")
+
+    # the fit's date range fills the fields, which stay editable; editing one makes the dates custom
+    sess.select_option("range")
+    expect(lo).to_be_enabled()
+    rng = httpx.get(f"{model.base}/api/p/me/fits/{model.fid}/efforts", params={"sessions": "range"}).json()
+    expect(hi).to_have_value(rng["in_force"]["through"])
+    expect(lo).to_have_value(rng["in_force"]["from"] or "")
+    expect(head).to_contain_text("Fit's dates, ")
+
+    # another fit in the Result list: its dates
+    model.locator(".m-fitsel").select_option(fid2)
+    expect(lo).to_have_value("2026-08-28")
+    expect(hi).to_have_value("2026-09-06")
+    expect(head).to_contain_text("Fit's dates, 2026-08-28 to 2026-09-06 (")
+    sess.select_option("fit")
+    expect(head).to_contain_text("The fit's 2 road runs")
+    sess.select_option("range")
+    expect(lo).to_have_value("2026-08-28")
+    lo.fill("2026-09-01")
+    lo.dispatch_event("change")
+    expect(sess).to_have_value("custom")
+    expect(head).to_contain_text("2026-09-01 to 2026-09-06 (")
+
+    # remembered
+    sess.select_option("fit")
+    expect(head).to_contain_text("The fit's 2 road runs")
+    model.reload()
+    model.get_by_role("tab", name="Model", exact=True).click()
+    model.locator(".m-fitsel").select_option(fid2)
+    model.get_by_role("tab", name="Best efforts").click()
+    expect(model.locator("select[aria-label='Sessions']")).to_have_value("fit")
+    expect(model.locator("[data-tab=efforts] .m-plothead").first).to_contain_text("The fit's 2 road runs")
