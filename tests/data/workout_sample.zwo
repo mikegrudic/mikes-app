@@ -1,0 +1,19 @@
+<workout_file>
+    <author>Test</author>
+    <name>Sample over-unders</name>
+    <description>Hand-written test workout covering each supported element.</description>
+    <sportType>bike</sportType>
+    <tags/>
+    <workout>
+        <Warmup Duration="600" PowerLow="0.40" PowerHigh="0.75" Cadence="85"/>
+        <SteadyState Duration="300" Power="0.88" Cadence="90">
+            <textevent timeoffset="10" message="Settle in"/>
+        </SteadyState>
+        <IntervalsT Repeat="4" OnDuration="60" OffDuration="90" OnPower="1.20" OffPower="0.50" Cadence="100" CadenceResting="80"/>
+        <Ramp Duration="240" PowerLow="0.60" PowerHigh="0.95"/>
+        <FreeRide Duration="120" FlatRoad="1"/>
+        <MaxEffort Duration="20"/>
+        <Bogus Duration="30"/>
+        <Cooldown Duration="300" PowerLow="0.70" PowerHigh="0.35"/>
+    </workout>
+</workout_file>
