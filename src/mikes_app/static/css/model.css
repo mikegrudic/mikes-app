@@ -72,6 +72,29 @@ tr.m-excluded.highlighted td { color: #fff; }
 /* stretches found automatically: the same hatch in maroon */
 .m-swatch.hatch.auto, .m-badmark.auto { border-color: #800000; background: repeating-linear-gradient(135deg, #800000 0 1px, #fff 1px 4px); }
 
+/* Parameters: the model's equations, KaTeX on white beside the list of fitted values; each parameter in its colour */
+.m-eqhead { margin-top: 2px; }
+.m-eqbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; margin-top: 2px; padding: 3px 8px 4px;
+  background: #fff; box-shadow: var(--sunken); }
+.m-eqleft { min-width: 0; }
+.m-eqmath { overflow-x: auto; }
+.m-eqmath .katex-display { margin: 0 0 4px; }
+.m-eqmath .katex-display > .katex { text-align: left; }
+.m-eq .katex { font-size: 1.1em; -webkit-font-smoothing: antialiased; }
+.m-eqlist { border-collapse: collapse; align-self: start; }
+.m-eqlist th, .m-eqlist td { padding: 0 4px; white-space: nowrap; height: 16px; }
+.m-eqlist > thead > tr > th { background: none; box-shadow: none; position: static; height: 14px; color: var(--shadow); text-align: left; }
+.m-eqlist > thead > tr > th.num, .m-eqlist .num { text-align: right; }
+.m-eqlist tr.m-eqheld td:not(.m-eqsym) { color: var(--shadow); }
+.m-eqnotes { color: var(--shadow); }
+.m-eqnotes p { margin: 0; }
+body.phone .m-eqbox { grid-template-columns: minmax(0, 1fr); } /* the list under the equations */
+.m-pswatch { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: -1px; background: var(--c);
+  border: 1px solid #000; }
+.m-pname { color: var(--c); }
+.m-perf td.m-hcol { color: var(--hc); }
+.m-perf tr.highlighted td.m-hcol { color: inherit; }
+
 /* Best efforts: the table from the monotone curve under the plots, scrolling past about eight rows */
 .m-efftablehead button { min-width: 0; min-height: 19px; padding: 0 8px; font-weight: normal; }
 .m-fold { min-width: 0 !important; min-height: 0 !important; width: 16px; height: 16px; padding: 0 !important; font-size: 8px; }

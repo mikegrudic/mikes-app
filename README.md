@@ -149,7 +149,11 @@ own, put a `.py` file defining `MODEL` (an `hrmodel.models.HRModel`) in `~/mikes
 appears in the Model tab. `hrmodel.models.check_model` reports what a model is missing. To name the parameters
 and derived quantities in the app's tables and charts, give `MODEL` an attribute `labels`, a dict mapping each name to
 `(label, unit)`, e.g. `{"recovery": ("Recovery rate", "bpm/min")}`; names without one show the app's own label or
-the bare name.
+the bare name. For a fit made with a built-in model, the Parameters view shows the model's equations (rendered with
+KaTeX), each parameter's fitted value, 68 % interval and unit, and the typical per-session baseline; every parameter
+keeps one colour in the equations, the tables and the Trends plots. A model file gets the panel by giving `MODEL` an
+attribute `latex`, a list of equation lines in which `@name` stands for parameter `name` (`@h` for the baseline),
+e.g. `[r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,v"]`.
 
 ## Test
 

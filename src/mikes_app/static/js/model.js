@@ -7,6 +7,7 @@ import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
 import { openRoute } from './routes.js';
+import { equationsPanel } from './equations.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
@@ -369,11 +370,14 @@ export async function mount(el, ctx) {
     }
   }
 
-  const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', { title: r.tip }, h('th', {}, r.label), h('td', {}, r.value)))));
+  const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', { title: r.tip }, h('th', {}, r.color ? swatch(r.color) : null, r.label), h('td', {}, r.value)))));
   const simpleTable = (cols, rows, cls = '') => h('div', { class: 'sunken-panel m-tbl ' + cls },
     h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))),
-      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null }, r[c.key] ?? '')))))));
+      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null, style: c.color ? `color: ${c.color}` : null }, r[c.key] ?? '')))))));
   const plotBox = (cls) => h('div', { class: 'm-plot ' + (cls || '') });
+  // a parameter's colour, as the server assigns it, beside its name
+  const swatch = (color) => h('i', { class: 'm-pswatch', style: `--c: ${color}` });
+  const paramName = (p) => (p.color ? h('span', { class: 'm-pname', style: `--c: ${p.color}` }, swatch(p.color), p.name) : p.name);
   // Inline keys for a chart's heading: [[label, colour, 'line' | 'dash' | 'dot' | 'band68' | 'band95'], ...]
   const keys = (items) => h('span', { class: 'm-keys' }, items.map(([label, color, kind = 'line']) =>
     h('span', { class: 'm-key' }, h('i', { class: `m-swatch ${kind}`, style: `--c: ${color}` }), label)));
@@ -401,7 +405,9 @@ export async function mount(el, ctx) {
     const s = await ctx.api.get(ctx.p(`/fits/${fitId}`));
     if (token !== viewToken) return;
     const resp = plotBox('m-resp m-fill');
+    const eqToggle = () => { st.eqOpen = st.eqOpen === false; keep(); renderView(); };
     clear(panel,
+      s.equations ? equationsPanel(s.equations, { open: st.eqOpen !== false, onToggle: eqToggle }) : null,
       h('div', { class: 'm-cols' },
         h('div', {}, h('h4', {}, 'Fit'), kv(s.info)),
         h('div', {}, h('h4', {}, 'Held-out error against fixed grade adjustments'),
@@ -410,7 +416,7 @@ export async function mount(el, ctx) {
             : h('p', { class: 'muted' }, 'Not cross-validated.'))),
       h('h4', {}, 'Parameters'),
       simpleTable([{ key: 'name', title: 'Name' }, { key: 'label', title: 'Meaning' }, { key: 'value_str', title: 'Value', num: 1 },
-        { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params),
+        { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params.map((p) => ({ ...p, name: paramName(p) }))),
       s.derived.length ? [h('h4', {}, 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },
           { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived)] : null,
@@ -464,6 +470,7 @@ export async function mount(el, ctx) {
       const r = await ctx.api.get(ctx.p(`/fits/${fitId}/sessions`));
       if (token !== viewToken) return;
       perfRows = r.sessions;
+      perfBox.style.setProperty('--hc', r.colors.h); // the baseline column in the baseline's colour
       perfFor = fitId;
     }
     drawPerf();
@@ -506,7 +513,7 @@ export async function mount(el, ctx) {
       { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px' },
       { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
       { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px' },
-      { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px' },
+      { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px', cls: 'm-hcol' },
       { key: 'n_bad', title: 'Bad', render: (r) => (r.n_bad ? [badMark(r), ` ${r.n_bad}`] : ''), tip: (r) => r.bad_str, width: '36px' },
       { key: 'status', title: 'Sample', render: (r) => [r.status, r.bad_mark ? h('span', { class: 'm-differs' }, ` · ${r.bad_mark}`) : null],
         tip: (r) => (r.bad_differs ? 'Its flagged stretches are not the ones this fit left out: refit to apply them.' : null) },
@@ -688,16 +695,17 @@ export async function mount(el, ctx) {
       lvl.value = st.level;
       lvl.addEventListener('change', () => { st.level = lvl.value; keep(); renderView(); });
       const box = plotBox('m-roll m-fill');
+      const q = list.find((x) => x.key === st.quantity);
+      const pc = st.raw && q?.color; // a raw parameter is drawn in its own colour
       parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Rolling '), qSel, lvl,
         check('raw', 'Raw parameters', { onchange: () => renderView() }), h('span', { class: 'm-grow' }),
-        keys([['window estimate', VGA.black], ['68 % band', VGA.navy, 'band68'], ['95 % band', VGA.navy, 'band95']])), box,
+        keys([['window estimate', pc || VGA.black], ['68 % band', pc || VGA.navy, 'band68'], ['95 % band', pc || VGA.navy, 'band95']])), box,
       h('p', { class: 'm-note' }, r.note));
-      const q = list.find((x) => x.key === st.quantity);
       if (q) {
         const b = { ...q };
         if (st.level === '68') b.lo95 = b.hi95 = null;
         if (st.level === '95') b.lo68 = b.hi68 = null;
-        const ch = banded(r.x, q.mid, b, VGA.navy, q.label);
+        const ch = banded(r.x, q.mid, b, pc || VGA.navy, q.label, pc || VGA.black);
         ch.series[0].label = q.label;
         ch.whiskers = [{ mid: 1 }];
         setTimeout(() => draw('roll', box, { ...ch, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: q.unit || q.key, format: q.format } }));
@@ -706,13 +714,13 @@ export async function mount(el, ctx) {
     const bbox = plotBox('m-base m-fill');
     parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Baselines and trend; bandwidth '), tauIn,
       h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); }), h('span', { class: 'm-grow' }),
-      keys([['session baseline', VGA.black, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])),
+      keys([['session baseline', t.colors.h, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])),
     bbox,
     h('p', { class: 'm-note' }, t.trend ? `Timescale ${t.trend.tau_str}; scatter ${t.trend.scatter_str}; forecast for today ${t.trend.forecast_str}. ` : '', t.trend_note));
     clear(panel, parts);
     // baselines as points at session times, the smoothed level at the same times
     const x = t.baselines.x;
-    const series = [{ label: 'Session baseline', color: VGA.black, line: false }];
+    const series = [{ label: 'Session baseline', color: t.colors.h, line: false }];
     const data = [x, t.baselines.h];
     const bands = [];
     if (t.trend) {
@@ -1018,7 +1026,7 @@ export async function mount(el, ctx) {
       c.trend ? [kv([{ label: 'z-score spread', value: c.trend.z_sd_str }, { label: 'Coverage', value: c.trend.coverage_str },
         { label: 'Timescale', value: c.trend.tau_str }]), zBox] : h('p', { class: 'muted' }, c.note),
       h('h4', {}, 'Recorded forecast errors of new sessions (out-of-sample)'),
-      fc.length ? simpleTable([{ key: 'date_str', title: 'Date' }, { key: 'baseline_str', title: 'Baseline', num: 1 },
+      fc.length ? simpleTable([{ key: 'date_str', title: 'Date' }, { key: 'baseline_str', title: 'Baseline', num: 1, color: c.colors.h },
         { key: 'baseline_forecast_str', title: 'Forecast', num: 1 }, { key: 'z_str', title: 'z', num: 1 },
         { key: 'rms_forecast_str', title: 'HR RMS (forecast)', num: 1 }, { key: 'mean_forecast_str', title: 'Mean', num: 1 },
         { key: 'rms_fitted_str', title: 'HR RMS (own baseline)', num: 1 }], fc)

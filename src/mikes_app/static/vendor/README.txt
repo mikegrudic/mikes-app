@@ -23,3 +23,11 @@ uplot/         uPlot 1.6.32
                The fonts are the FontStructions "MS Sans Serif" and "MS Sans Serif Bold" by "lou"
                (https://fontstruct.com/fontstructions/show/1384746 and /1384862), licensed CC BY-SA 3.0;
                their licence and readme files are in 98css/font-licence/.
+
+katex/         KaTeX 0.19.1
+               https://registry.npmjs.org/katex/-/katex-0.19.1.tgz, which matched the registry's integrity
+               sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==
+               https://github.com/KaTeX/KaTeX
+               MIT, see katex/LICENSE
+               dist/katex.min.js, dist/katex.min.css and the 20 dist/fonts/*.woff2 it references. The stylesheet also
+               lists .woff and .ttf fallbacks, left out: every browser the app runs in takes the woff2 first.

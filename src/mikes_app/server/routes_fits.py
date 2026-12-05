@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
+from mikes_app.server.equations import equations, param_colors
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import pace_axis, pace_from_speed
 from mikes_app.server.routes_activities import (
@@ -306,6 +307,8 @@ def summary(pid: str, fid: str, request: Request):
     sd = ens.draws.std(0) if ens is not None else np.full(len(fit.names), np.nan)
     lo, hi = _band(ens, ens.draws, 68) if 68 in levels else (None, None)
     labels = model_labels(model)
+    h_band = _band(ens, ens.h_typ, 68) if 68 in levels and ens.h_typ is not None else None  # of the typical baseline
+    colors = param_colors(fit.names)
     params = []
     for j, name in enumerate(fit.names):
         free = name in fit.free
@@ -318,6 +321,7 @@ def summary(pid: str, fid: str, request: Request):
             "sd_str": "held" if not free else num(sd[j], ".2g"),
             "interval_str": f"{num(lo[j])} – {num(hi[j])}" if lo is not None and free else "",
             "free": free,
+            "color": colors.get(name),
         })  # fmt: skip
     derived = []
     if fit.derived:
@@ -382,6 +386,9 @@ def summary(pid: str, fid: str, request: Request):
         "levels": levels,
         "band_note": APPROX if levels else "The ensemble is too small for a band.",
         "response": response_curve(model, fit, units),
+        "colors": colors,
+        "equations": equations(fit, model, lo, hi, h_band, units, colors,
+                               lambda n: label_unit(n, labels, PARAM_LABELS)),
         "has_curve": (d / "curve.npz").is_file(),
         "has_rolling": (d / "rolling.json").is_file(),
         "current": _current(_root(request), pid).get(meta["sport"]) == fid,
@@ -409,6 +416,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
     """Rolling windows (derived quantities and raw parameters, 68 and 95 % jackknife bands where the window
     has enough sessions) and per-session baselines with their smoothed trend. tau: "auto" or days."""
     d, fit, meta = _load(request, pid, fid)
+    colors = param_colors(fit.names)
     rolling = None
     if (d / "rolling.json").is_file():
         wins = read_json(d / "rolling.json")["windows"]
@@ -438,7 +446,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         ]  # fmt: skip
         names = wins[0]["names"] if wins else []
         params = [
-            {**quantity(n, PARAM_LABELS, lambda u: 4),
+            {**quantity(n, PARAM_LABELS, lambda u: 4), "color": colors.get(n),
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
             for j, n in enumerate(names)
         ]  # fmt: skip
@@ -458,6 +466,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         "x_format": fmt.hint("date"),
         "y_format": fmt.hint("num", "bpm", 1),
         "trend": tr[0] if tr else None,
+        "colors": colors,
         "trend_note": note or "Smoothed level of the per-session baselines (local-level model); "
         "band from the smoother, approximate.",
     })  # fmt: skip
@@ -583,7 +592,8 @@ def sessions(pid: str, fid: str, request: Request):
             "bad_differs": p["bad_differs"],
             "bad_mark": "flags differ" if p["bad_differs"] else "",
         })  # fmt: skip
-    return NumpyJSONResponse({"sessions": rows})
+    names = read_json(F.fit_dir(_root(request), pid, fid) / "result.json")["params"]["names"]
+    return NumpyJSONResponse({"sessions": rows, "colors": param_colors(names)})
 
 
 def spans_str(sp) -> str:
@@ -681,12 +691,13 @@ def session(pid: str, fid: str, aid: str, request: Request):
         ]
     numbers += [
         {"label": "Baseline" if len(h) == 1 else "Baselines (per hour)", "value": ", ".join(f"{x:.1f}" for x in h)
-         + " bpm"},
+         + " bpm", "color": param_colors(fit.names)["h"]},
         {"label": "Weight in the fit", "value": f"{v['weight']:.3g}"},
         {"label": "Scored", "value": "after the first 2 min"
          + (f", without {spans_str(v['bad_used'])}" if v["bad_used"] else "")},
     ]  # fmt: skip
     out["numbers"] = numbers
+    out["colors"] = param_colors(fit.names)
     return NumpyJSONResponse(out)
 
 
@@ -791,4 +802,5 @@ def calibration(pid: str, fid: str, request: Request, tau: str = "auto"):
         }
     out["x_format"], out["y_format"] = fmt.hint("date"), fmt.hint("num", "", 2)
     out["forecasts"] = [forecast_out(r) for r in F.list_forecasts(_root(request), pid, meta["sport"])]
+    out["colors"] = param_colors(fit.names)
     return NumpyJSONResponse(out)
