@@ -729,14 +729,15 @@ export function mount(el, ctx) {
   ctx.bus.on('settings-changed', () => {
     if (rid && last) run();
   });
-  ctx.bus.on('job-finished', (job) => {
-    if (!/fit/.test(job.kind)) return;
-    hr.key = null; // a new fit can change the forecast
+  const fitsChanged = () => {
+    hr.key = null; // a new fit can change the forecast, a renamed one its note
     if (hr.el && last) {
       requestHr(hrKey(last), last.settings);
       drawHr();
     }
-  });
+  };
+  ctx.bus.on('fits-changed', fitsChanged);
+  ctx.bus.on('job-finished', (job) => /fit/.test(job.kind) && fitsChanged());
   ctx.bus.on('range-selected', (r) => {
     rangeX = r ? [r.x0, r.x1] : null;
     if (rid && last) run();

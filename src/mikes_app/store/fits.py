@@ -89,6 +89,37 @@ def new_fit_dir(root: Path, pid: str) -> tuple[str, Path]:
     return make_unique_dir(fits_dir(root, pid))
 
 
+def auto_name(p: dict, until: str, kind: str = "fit") -> str:
+    """The name a fit job gives a fit when its request names none: ``Run road, 91-day window to 2026-12-05``."""
+    w = p["window"]
+    days = f"{w['days']:g}"
+    what = {"single": "all sessions", "boxcar": f"{days}-day window", "exp": f"exp. window, τ = {days} d"}[w["kind"]]
+    surface = f" {p['surface']}" if p["sport"] == "run" and p["surface"] != "both" else ""
+    label = f"{p['sport'].capitalize()}{surface}, {what} to {until}"
+    return "Rolling: " + label if kind == "rolling" else label
+
+
+NAME_MAX = 100
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def rename_fit(root: Path, pid: str, fid: str, name: str | None) -> dict:
+    """Give a stored fit a new name, or with an empty one its automatic name back. Nothing else changes."""
+    if name is not None and not isinstance(name, str):
+        raise ValueError("a fit's name must be text")
+    name = (name or "").strip()
+    if len(name) > NAME_MAX:
+        raise ValueError(f"a fit's name can be at most {NAME_MAX} characters, not {len(name)}")
+    if _CONTROL.search(name):
+        raise ValueError("a fit's name cannot contain control characters such as tabs or line breaks")
+    d = fit_dir(root, pid, fid)
+    with _locked(fits_dir(root, pid) / ".meta.lock"):
+        meta = read_json(d / "meta.json")
+        meta["name"] = name or auto_name(meta["params"], meta["window"]["until"], meta.get("kind", "fit"))
+        write_json(d / "meta.json", meta)
+    return meta
+
+
 def delete_fit(root: Path, pid: str, fid: str) -> None:
     d = fit_dir(root, pid, fid)
     (d / "meta.json").unlink()

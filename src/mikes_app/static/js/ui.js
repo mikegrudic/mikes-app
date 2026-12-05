@@ -434,14 +434,16 @@ export async function confirmBox(text, { title, ok = 'OK', cancel = 'Cancel', ic
 }
 
 // Single-line text prompt. Resolves to the trimmed text, or null when cancelled or left empty.
-export async function promptBox(text, { title, value = '', ok = 'OK' } = {}) {
+// The trimmed text on OK; null on Cancel, and on an empty OK unless allowEmpty (then '').
+export async function promptBox(text, { title, value = '', ok = 'OK', allowEmpty = false } = {}) {
   const input = h('input', { type: 'text', value, class: 'wide' });
   const v = await dialog({
     title,
     body: h('div', { class: 'field-row-stacked' }, h('label', {}, text), input),
     buttons: [{ label: ok, value: true, default: true }, { label: 'Cancel', value: false }],
   }).result;
-  return v === true && input.value.trim() ? input.value.trim() : null;
+  if (v !== true) return null;
+  return input.value.trim() || (allowEmpty ? '' : null);
 }
 
 function iconEl(name) {

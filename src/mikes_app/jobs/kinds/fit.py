@@ -36,14 +36,6 @@ def default_workers():
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
-def window_label(p, until):
-    w = p["window"]
-    days = f"{w['days']:g}"
-    what = {"single": "all sessions", "boxcar": f"{days}-day window", "exp": f"exp. window, τ = {days} d"}[w["kind"]]
-    surface = f" {p['surface']}" if p["sport"] == "run" and p["surface"] != "both" else ""
-    return f"{p['sport'].capitalize()}{surface}, {what} to {until}"
-
-
 def select(ctx, p):
     """Model, fit options, the sessions with positive weight and their weights, the window's end, the sessions
     skipped, the flagged stretches the sessions were loaded without, and the runs the strap-only rule left out."""
@@ -193,7 +185,7 @@ def run(ctx):
         {
             "sport": p["sport"],
             "kind": "fit",
-            "name": p["name"] or window_label(p, until),
+            "name": p["name"] or F.auto_name(p, until, "fit"),
             "window": {**p["window"], "until": until},
             "surface": p["surface"],
             "heldout_rms": checks.heldout("rms"),

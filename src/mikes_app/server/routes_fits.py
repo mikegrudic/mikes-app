@@ -208,6 +208,16 @@ def set_current(pid: str, body: CurrentPut, request: Request):
     return _current(_root(request), pid)
 
 
+@router.patch("/api/p/{pid}/fits/{fid}")
+def rename_fit(pid: str, fid: str, body: dict, request: Request):
+    """{"name": text}: rename the fit; an empty name gives it its automatic name back. The fit's row, as listed."""
+    if set(body) != {"name"}:
+        raise ValueError('send {"name": "..."}; an empty name restores the automatic one')
+    root = _root(request)
+    m = F.rename_fit(root, pid, fid, body["name"])
+    return fit_row(m, _current(root, pid), get_settings(root, pid))
+
+
 @router.delete("/api/p/{pid}/fits/{fid}")
 def delete_fit(pid: str, fid: str, request: Request):
     F.delete_fit(_root(request), pid, fid)
@@ -336,6 +346,7 @@ def summary(pid: str, fid: str, request: Request):
         for i, c in enumerate(comp)
     ]
     info = [
+        {"label": "Name", "value": meta["name"]},
         {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
         {"label": "Sport", "value": "Runs" + (f" ({meta['surface']})" if meta.get("surface") else "")
          if meta["sport"] == "run" else "Rides"},
@@ -523,7 +534,7 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
         minutes=tab["minutes"],
         draws=tab["draws"],
         meta={"athlete": pid, "surface": body.surface, "model": fit.model_name, "model_version": fit.model_version,
-              "fit_id": fid, "window": meta["window"], "n_sessions": fit.n_sessions,
+              "fit_id": fid, "fit_name": meta["name"], "window": meta["window"], "n_sessions": fit.n_sessions,
               "estimator": meta.get("estimator")},
     )  # fmt: skip
     c = curve_store.add_curve(root, pid, gc, body.name, "fitted", surface=body.surface)

@@ -279,9 +279,10 @@ export async function mount(el, ctx) {
     fitSel.title = fitSel.selectedOptions[0]?.textContent || ''; // the options are wider than the column
   };
   const currentBtn = button('Set as current', () => setCurrent());
+  const renameBtn = button('Rename…', () => renameFit());
   const deleteBtn = button('Delete', () => deleteFit());
   const resultBox = h('fieldset', { class: 'm-result' }, h('legend', {}, 'Result'),
-    h('div', { class: 'm-row' }, fitSel), h('div', { class: 'm-row' }, currentBtn, deleteBtn));
+    h('div', { class: 'm-row' }, fitSel), h('div', { class: 'm-row' }, currentBtn, renameBtn, deleteBtn));
   const views = tabs([
     { id: 'params', label: 'Parameters' },
     { id: 'sessions', label: 'Sessions' },
@@ -304,7 +305,7 @@ export async function mount(el, ctx) {
       `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})${f.strap_only ? ` · ${f.strap_str}` : ''}${f.settings_mark ? ` · ${f.settings_mark}` : ''}`))
       : h('option', { value: '' }, 'No fits yet: press Fit'));
     pickFit(fitId);
-    currentBtn.disabled = deleteBtn.disabled = !fitId;
+    currentBtn.disabled = renameBtn.disabled = deleteBtn.disabled = !fitId;
     renderView();
   }
 
@@ -326,6 +327,17 @@ export async function mount(el, ctx) {
     if (!f) return;
     await ctx.api.put(ctx.p('/fits/current'), { sport: f.sport, fid: f.id });
     refreshFits();
+  }
+
+  // an empty name gives the fit its automatic name back
+  async function renameFit() {
+    const f = fits.find((x) => x.id === fitId);
+    if (!f) return;
+    const name = await promptBox('Name (empty: the automatic name)', { title: 'Rename fit', value: f.name, allowEmpty: true });
+    if (name === null) return;
+    await ctx.api.patch(ctx.p(`/fits/${f.id}`), { name });
+    await refreshFits();
+    ctx.bus.emit('fits-changed');
   }
 
   async function deleteFit() {

@@ -515,6 +515,7 @@ export function mount(el, ctx) {
   ctx.bus.on('job-finished', (job) => {
     if (/fit/.test(job.kind)) loadFits();
   });
+  ctx.bus.on('fits-changed', () => loadFits()); // a fit renamed
 
   // ---- start ----
   setSource(source);

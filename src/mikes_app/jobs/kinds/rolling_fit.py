@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta
 import numpy as np
 from hrmodel.fit import Ensemble, Fit, baselines, fit, jackknife, kernel_weights
 
-from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit, window_label
+from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit
 from mikes_app.server.jsonutil import to_jsonable
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
@@ -227,7 +227,7 @@ def run(ctx):
         {
             "sport": p["sport"],
             "kind": "rolling",
-            "name": p["name"] or "Rolling: " + window_label(p, until),
+            "name": p["name"] or F.auto_name(p, until, "rolling"),
             "window": {**p["window"], "until": until, "from": dates_grid[-1].isoformat()},
             "surface": p["surface"],
             "heldout_rms": checks.heldout("rms") if checks else None,
