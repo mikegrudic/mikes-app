@@ -159,7 +159,11 @@ class SearchOptions(BaseModel):
     )
     ways_include: str = Field("", title="Include ways", description="OSM way ids to allow whatever their type")
     ways_exclude: str = Field("", title="Exclude ways", description="OSM way ids never to use")
-    minimize: bool = Field(False, title="Minimize", description="Find the flattest route, at least 98% of the distance")
+    minimize: bool = Field(
+        False,
+        title="Minimize",
+        description="Find the flattest route, at least 98% of the distance (grade-adjusted at a GAP pace)",
+    )
     min_loop: float | None = Field(None, ge=0, title="Min loop", description="Shortest loop")
     min_loop_frac: float | None = Field(
         None, ge=0, le=0.99, title="Min loop fraction", description="Shortest loop as a share of the route"
@@ -237,8 +241,6 @@ class SearchOptions(BaseModel):
             raise ValueError("a pace or a GAP pace goes with a time budget")
         if self.minimize and self.gain_target is not None:
             raise ValueError("a climb target already finds the least distance; it can't be combined with minimize")
-        if self.minimize and self.gap is not None:
-            raise ValueError("minimize needs a distance, or a time with a pace")
         shape = self.shape
         if shape == "repeat" and (self.minimize or self.gain_target is not None):
             raise ValueError("repeat routes take a distance or a time, not minimize or a climb target")

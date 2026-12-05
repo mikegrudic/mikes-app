@@ -109,7 +109,6 @@ def test_schema_lists_every_option_once_with_units(client):
         ({"start": [START], "distance": 5, "roads": True, "max_road_fraction": 0.2}, "The max road fraction limits"),
         ({"start": [START], "distance": 5, "roads": True, "roads_only": True}, "Choose trails + roads or roads only"),
         ({"start": [START], "gain_target": 900, "minimize": True}, "A climb target already finds the least distance"),
-        ({"start": [START], "time": "2:00", "gap": "9:00", "minimize": True}, "Minimize needs a distance"),
         ({"start": [START], "distance": 5, "topology": "repeat", "minimize": True}, "Repeat routes take a distance"),
         ({"start": [START], "distance": 5, "ways_exclude": "12, abc"}, "Exclude ways: '12, abc' isn't a list of OSM"),
         ({"start": [START], "distance": 5, "max_sac": 9}, "Max SAC grade: Input should be less than or equal to 6"),
@@ -176,6 +175,13 @@ def test_imperial_search_submits_a_route_search_job(client):
     assert settings["Budget"] == "5:00 at 13:00 /mi GAP" and settings["Time limit"] == "30 s"
     assert settings["Turn penalty"] == "50 ft"
     assert settings["Surface"] == "trails, at most 20% roads"
+
+
+def test_minimize_takes_a_time_at_a_gap_pace(client):
+    r = client.post("/api/p/me/finder/search", json={"start": [START], "time": "2:00", "gap": "9:00", "minimize": True})
+    assert r.status_code == 202, r.text
+    kw = submitted(client, "me", r.json())["params"]["kwargs"]
+    assert kw["minimize"] is True and kw["time_h"] == 2.0 and kw["gap"] == 9.0
 
 
 def test_metric_search_converts_to_vertmaxxer_units(client):
