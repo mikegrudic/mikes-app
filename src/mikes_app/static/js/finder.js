@@ -1,4 +1,4 @@
-// Find panel: max-gain route searches (vertmaxxer) drawn live on the shared map, and summit side trips for the
+// Vertmaxxer panel: max-gain route searches (vertmaxxer) drawn live on the shared map, and summit side trips for the
 // selected route. The server validates the options and supplies every number shown.
 
 import * as maplibregl from '../vendor/maplibre-gl/maplibre-gl.mjs';

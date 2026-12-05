@@ -5,7 +5,7 @@ The compute runs in a Python process on your own machine; the browser tab is its
 
 - **Routes**: a map and linked elevation profile shared by two panels. **Plan** paces a route (target time, GAP
   or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when the
-  curve carries uncertainty. **Find** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for
+  curve carries uncertainty. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for
   the route with the most climbing, drawn live, and puts the result in the route list.
 - **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
   error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the

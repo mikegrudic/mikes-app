@@ -109,7 +109,7 @@ def test_stale_saved_settings_fall_back(page, app_url):
 
 def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     setup(app, import_route)
-    app.get_by_role("tab", name="Find", exact=True).click()
+    app.get_by_role("tab", name="Vertmaxxer", exact=True).click()
     road = app.locator("#route-find select[aria-label='Road curve'] option").first
     expect(road).to_have_text("Current (Strava)")
     app.get_by_role("tab", name="Plan", exact=True).click()

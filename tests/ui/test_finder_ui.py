@@ -1,4 +1,4 @@
-"""Find panel smoke tests. The finder's search, job and network requests are answered with canned responses, so
+"""Vertmaxxer panel smoke tests. The finder's search, job and network requests are answered with canned responses, so
 no solver runs; the rest of the app is the real server."""
 
 import json
@@ -109,7 +109,7 @@ class FakeSearch:
 
 
 def open_find(app):
-    app.get_by_role("tab", name="Find", exact=True).click()
+    app.get_by_role("tab", name="Vertmaxxer", exact=True).click()
     app.locator("#route-find .finder-search").wait_for()
     return app.locator("#route-find")
 
@@ -292,7 +292,7 @@ def test_invalid_options_show_the_servers_message(lenient):
 
 
 def test_phone_leads_with_location_budget_and_search(phone):
-    phone.get_by_role("tab", name="Find", exact=True).click()
+    phone.get_by_role("tab", name="Vertmaxxer", exact=True).click()
     find = phone.locator("#route-find")
     locate, search = find.locator(".finder-locate"), find.locator(".finder-search")
     assert locate.is_visible() and search.is_visible()

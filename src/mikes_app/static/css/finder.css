@@ -1,4 +1,4 @@
-/* Find panel: route search options, live progress, summit side trips. */
+/* Vertmaxxer panel: route search options, live progress, summit side trips. */
 
 .finder { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 6px; }
 .finder fieldset { margin: 0; padding: 6px 8px 8px; min-width: 0; }
