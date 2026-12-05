@@ -4,6 +4,7 @@ import csv
 import datetime
 import io
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -406,6 +407,78 @@ def test_plan_gpx(client):
     np.testing.assert_array_equal(track.lat, p.profile.lat)
     np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s, atol=1e-5)
     assert len(wps) == 7 and datetime.datetime.fromtimestamp(track.time[0]).year >= 2026
+
+
+def fit_duration(content):
+    with warnings.catch_warnings():  # fitparse's own utcfromtimestamp deprecation, once per record
+        warnings.simplefilter("ignore", DeprecationWarning)
+        fit = pytest.importorskip("fitparse").FitFile(io.BytesIO(content))
+        rec = [m.get_values() for m in fit.get_messages("record")]
+    return (rec[-1]["timestamp"] - rec[0]["timestamp"]).total_seconds()
+
+
+def test_exports_without_a_body_use_the_saved_settings(client):
+    rid = add(client)
+    url = f"/api/p/me/routes/{rid}"
+    default = core()
+    # nothing saved: the defaults, as an empty body gives
+    r = client.get(url + "/course.fit")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/vnd.ant.fit"
+    assert "Escarpment%20Race%20Route.fit" in r.headers["content-disposition"]
+    assert (
+        fit_duration(r.content)
+        == round(default.time_s)
+        == fit_duration(client.post(url + "/course.fit", json={}).content)
+    )
+
+    saved = {"target": {"field": "time", "text": "6:00:00"}, "reverse": True}
+    assert client.put(url + "/plan/settings", json=saved).status_code == 200
+    assert fit_duration(client.get(url + "/course.fit").content) == 6 * 3600
+    r = client.get(url + "/plan.gpx")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/gpx+xml")
+    assert "Escarpment%20Race%20Route%20plan.gpx" in r.headers["content-disposition"]
+    track, _ = read_gpx(r.content)
+    p = core(target=("time", 21600.0), reverse=True)
+    np.testing.assert_array_equal(track.lat, p.profile.lat)  # the saved direction
+    np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s, atol=1e-5)
+
+    # a posted body still wins, and an empty one still means the defaults
+    body = {"target": {"field": "time", "text": "4:00:00"}}
+    assert fit_duration(client.post(url + "/course.fit", json=body).content) == 4 * 3600
+    assert fit_duration(client.post(url + "/course.fit", json={}).content) == round(default.time_s)
+    track, _ = read_gpx(client.post(url + "/plan.gpx", json=body).content)
+    assert track.time[-1] - track.time[0] == pytest.approx(4 * 3600, abs=1e-3)
+
+
+def test_exports_without_a_body_fall_back_from_stale_settings(client):
+    rid = add(client)
+    url = f"/api/p/me/routes/{rid}"
+    stale = {"curve": "20000101-000000-000000", "target": {"field": "time", "text": "7:00:00"}}
+    assert client.put(url + "/plan/settings", json=stale).status_code == 200
+    assert plan_of(client, rid, status=404, **stale)  # what the panel then replaces with the defaults
+    assert fit_duration(client.get(url + "/course.fit").content) == round(core().time_s)
+    assert client.get("/api/p/me/routes/nope/course.fit").status_code == 404
+
+
+def test_searched_route_exports_as_searched(client):
+    track, _ = read_gpx(ESC)
+    meta = route_store.add_route(client.root, "me", ESC.read_bytes(), source="finder",
+                                 metadata={"search": {"curves": {"road": "strava", "trail": "minetti"}}})  # fmt: skip
+    rid = meta["id"]
+    road = np.arange(len(track.lat)) % 400 < 150
+    route_store.save_searched(
+        client.root, "me", rid, track.lat, track.lon, track.ele + 3.0 * np.sin(np.arange(len(track.lat))), road
+    )
+    route_store.save_plan(client.root, "me", rid, route_store.LAST_PLAN,
+                          {"as_searched": True, "target": {"field": "gap", "text": "12:30"}, "units": "imperial"})  # fmt: skip
+    url = f"/api/p/me/routes/{rid}"
+    gap = {"field": "gap", "text": "12:30"}
+    searched = by_key(plan_of(client, rid, as_searched=True, target=gap)["metrics"])["time"]["value"]
+    ordinary = by_key(plan_of(client, rid, target=gap)["metrics"])["time"]["value"]
+    assert abs(searched - ordinary) > 60
+    assert fit_duration(client.get(url + "/course.fit").content) == round(searched)
+    t, _ = read_gpx(client.get(url + "/plan.gpx").content)
+    assert t.time[-1] - t.time[0] == pytest.approx(searched, abs=1e-3)
 
 
 def test_route_detail_display_units_and_info(client):

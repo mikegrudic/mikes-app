@@ -1,6 +1,6 @@
 // Routes workspace: route list, map, linked elevation profile, and the Pacing Plan | Vertmaxxer | Info tabs.
 
-import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save, scrollHint, fullscreenButton } from './ui.js';
+import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, popupMenu, load, save, scrollHint, fullscreenButton } from './ui.js';
 import { RouteMap } from './map.js';
 import { chart, VGA } from './chart.js';
 import * as planner from './planner.js';
@@ -8,12 +8,37 @@ import * as finder from './finder.js';
 
 const GROUP = 'route'; // cursor-sync group for the profile and any strips under it
 
+// The selected route's files. The timed ones GET the plan the route's saved settings give, which is the plan the
+// Pacing Plan panel shows, so they work with any side tab open.
+function exportItems(ctx, prefix = '') {
+  const rid = ctx.route?.id;
+  const get = (file) => () => planner.downloadFile(ctx, `/routes/${rid}/${file}`);
+  return [
+    { label: prefix + 'GPX', disabled: !rid, onClick: get('gpx') },
+    { label: prefix + 'GPX with plan times', disabled: !rid, onClick: get('plan.gpx') },
+    { label: prefix + 'Course (.fit) for the watch', disabled: !rid, onClick: get('course.fit') },
+  ];
+}
+
+function exportButton(ctx) {
+  const btn = h('button', { type: 'button', class: 'route-export', disabled: true, 'aria-haspopup': 'menu',
+    title: 'Save the selected route: as stored, or timed by its pacing plan' }, 'Export ▾');
+  btn.addEventListener('click', () => {
+    const r = btn.getBoundingClientRect();
+    popupMenu(r.left, r.bottom, exportItems(ctx));
+  });
+  ctx.bus.on('route-selected', (det) => (btn.disabled = !det));
+  ctx.exportItems = (prefix) => exportItems(ctx, prefix); // the File menu's too, for a folded side column
+  return btn;
+}
+
 export async function mount(el, ctx) {
   const listBox = h('div', { id: 'route-list', class: 'route-list' });
   const listButtons = h('div', { class: 'button-row' },
     h('button', { type: 'button', onclick: () => importGpx(ctx) }, 'Import…'),
     h('button', { type: 'button', onclick: () => rename() }, 'Rename…'),
-    h('button', { type: 'button', onclick: () => remove() }, 'Delete'));
+    h('button', { type: 'button', onclick: () => remove() }, 'Delete'),
+    exportButton(ctx));
   const listPane = h('div', { class: 'pane list-pane' }, listBox, listButtons);
 
   const mapEl = h('div', { id: 'route-map' });

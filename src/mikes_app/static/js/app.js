@@ -106,7 +106,14 @@ async function main() {
   document.getElementById('workspace').replaceWith(top.el);
 
   menuBar(document.getElementById('menubar'), [
-    { label: 'File', items: [{ label: 'Import GPX…', onClick: () => { top.select('routes'); bus.emit('import-gpx'); } }] },
+    {
+      label: 'File',
+      items: () => [
+        { label: 'Import GPX…', onClick: () => { top.select('routes'); bus.emit('import-gpx'); } },
+        // once the Routes panel has mounted
+        ...(ctx.exportItems ? [{ separator: true }, ...ctx.exportItems('Export route: ')] : []),
+      ],
+    },
     { label: 'Garmin', items: [{ label: 'Sync…', onClick: () => garmin.garminSync(ctx) }] },
     {
       label: 'View',

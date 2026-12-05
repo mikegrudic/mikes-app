@@ -34,6 +34,7 @@ from mikes_app.server.routes_curves import curve_out, support_str
 from mikes_app.store import curves as curve_store
 from mikes_app.store import profiles as profile_store
 from mikes_app.store import routes as route_store
+from mikes_app.store.fs import NotFound
 from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
@@ -651,6 +652,18 @@ def _plan(request: Request, pid: str, rid: str, s: PlanSettingsIn) -> Ctx:
     return Ctx(request.app.state.root, pid, rid, s)
 
 
+def _saved_plan(request: Request, pid: str, rid: str) -> Ctx:
+    """The plan the panel shows for the route: its saved settings, else the defaults. Saved settings that no longer
+    plan (a deleted curve) also give the defaults, as in the panel."""
+    root = request.app.state.root
+    if SAVED in route_store.list_plans(root, pid, rid):
+        try:
+            return Ctx(root, pid, rid, PlanSettingsIn(**route_store.load_plan(root, pid, rid, SAVED)))
+        except (ValueError, NotFound, OSError):
+            pass
+    return Ctx(root, pid, rid, PlanSettingsIn())
+
+
 @router.post("/api/p/{pid}/routes/{rid}/plan")
 def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
     c = _plan(request, pid, rid, body)
@@ -716,9 +729,21 @@ def _download(data: bytes, media_type: str, filename: str) -> Response:
                     headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"})  # fmt: skip
 
 
+# The plan's exports: POST plans with the body's settings (an empty object: the defaults); GET with the route's
+# saved settings, for exporting without the Pacing Plan panel.
+
+
 @router.post("/api/p/{pid}/routes/{rid}/course.fit")
 def course_file(pid: str, rid: str, body: PlanSettingsIn, request: Request):
-    c = _plan(request, pid, rid, body)
+    return _course(_plan(request, pid, rid, body))
+
+
+@router.get("/api/p/{pid}/routes/{rid}/course.fit")
+def saved_course_file(pid: str, rid: str, request: Request):
+    return _course(_saved_plan(request, pid, rid))
+
+
+def _course(c: Ctx) -> Response:
     prof = c.plan.profile
     name = c.route["name"]
     data = course_fit(name, prof.lat, prof.lon, prof.elevation, prof.distance, c.plan.elapsed_s)
@@ -734,8 +759,16 @@ def splits_file(pid: str, rid: str, body: PlanSettingsIn, request: Request):
 
 @router.post("/api/p/{pid}/routes/{rid}/plan.gpx")
 def plan_gpx(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    return _timed_gpx(_plan(request, pid, rid, body))
+
+
+@router.get("/api/p/{pid}/routes/{rid}/plan.gpx")
+def saved_plan_gpx(pid: str, rid: str, request: Request):
+    return _timed_gpx(_saved_plan(request, pid, rid))
+
+
+def _timed_gpx(c: Ctx) -> Response:
     """The route in the planned direction, its points timed by the plan from now."""
-    c = _plan(request, pid, rid, body)
     prof = c.plan.profile
     name = c.route["name"]
     start = float(int(time.time()))

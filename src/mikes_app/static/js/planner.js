@@ -44,6 +44,29 @@ function labelled(label, input, suffix = null) {
   return h('div', { class: 'field-row plan-row' }, h('label', { for: input.id, class: 'plan-label' }, label), input, suffix);
 }
 
+// Fetch a profile path and save the response as the file its Content-Disposition names; errors in a message box.
+export async function downloadFile(ctx, path, init = {}) {
+  let r;
+  try {
+    r = await fetch(ctx.api.url(ctx.p(path)), init);
+  } catch {
+    return messageBox("Cannot reach the Mike's App server.", { title: 'Download', icon: 'error' });
+  }
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    return messageBox(j.error || `${r.status} ${r.statusText}`, { title: 'Download', icon: 'error' });
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const m = /filename\*=utf-8''([^;]+)/i.exec(cd);
+  const plain = /filename="([^"]+)"/i.exec(cd);
+  const name = m ? decodeURIComponent(m[1]) : plain ? plain[1] : path.split('/').pop();
+  const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 export function mount(el, ctx) {
   let rid = null;
   let settings = { ...DEFAULTS };
@@ -300,26 +323,11 @@ export function mount(el, ctx) {
     return true;
   }
 
-  async function download(kind) {
+  function download(kind) {
     if (!rid) return;
-    let r;
-    try {
-      r = await fetch(ctx.api.url(ctx.p(`/routes/${rid}/${kind}`)), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
-      });
-    } catch {
-      return messageBox("Cannot reach the Mike's App server.", { title: 'Download', icon: 'error' });
-    }
-    if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
-      return messageBox(j.error || `${r.status} ${r.statusText}`, { title: 'Download', icon: 'error' });
-    }
-    const m = /filename\*=utf-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '');
-    const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : kind });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return downloadFile(ctx, `/routes/${rid}/${kind}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
+    });
   }
 
   // "road", "trail" or "road, trail" for the slots a curve is current in
