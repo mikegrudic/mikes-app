@@ -29,8 +29,8 @@ RUN_MIN_S = 5  # run speed is smoothed over a few seconds, so shorter windows sa
 SLOWEST_MIN = 30.0  # min per unit: slower GAP is left off the chart
 LEVELS = (68, 95)
 PRESETS = {42: "Last 6 weeks", 91: "Last 3 months", 182: "Last 6 months", 365: "Last 12 months"}
-RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609.344), ("5 km", 5000.0),
-         ("10 km", 10000.0), ("Half marathon", 21097.5), ("Marathon", 42195.0), ("50 km", 50000.0),
+RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609.344), ("3 km", 3000.0),
+         ("5 km", 5000.0), ("10 km", 10000.0), ("Half marathon", 21097.5), ("Marathon", 42195.0), ("50 km", 50000.0),
          ("50 miles", 80467.2), ("100 km", 100000.0), ("100 miles", 160934.4))  # fmt: skip
 RIDE_DURATIONS = (5, 15, 60, 300, 1200, 3600)  # always listed
 RIDE_LONGER = (7200, 14400, 28800)  # listed when the data reach them

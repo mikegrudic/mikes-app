@@ -247,7 +247,7 @@ def test_runs_monotone_line_and_race_table(root, client):
     assert t["title"] == "Grade-adjusted distance covered, from the monotone curve" and "not race results" in t["note"]
     assert [c["title"] for c in t["columns"]] == ["Distance", "Time", "Pace (/mi)", "Time, 68 %", "Set by"]
     rows = {r["name"]: r for r in t["rows"]}
-    assert list(rows)[:4] == ["400 m", "800 m", "1500 m", "1 mile"] and list(rows)[-1] == "100 miles"
+    assert list(rows)[:6] == ["400 m", "800 m", "1500 m", "1 mile", "3 km", "5 km"] and list(rows)[-1] == "100 miles"
     # the 20 min runs cover a mile but not 5 km
     mile, five = rows["1 mile"], rows["5 km"]
     assert mile["aid"] in ids and mile["time_s"] < 1199
