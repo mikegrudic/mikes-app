@@ -10,20 +10,25 @@ those with chest-strap HR; meta.json lists the runs it left out as ``strap_left_
 
 Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
 finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.
+
+The checks after the fit (cross-validation, the fixed-curve comparison, the bootstrap) are ``check_fit``, which
+the rolling fit runs on its newest window too.
 """
 
+import dataclasses
 import os
+from dataclasses import dataclass
 from datetime import timedelta
 
 import numpy as np
-from hrmodel.fit import bootstrap, cross_validate, fit, grade_curve_table, jackknife
+from hrmodel.fit import Ensemble, bootstrap, cross_validate, fit, grade_curve_table, jackknife
 from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
 from mikes_app.store import fits as F
-from mikes_app.store.profiles import get_settings
 
 MIN_DRAWS = 10  # a stopped bootstrap with fewer replicates falls back to the jackknife
+BOOT_SEED = 0
 COMPARE = (("strava", "Strava"), ("garmin", "Garmin"), ("flat", "Flat (no GAP)"))
 
 
@@ -68,8 +73,94 @@ def fixed_curve_model(name):
     return RunGapModel(curve=GradeCurve.load(name))
 
 
+@dataclass
+class Checks:
+    """What the checks after a fit found. held: cross-validated modeled HR per session (None: not run); cv:
+    {"rms", "median_abs"} of the held-out errors; comparison: the fitted curve's and the fixed curves' held-out
+    errors; ensemble: the bootstrap, else the jackknife; not_run: the checks the request asked for that Stop cut
+    short ("cv", "compare", "bootstrap")."""
+
+    held: list | None
+    cv: dict | None
+    comparison: list
+    ensemble: Ensemble
+    not_run: list
+
+    def heldout(self, k):
+        return self.cv[k] if self.cv else None
+
+    def not_run_meta(self) -> dict:
+        """meta.json's ``checks_not_run``, present only when Stop cut a check short."""
+        return {"checks_not_run": self.not_run} if self.not_run else {}
+
+    def save(self, d, model, sessions, w):
+        """heldout.npz and, for a model with a grade factor, curve.npz from the ensemble."""
+        if self.held is not None:
+            F.save_heldout(d, self.held)
+        if hasattr(model, "grade_factor"):
+            np.savez(d / "curve.npz", **grade_curve_table(model, self.ensemble, sessions, w))
+
+
+def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Checks:
+    """Cross-validation, the comparison with the fixed grade curves and the bootstrap of a fit, as the request
+    ``p`` asks (cv, compare, n_boot, workers), on the fit's sessions with positive weight ``sessions`` and their
+    weights ``w``, in the fit's order. ``fitted`` may be loaded from disk: the jackknife needs the fit's
+    Jacobian, so a loaded fit falls back to the ensemble stored with it. A Stop skips what has not started (an
+    interrupted bootstrap keeps its replicates once it has MIN_DRAWS). Progress fractions run over ``span``."""
+    lo, hi = span
+
+    def emit(x, message):
+        ctx.emit({"type": "progress", "fraction": lo + (hi - lo) * (x - 0.2) / 0.75, "message": message})
+
+    n = len(sessions)
+    want_cv = p["cv"] and n >= 3
+    want_compare = want_cv and p["compare"] and p["sport"] == "run" and model.name == "run_gap"
+    held, cv, comparison, not_run = None, None, [], []
+    loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
+    if want_cv and not ctx.should_stop():
+        emit(0.2, "cross-validating")
+        err, held = cross_validate(model, sessions, w, fix=kw["fix"], **loss)
+        cv = cv_summary(err)
+        comparison.append({"curve": "personal", "label": f"Fitted ({model.name})", **cv})
+        ctx.emit({"type": "stage", "stage": "cv", **cv})
+        if want_compare:
+            for k, (name, label) in enumerate(COMPARE):
+                if ctx.should_stop():
+                    break
+                emit(0.3 + 0.1 * k, f"cross-validating {label}")
+                e, _ = cross_validate(fixed_curve_model(name), sessions, w, fix=kw["fix"], **loss)
+                comparison.append({"curve": name, "label": label, **cv_summary(e)})
+            ctx.emit({"type": "stage", "stage": "compare", "comparison": comparison})
+    if want_cv and cv is None:
+        not_run.append("cv")
+    if want_compare and len(comparison) < 1 + len(COMPARE):
+        not_run.append("compare")
+
+    nb = p["n_boot"] if not ctx.should_stop() else 0
+    ens = None
+    if nb:
+
+        def prog(k):
+            if k % max(1, nb // 50) == 0 or k == nb:
+                emit(0.6 + 0.35 * k / nb, f"bootstrap {k} of {nb}")
+            return ctx.should_stop()
+
+        workers = int(p["workers"] or default_workers())
+        # sessions are already the ones with weight; fitted.index may point into a longer list (a rolling window)
+        own = dataclasses.replace(fitted, index=None)
+        ens = bootstrap(model, sessions, own, n=nb, seed=BOOT_SEED, workers=min(workers, nb), progress=prog)
+        if len(ens.draws) < min(MIN_DRAWS, nb):
+            ens = None
+    if p["n_boot"] and (ens is None or len(ens.draws) < p["n_boot"]):
+        not_run.append("bootstrap")
+    if ens is None:
+        ens = jackknife(fitted) if fitted._sol is not None else fitted.ensemble
+    ctx.emit({"type": "stage", "stage": "ensemble", "method": ens.method, "n_draws": len(ens.draws)})
+    return Checks(held, cv, comparison, ens, not_run)
+
+
 def run(ctx):
-    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
+    p = F.normalize_for(ctx.data_root, ctx.pid, ctx.params)
     root, pid = ctx.data_root, ctx.pid
     model, kw, sessions, w, at, skipped, bad, strap_out = select(ctx, p)
     n = len(sessions)
@@ -90,49 +181,13 @@ def run(ctx):
     if ctx.should_stop():
         return {"stopped": True}
 
-    held, cv, comparison = None, None, []
-    loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
-    if p["cv"] and n >= 3:
-        ctx.emit({"type": "progress", "fraction": 0.2, "message": "cross-validating"})
-        err, held = cross_validate(model, sessions, w, fix=kw["fix"], **loss)
-        cv = cv_summary(err)
-        comparison.append({"curve": "personal", "label": f"Fitted ({model.name})", **cv})
-        ctx.emit({"type": "stage", "stage": "cv", **cv})
-        if p["compare"] and p["sport"] == "run" and model.name == "run_gap":
-            for k, (name, label) in enumerate(COMPARE):
-                if ctx.should_stop():
-                    break
-                ctx.emit({"type": "progress", "fraction": 0.3 + 0.1 * k, "message": f"cross-validating {label}"})
-                e, _ = cross_validate(fixed_curve_model(name), sessions, w, fix=kw["fix"], **loss)
-                comparison.append({"curve": name, "label": label, **cv_summary(e)})
-            ctx.emit({"type": "stage", "stage": "compare", "comparison": comparison})
-
-    nb = p["n_boot"] if not ctx.should_stop() else 0
-    ens = None
-    if nb:
-
-        def prog(k):
-            if k % max(1, nb // 50) == 0 or k == nb:
-                ctx.emit({"type": "progress", "fraction": 0.6 + 0.35 * k / nb, "message": f"bootstrap {k} of {nb}"})
-            return ctx.should_stop()
-
-        workers = int(p["workers"] or default_workers())
-        ens = bootstrap(model, sessions, fitted, n=nb, seed=0, workers=min(workers, nb), progress=prog)
-        if len(ens.draws) < min(MIN_DRAWS, nb):
-            ens = None
-    if ens is None:
-        ens = jackknife(fitted)
-    fitted.ensemble = ens
-    ctx.emit({"type": "stage", "stage": "ensemble", "method": ens.method, "n_draws": len(ens.draws)})
+    checks = check_fit(ctx, p, model, kw, sessions, w, fitted)
+    fitted.ensemble = ens = checks.ensemble
 
     fid, d = F.new_fit_dir(root, pid)
     fitted.save(d)
     F.write_baselines(d, fitted.session_ids, fitted.dates, fitted.h)
-    if held is not None:
-        F.save_heldout(d, held)
-    if hasattr(model, "grade_factor"):
-        tab = grade_curve_table(model, ens, sessions, w)
-        np.savez(d / "curve.npz", **tab)
+    checks.save(d, model, sessions, w)
     meta = F.write_meta(
         d,
         {
@@ -141,9 +196,9 @@ def run(ctx):
             "name": p["name"] or window_label(p, until),
             "window": {**p["window"], "until": until},
             "surface": p["surface"],
-            "heldout_rms": cv["rms"] if cv else None,
-            "heldout_median_abs": cv["median_abs"] if cv else None,
-            "comparison": comparison,
+            "heldout_rms": checks.heldout("rms"),
+            "heldout_median_abs": checks.heldout("median_abs"),
+            "comparison": checks.comparison,
             "model": {"id": p["model"], "name": model.name, "version": model.version},
             "params": p,
             "n_sessions": n,
@@ -155,6 +210,7 @@ def run(ctx):
             "skipped": [{"id": a, "reason": r} for a, r in skipped],
             "bad": bad,
             "strap_left_out": strap_out,
+            **checks.not_run_meta(),
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:

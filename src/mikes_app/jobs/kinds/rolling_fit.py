@@ -10,6 +10,12 @@ key a hash of the model, the fit options, the grade window, the speed source and
 flagged and detected stretches, weight) of every session with weight, so a repeat recomputes nothing and a new
 session or a changed flag recomputes only the windows it falls in.
 
+The newest window then gets a regular fit's checks (``fit.check_fit``: cross-validation, the fixed-curve
+comparison, the bootstrap), so the stored fit is what a regular fit through the same day would store, with no
+From date: a rolling fit's From is its first window end, and each window's kernel reaches before it. The checks are
+cached beside the newest window, keyed by that window and the checks asked for; a Stop leaves them out (listed in
+meta.json's ``checks_not_run``) and the series stands.
+
 Events besides ``progress``: ``{"type": "window", "date", "ess", "n_sessions", "theta", "names", "derived",
 "h_typ", "cost", "bands": {"68": {...}, "95": {...}} | null, "cached"}`` per window, newest first, and finally
 ``{"type": "fit", "fit_id"}``. Result: {"fit_id", "n_windows", "n_computed"}.
@@ -17,21 +23,23 @@ Events besides ``progress``: ``{"type": "window", "date", "ess", "n_sessions", "
 
 import hashlib
 import json
+import os
+import shutil
 from datetime import date, datetime, timedelta
 
 import numpy as np
-from hrmodel.fit import Fit, baselines, fit, grade_curve_table, jackknife, kernel_weights
+from hrmodel.fit import Ensemble, Fit, baselines, fit, jackknife, kernel_weights
 
-from mikes_app.jobs.kinds.fit import window_label
+from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit, window_label
 from mikes_app.server.jsonutil import to_jsonable
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
-from mikes_app.store.profiles import get_settings
-from mikes_app.store.fs import write_json
+from mikes_app.store.fs import read_json, write_json
 
 MIN_ESS = 10.0  # no band from fewer effective sessions
 MAX_WINDOWS = 400
 LEVELS = (68, 95)
+CHECKS_VERSION = 1  # bump when what check_fit computes changes, so cached checks are redone
 
 
 def grid_dates(p, first: date, grid: dict) -> list[date]:
@@ -73,8 +81,35 @@ def bands(model, ens, ess):
     return out or None
 
 
+def save_checks(d, c: Checks) -> None:
+    """The checks of a newest window, complete ones only, into the rolling cache (written whole or not at all)."""
+    tmp = d.with_name(d.name + f".{os.getpid()}.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    e = c.ensemble
+    write_json(tmp / "checks.json", {"cv": c.cv, "comparison": c.comparison, "method": e.method,
+                                     "n_sessions": e.n_sessions, "names": list(e.names)})  # fmt: skip
+    np.savez(tmp / "ensemble.npz", theta_hat=e.theta_hat, draws=e.draws, h_typ_hat=e.h_typ_hat, h_typ=e.h_typ)
+    if c.held is not None:
+        F.save_heldout(tmp, c.held)
+    try:
+        os.replace(tmp, d)
+    except OSError:  # another run stored them first
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def load_checks(d) -> Checks | None:
+    if not (d / "checks.json").is_file():
+        return None
+    c = read_json(d / "checks.json")
+    with np.load(d / "ensemble.npz") as z:
+        e = Ensemble(z["theta_hat"], z["draws"], tuple(c["names"]), c["method"], c["n_sessions"],
+                     float(z["h_typ_hat"]), z["h_typ"])  # fmt: skip
+    return Checks(F.read_heldout(d), c["cv"], c["comparison"], e, [])
+
+
 def run(ctx):
-    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
+    p = F.normalize_for(ctx.data_root, ctx.pid, ctx.params)
     if p["window"]["kind"] == "single":
         raise ValueError("a rolling fit needs a boxcar or exponential window")
     root, pid = ctx.data_root, ctx.pid
@@ -94,7 +129,7 @@ def run(ctx):
     rows = [r for r in rows if datetime.fromisoformat(r["start"]) >= span_start]
     strap_out = F.strap_left_out(root, pid, p, span_start, end)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
-    sessions, _ = F.load_sessions(root, pid, rows, p, log=ctx.log)
+    sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log)
     if not sessions:
         raise ValueError("no sessions could be loaded")
     dates = [s.start for s in sessions]
@@ -106,7 +141,7 @@ def run(ctx):
     cache_root = A.cache_dir(root, pid) / "rolling"
     loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
 
-    entries, newest, newest_w, prev, first_fit = [], None, None, None, None
+    entries, newest, newest_w, newest_dir, prev, first_fit = [], None, None, None, None, None
     n_computed = 0
     for k, gd in enumerate(dates_grid):
         if ctx.should_stop():
@@ -142,7 +177,7 @@ def run(ctx):
             f.save(cdir)
             n_computed += 1
         if newest is None:
-            newest, newest_w = f, w
+            newest, newest_w, newest_dir = f, w, cdir
         prev = f
         ev = {
             "type": "window",
@@ -159,19 +194,32 @@ def run(ctx):
         }
         entries.append(to_jsonable(ev))
         ctx.emit(ev)
-        ctx.emit({"type": "progress", "fraction": 0.05 + 0.85 * (k + 1) / len(dates_grid),
+        ctx.emit({"type": "progress", "fraction": 0.05 + 0.4 * (k + 1) / len(dates_grid),
                   "message": f"window {k + 1} of {len(dates_grid)}"})  # fmt: skip
     if newest is None:
         raise ValueError("no window has any session in it")
 
-    ctx.emit({"type": "progress", "fraction": 0.92, "message": "baselines under the newest parameters"})
+    # the newest window's checks, on its sessions with weight in their order, as a regular fit has them
+    act = [s for s, wi in zip(sessions, newest_w) if wi > 0]
+    act_w = newest_w[newest_w > 0]
+    checks = None
+    if len(act) >= 2:
+        ask = {"cv": p["cv"], "compare": p["compare"], "n_boot": p["n_boot"], "seed": BOOT_SEED, "v": CHECKS_VERSION}
+        cached = newest_dir / ("checks-" + hashlib.sha256(json.dumps(ask, sort_keys=True).encode()).hexdigest()[:16])
+        checks = load_checks(cached)
+        if checks is None:
+            checks = check_fit(ctx, p, model, kw, act, act_w, newest, span=(0.45, 0.93))
+            if not checks.not_run:
+                save_checks(cached, checks)
+        newest.ensemble = checks.ensemble
+
+    ctx.emit({"type": "progress", "fraction": 0.95, "message": "baselines under the newest parameters"})
     hs = baselines(model, newest.theta, sessions, **loss)
     fid, d = F.new_fit_dir(root, pid)
     newest.save(d)
     F.write_baselines(d, [s.id for s in sessions], dates, hs)
-    if hasattr(model, "grade_factor") and newest.ensemble is not None:
-        act = [s for s, wi in zip(sessions, newest_w) if wi > 0]
-        np.savez(d / "curve.npz", **grade_curve_table(model, newest.ensemble, act, newest_w[newest_w > 0]))
+    if checks is not None:
+        checks.save(d, model, act, act_w)
     write_json(d / "rolling.json", {"windows": entries[::-1]})
     until = dates_grid[0].isoformat()
     F.write_meta(
@@ -182,9 +230,9 @@ def run(ctx):
             "name": p["name"] or "Rolling: " + window_label(p, until),
             "window": {**p["window"], "until": until, "from": dates_grid[-1].isoformat()},
             "surface": p["surface"],
-            "heldout_rms": None,
-            "heldout_median_abs": None,
-            "comparison": [],
+            "heldout_rms": checks.heldout("rms") if checks else None,
+            "heldout_median_abs": checks.heldout("median_abs") if checks else None,
+            "comparison": checks.comparison if checks else [],
             "model": {"id": p["model"], "name": model.name, "version": model.version},
             "params": {**p, "grid": grid},
             "n_sessions": newest.n_sessions,
@@ -194,9 +242,10 @@ def run(ctx):
             "estimator": newest.ensemble.method if newest.ensemble else None,
             "n_draws": len(newest.ensemble.draws) if newest.ensemble else 0,
             "n_windows": len(entries),
-            "skipped": [],
+            "skipped": [{"id": a, "reason": r} for a, r in skipped],
             "bad": F.bad_used(sessions),
             "strap_left_out": strap_out,
+            **(checks.not_run_meta() if checks else {}),
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:

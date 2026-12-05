@@ -183,8 +183,14 @@ def _current(root, pid):
 
 @router.get("/api/models")
 def models(request: Request):
-    """The models a fit can use, and the fit form's defaults that the server owns."""
-    return {"models": F.list_models(_root(request)), "strap_only_default": F.STRAP_ONLY_DEFAULT}
+    return {"models": F.list_models(_root(request))}
+
+
+@router.get("/api/p/{pid}/fit-defaults")
+def fit_defaults(pid: str, request: Request):
+    """The Fit form's defaults that depend on the library: strap_only, with the note saying why."""
+    d = F.strap_default(_root(request), pid)
+    return {"strap_only": d["on"], "strap_note": d["note"]}
 
 
 @router.get("/api/p/{pid}/fits")
@@ -263,6 +269,20 @@ def response_curve(model, fit: Fit, units: str):
     return out
 
 
+CHECK_NAMES = {"cv": "cross-validation", "compare": "the comparison", "bootstrap": "the bootstrap"}
+
+
+def checks_str(meta: dict) -> str:
+    """Where a rolling fit's checks ran, and which checks a Stop cut short; empty for a complete regular fit."""
+    parts = []
+    if meta.get("kind") == "rolling":
+        parts.append(f"on the newest window, as a fit through {meta['window']['until']} with no From date would run "
+                     "them")  # fmt: skip
+    if meta.get("checks_not_run"):
+        parts.append("Stop cut short " + ", ".join(CHECK_NAMES.get(k, k) for k in meta["checks_not_run"]))
+    return "; ".join(parts)
+
+
 @router.get("/api/p/{pid}/fits/{fid}")
 def summary(pid: str, fid: str, request: Request):
     """Parameters ± ensemble sd with a 68 % interval, derived quantities, held-out error and the fixed-curve
@@ -335,6 +355,8 @@ def summary(pid: str, fid: str, request: Request):
         {"label": "Held-out error", "value": bpm(meta.get("heldout_rms"), ".2f") + " RMS"
          if meta.get("heldout_rms") is not None else "not cross-validated"},
     ]  # fmt: skip
+    if checks := checks_str(meta):
+        info.append({"label": "Checks", "value": checks})
     if meta.get("skipped"):
         info.append({"label": "Skipped", "value": "; ".join(f"{s['id']}: {s['reason']}" for s in meta["skipped"])})
     return NumpyJSONResponse({

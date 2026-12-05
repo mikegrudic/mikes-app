@@ -15,7 +15,10 @@ The compute runs in a Python process on your own machine; the browser tab is its
   planner and the route finder. The library's **Src** column gives each run's heart-rate source: strap (the chest
   strap on at least 80 % of its heart-rate records), wrist (at most 20 %) or mixed, or a dash when the file does
   not say (rides); a session's statistics repeat it. **Chest strap only** fits strap runs alone; the others are still scored out-of-sample, and the
-  fit records the rule and how many runs it left out. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
+  fit records the rule and how many runs it left out; it is ticked by default when at least half the runs a fit
+  could use are strap runs. A **Rolling fit** fits the same window at a series of end dates, and its newest window
+  gets everything a fit gets (cross-validation, the comparison with fixed curves, the bootstrap), as a fit through
+  that day with no From date: for a rolling fit, From is the first window's end. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
   to flag as bad data (a strap dropout, a GPS spike); flagged stretches are hatched, listed beside the plots and
   kept with the activity, and every fit made afterwards leaves them out, restarting the modeled heart rate at the
   measured value after each. A fit records the stretches it left out; a session whose flags have changed since is

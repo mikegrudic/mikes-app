@@ -36,7 +36,7 @@ from hrmodel.sessions import GRADE_HALF_M, SPEEDS, split_segments
 
 from mikes_app.store import activities as A
 from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
-from mikes_app.store.profiles import SETTINGS
+from mikes_app.store.profiles import SETTINGS, get_settings
 
 SPORTS = ("run", "ride")
 WINDOWS = ("single", "boxcar", "exp")
@@ -46,7 +46,7 @@ BUILTIN_NAMES = ("run_gap", "ride_power")
 F_SCALE = 4.0  # bpm, soft-L1 scale of the robust loss
 STRIDE = 5
 LEGACY_SPEED = "watch"  # the speed source of run fits stored before fits recorded theirs
-STRAP_ONLY_DEFAULT = False  # run fits: only runs with chest-strap HR (``A.STRAP_MIN``), unless the request says
+STRAP_DEFAULT_SHARE = 0.5  # strap-only is the default when at least this share of the runs are strap runs
 _MODEL_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.py")
 _lock = threading.Lock()
 
@@ -202,11 +202,31 @@ def model_for(fit: Fit) -> HRModel:
 # --- fit requests -------------------------------------------------------------------------------------------
 
 
-def normalize(params: dict, settings: dict | None = None) -> dict:
+def strap_default(root: Path, pid: str) -> dict:
+    """Whether a fit request leaves out runs without chest-strap HR when it does not say: yes when at least
+    STRAP_DEFAULT_SHARE of the runs a fit could draw on (``A.eligible``, any surface and date, not excluded) are
+    strap runs, the others (mixed, wrist, unknown) counting against; no with no runs. {"on", "n_strap", "n_runs",
+    "note"}."""
+    runs = A.eligible(A.list_activities(root, pid, sport="run"), "run", "both")
+    n_strap = sum(A.hr_source(r) == "strap" for r in runs)
+    on = bool(runs) and n_strap >= STRAP_DEFAULT_SHARE * len(runs)
+    have = f"{n_strap} of {len(runs)} {'run has' if len(runs) == 1 else 'runs have'} chest-strap heart rate"
+    note = (f"On by default: {have}, at least {100 * STRAP_DEFAULT_SHARE:.0f} %." if on else
+            f"Off by default: {have}, under {100 * STRAP_DEFAULT_SHARE:.0f} %." if runs else "Off by default: no runs.")  # fmt: skip
+    return {"on": on, "n_strap": n_strap, "n_runs": len(runs), "note": note}
+
+
+def normalize_for(root: Path, pid: str, params: dict) -> dict:
+    """``normalize`` with the profile's settings and its strap-only default."""
+    return normalize(params, get_settings(root, pid), strap_default(root, pid)["on"])
+
+
+def normalize(params: dict, settings: dict | None = None, strap_only_default: bool = False) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
     {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
     name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), and
-    strap_only (runs chosen by the selection rules, not by ids; else always false)."""
+    strap_only (the request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids,
+    else false)."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -241,7 +261,7 @@ def normalize(params: dict, settings: dict | None = None) -> dict:
     n_boot = int(p.get("n_boot", 200))
     if not 0 <= n_boot <= 2000:
         raise ValueError("n_boot must be between 0 and 2000")
-    strap_only = p.get("strap_only", STRAP_ONLY_DEFAULT)
+    strap_only = p.get("strap_only", strap_only_default)
     if strap_only is not True and strap_only is not False:
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     return {

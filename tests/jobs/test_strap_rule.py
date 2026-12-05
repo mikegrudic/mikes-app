@@ -143,7 +143,7 @@ def test_strap_fraction_of_a_partly_recorded_strap(tmp_path):
 
 
 def test_requests(lib):
-    assert F.normalize({})["strap_only"] is F.STRAP_ONLY_DEFAULT is False
+    assert F.normalize({})["strap_only"] is False and F.normalize({}, None, True)["strap_only"] is True
     assert F.normalize({"strap_only": True})["strap_only"] is True
     assert F.normalize({"sport": "ride", "strap_only": True})["strap_only"] is False  # rides: never applied
     assert F.normalize({"strap_only": True, "ids": ["101"]})["strap_only"] is False  # ticked: no selection rules
@@ -155,7 +155,11 @@ def test_requests(lib):
         assert r.status_code == 400 and "strap_only" in r.text
         r = c.post("/api/p/me/jobs", json={"kind": "rolling_fit", "params": {"strap_only": 1}})
         assert r.status_code == 400
-        assert c.get("/api/models").json()["strap_only_default"] is F.STRAP_ONLY_DEFAULT
+        # 6 strap runs of 11 that a fit could draw on (the rides do not count)
+        assert c.get("/api/p/me/fit-defaults").json() == {
+            "strap_only": True,
+            "strap_note": "On by default: 6 of 11 runs have chest-strap heart rate, at least 50 %.",
+        }
 
 
 def under_fit(root, fid):
@@ -234,3 +238,59 @@ def test_arrivals_under_a_strap_only_fit(tmp_path):
     A.add_files(tmp_path, "me", new)
     out = F.on_arrival(tmp_path, "me", ["900", "901"])
     assert [r["id"] for r in out["forecasts"]] == ["901"] and out["refit"]["run"]["strap_only"] is True
+
+
+# --- the default ------------------------------------------------------------------------------------------------
+
+
+def test_default_follows_the_share_of_strap_runs(tmp_path):
+    """On from half the runs a fit could draw on: excluded runs do not count, runs of unknown source count against."""
+    create_profile(tmp_path, "Me", pid="me")
+    assert F.strap_default(tmp_path, "me") == {
+        "on": False,
+        "n_strap": 0,
+        "n_runs": 0,
+        "note": "Off by default: no runs.",
+    }
+    src = {"500": 1.0, "501": 1.0, "502": 1.0, "503": 1.0, "504": 0.0, "505": 0.0, "506": 0.5, "507": None}
+    files = [
+        (f"{a}_ACTIVITY.fit", fx.synth_run(k, fx.T0 + timedelta(days=k), strap_frac=f))
+        for k, (a, f) in enumerate(src.items())
+    ]
+    files.append(("590_ACTIVITY.fit", fx.synth_ride(0, fx.T0 + timedelta(days=1))))  # rides do not count
+    A.add_files(tmp_path, "me", files)
+
+    def share():
+        d = F.strap_default(tmp_path, "me")
+        return d["on"], d["n_strap"], d["n_runs"]
+
+    assert share() == (True, 4, 8)  # exactly half, the unknown run counting against
+    A.annotate(tmp_path, "me", "504", exclude=True)
+    assert share() == (True, 4, 7)  # just over
+    A.annotate(tmp_path, "me", "504", exclude=False)
+    A.annotate(tmp_path, "me", "500", exclude=True)
+    assert share() == (False, 3, 7)  # just under: the excluded strap run is out
+    A.annotate(tmp_path, "me", "500", exclude=False)
+    A.add_files(tmp_path, "me", [("508_ACTIVITY.fit", fx.synth_run(9, fx.T0 + timedelta(days=9)))])
+    d = F.strap_default(tmp_path, "me")
+    assert (d["on"], d["n_strap"], d["n_runs"]) == (False, 4, 9)  # one more of unknown source tips it
+    assert d["note"] == "Off by default: 4 of 9 runs have chest-strap heart rate, under 50 %."
+    # a request that does not say gets the default and records it; an explicit choice wins either way
+    assert F.normalize_for(tmp_path, "me", {})["strap_only"] is False
+    assert F.normalize_for(tmp_path, "me", {"strap_only": True})["strap_only"] is True
+    A.annotate(tmp_path, "me", "508", exclude=True)
+    assert F.normalize_for(tmp_path, "me", {})["strap_only"] is True
+    assert F.normalize_for(tmp_path, "me", {"strap_only": False})["strap_only"] is False
+    assert F.normalize_for(tmp_path, "me", {"sport": "ride"})["strap_only"] is False
+    fid = run_fit(tmp_path)
+    meta = F.read_meta(tmp_path, "me", fid)
+    assert meta["params"]["strap_only"] is True and F.load_fit(tmp_path, "me", fid).session_ids == [
+        "500",
+        "501",
+        "502",
+        "503",
+    ]
+    assert F.read_meta(tmp_path, "me", run_fit(tmp_path, strap_only=False))["params"]["strap_only"] is False
+    # the refit offer carries the stored fit's own choice, whatever the default is now
+    A.annotate(tmp_path, "me", "508", exclude=False)
+    assert F.strap_default(tmp_path, "me")["on"] is False and F.refit_request(meta)["strap_only"] is True

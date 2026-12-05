@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,13 +18,16 @@ fx = mu.fx
 RUNS = [("300", 0, 1.0), ("301", 2, 1.0), ("302", 4, 1.0), ("303", 6, 0.0), ("304", 8, 0.5), ("305", 10, None)]
 
 
-@pytest.fixture
-def model(app, tmp_path):
-    root = tmp_path / "data"
+def seed(root, runs):
     files = [(f"{a}_ACTIVITY.fit", fx.synth_run(k, fx.T0 + timedelta(days=d), strap_frac=f))
-             for k, (a, d, f) in enumerate(RUNS)]  # fmt: skip
+             for k, (a, d, f) in enumerate(runs)]  # fmt: skip
     files.append(("390_ACTIVITY.fit", fx.synth_ride(0, fx.T0 + timedelta(days=1))))
     assert not fx.A.add_files(root, "me", files)["skipped"]
+
+
+@pytest.fixture
+def model(app, tmp_path):
+    seed(tmp_path / "data", RUNS)
     app.set_viewport_size({"width": 1100, "height": 700})
     open_model(app)
     return app
@@ -52,9 +56,8 @@ def test_column_box_label_and_restore(model):
     assert table["x"] + table["width"] <= column["x"] + column["width"] + 1
     box = model.locator(".m-form .m-check", has_text="Chest strap only")
     expect(box).to_be_visible()
-    assert not box.locator("input").is_checked()  # the server's default: off
-    box.locator("label").click()  # 98.css draws the box on the label
-    assert box.locator("input").is_checked()
+    expect(box.locator("input")).to_be_checked()  # by default: half the runs are strap runs
+    assert "On by default: 3 of 6 runs have chest-strap heart rate" in box.get_attribute("title")
     if shot:
         model.screenshot(path=shot)
     model.locator(".m-form select[name=kind]").select_option("single")  # every session, whatever today is
@@ -66,7 +69,7 @@ def test_column_box_label_and_restore(model):
     expect(option).to_contain_text("3 sessions")
     expect(option).to_contain_text("chest strap only")
     assert "3 runs in the window left out" in option.get_attribute("title")
-    # the tick is kept with the form
+    # the default holds
     model.reload()
     open_model(model)
     assert model.locator(".m-form .m-check", has_text="Chest strap only").locator("input").is_checked()
@@ -77,3 +80,27 @@ def test_column_box_label_and_restore(model):
     open_model(model)
     expect(model.locator(".m-form .m-check", has_text="Chest strap only")).to_be_hidden()
     expect(source_cell(model, fx.T0 + timedelta(days=1))).to_have_text("—")
+
+
+def strap_box(page):
+    return page.locator(".m-form .m-check", has_text="Chest strap only")
+
+
+def test_default_off_for_a_mostly_wrist_library(app, tmp_path):
+    seed(tmp_path / "data", [("310", 0, 1.0), ("311", 2, 0.0), ("312", 4, 0.0)])
+    open_model(app)
+    expect(strap_box(app)).to_have_attribute("title", re.compile("Off by default: 1 of 3 runs have chest-strap"))
+    assert not strap_box(app).locator("input").is_checked()
+
+
+def test_an_explicit_untick_is_kept(app, tmp_path):
+    seed(tmp_path / "data", [("320", 0, 1.0), ("321", 2, 1.0), ("322", 4, 0.0)])
+    open_model(app)
+    expect(strap_box(app)).to_have_attribute("title", re.compile("On by default: 2 of 3"))
+    expect(strap_box(app).locator("input")).to_be_checked()
+    strap_box(app).locator("label").click()  # 98.css draws the box on the label
+    expect(strap_box(app).locator("input")).not_to_be_checked()
+    app.reload()
+    open_model(app)
+    expect(strap_box(app)).to_have_attribute("title", re.compile("Your own choice here holds instead"))
+    assert not strap_box(app).locator("input").is_checked()

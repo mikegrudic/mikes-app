@@ -7,7 +7,6 @@ from pydantic import BaseModel
 from mikes_app.jobs.kinds import garmin_sync
 from mikes_app.server.routes_activities import sync_blocker
 from mikes_app.store import fits as F
-from mikes_app.store.profiles import get_settings
 
 router = APIRouter()
 
@@ -21,7 +20,7 @@ class JobCreate(BaseModel):
 def submit(pid: str, body: JobCreate, request: Request):
     runner = request.app.state.runner
     if body.kind in ("fit", "rolling_fit"):
-        F.normalize(body.params, get_settings(request.app.state.root, pid))  # ValueError: 400, before any work
+        F.normalize_for(request.app.state.root, pid, body.params)  # ValueError: 400, before any work
     if body.kind == "garmin_sync":
         garmin_sync.check_params(body.params)  # ValueError: 400
         if why := sync_blocker(request.app.state.root, pid):

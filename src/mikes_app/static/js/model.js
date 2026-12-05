@@ -95,6 +95,7 @@ export async function mount(el, ctx) {
     if (my !== activitiesSeq) return; // superseded, e.g. by a change of sport
     activities = r.activities;
     renderActivities();
+    await refreshStrapDefault(); // it follows the library
   }
 
   function renderActivities() {
@@ -167,7 +168,8 @@ export async function mount(el, ctx) {
   const daysIn = input('days', { type: 'number', min: 1, step: 'any', class: 'm-num', placeholder: '91' });
   const untilIn = input('until', { type: 'date', class: 'm-date' });
   const fromIn = input('from', { type: 'date', class: 'm-date' });
-  fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling: one window length after the first session).';
+  fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling: one window length after the first session). '
+    + "A rolling fit's checks (cross-validation, comparison, bootstrap) run on its newest window as a fit with no From date.";
   untilIn.title = 'The last day of the window (rolling: the last window end). Blank: today.';
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
@@ -178,19 +180,28 @@ export async function mount(el, ctx) {
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
   const jobLine = h('div', { class: 'm-jobline' });
-  // runs only; until ticked or unticked here, the server's default
+  // runs only; until ticked or unticked here, the server's default, which depends on the library
   let strapDefault = false;
+  let strapNote = '';
   const strapOn = () => st.strap_only ?? strapDefault;
-  const strapBox = check('strap_only', 'Chest strap only');
-  strapBox.title = 'Fit only runs whose heart rate is from the chest strap (“strap” in the Src column); the others are still scored '
+  const STRAP_TIP = 'Fit only runs whose heart rate is from the chest strap (“strap” in the Src column); the others are still scored '
     + 'out-of-sample. A selection rule: ticked activities are fitted whatever their source.';
+  const strapTitle = () => `${STRAP_TIP}\n${strapNote}${st.strap_only == null ? '' : ' Your own choice here holds instead.'}`;
+  const strapBox = check('strap_only', 'Chest strap only', { onchange: () => { strapBox.title = strapTitle(); } });
+  strapBox.title = STRAP_TIP;
+  async function refreshStrapDefault() {
+    const d = await ctx.api.get(ctx.p('/fit-defaults'));
+    [strapDefault, strapNote] = [d.strap_only, d.strap_note];
+    strapBox.querySelector('input').checked = strapOn();
+    strapBox.title = strapTitle();
+  }
   const fitBtn = button('Fit', () => startFit('fit'), { class: 'default' });
   const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
   const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
     h('div', { class: 'm-row' }, lab('Model'), modelSel),
     runOpts, rideOpts,
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
-    h('div', { class: 'm-row' }, lab('From'), fromIn),
+    h('div', { class: 'm-row' }, lab('From'), fromIn, h('span', { class: 'muted', title: fromIn.title }, 'rolling: first window end')),
     h('div', { class: 'm-row' }, lab('Through'), untilIn, h('label', {}, 'Bootstrap'), bootIn),
     h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage'), strapBox),
     h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, 'every'), stepIn, h('label', {}, 'days')),
@@ -1062,9 +1073,7 @@ export async function mount(el, ctx) {
   // ---- start -----------------------------------------------------------------------------------------
   syncForm();
   noteChecked();
-  const { models, strap_only_default: strapDefaultIn } = await ctx.api.get('/models');
-  strapDefault = !!strapDefaultIn;
-  strapBox.querySelector('input').checked = strapOn();
+  const models = (await ctx.api.get('/models')).models;
   clear(modelSel, models.map((m) => h('option', { value: m.id, disabled: m.problems.length > 0, title: m.problems.join('\n') }, m.name)));
   modelSel.value = models.some((m) => m.id === st.model && !m.problems.length) ? st.model : 'builtin';
   await refreshActivities();

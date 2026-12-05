@@ -187,7 +187,8 @@ def test_rolling_cache(root):
     assert res["n_computed"] == 4 and not any(w["cached"] for w in wins)
     assert all(w["ess"] == w["n_sessions"] for w in wins) and all(w["bands"] is None for w in wins)  # ess < 10
     meta = F.read_meta(root, "me", res["fit_id"])
-    assert meta["kind"] == "rolling" and meta["estimator"] == "jackknife"
+    # the newest window bootstraps n_boot replicates, as a regular fit does
+    assert meta["kind"] == "rolling" and meta["estimator"] == "bootstrap" and meta["n_draws"] == 6
     d = F.fit_dir(root, "me", res["fit_id"])
     assert len(read_json(d / "rolling.json")["windows"]) == 4
     assert read_json(d / "baselines.json")["ids"] == ids[1:]  # every session the grid covers, newest parameters
