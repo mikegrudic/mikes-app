@@ -437,10 +437,14 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
     def stepped(v):
         return np.r_[v, v[-1:]]  # a stepped line needs a value at the last edge too
 
-    def strip(key, label, model, steps=None, actual=None, actual_steps=None, y=None, band=None, fmt_y=None):
+    # band, step_band: (lo, hi) per point and per step; a step chart without a step band has none
+    def strip(key, label, model, steps=None, actual=None, actual_steps=None, y=None, band=None, fmt_y=None,
+              step_band=None):  # fmt: skip
         is_step = bool(step and steps is not None)
         if is_step:
+            band = step_band
             xs, ys = edges, [stepped(steps)] + ([stepped(actual_steps)] if actual_steps is not None else [])
+            ys += [stepped(band[0]), stepped(band[1])] if band is not None else []
         else:
             parts = [(x, model)] + ([actual] if actual is not None else [])
             xs, ys = _join(parts + ([(x, band[0]), (x, band[1])] if band is not None else []))
@@ -452,7 +456,7 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
             series.append({"label": "Actual (GPX)", "y": ys[1], "step": is_step})
         out = {"key": key, "label": label, "x": xs, "series": series, "band": None, "y": y or {},
                "x_format": fmt.hint("num", c.unit, 2), "y_format": fmt_y}  # fmt: skip
-        if band is not None and not is_step:
+        if band is not None:
             out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {INTERVAL_LABEL}"}
         return out
 
@@ -470,9 +474,12 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
 
     pace = p.pace_s_per_m * pace_k
     a_pace = (c.x(ov.grid_distance_m), ov.pace_s_per_m * pace_k) if ov else None
+    p_band = (p.pace_lo * pace_k, p.pace_hi * pace_k) if p.pace_lo is not None else None
+    p_steps = (p.step_pace_lo * pace_k, p.step_pace_hi * pace_k) if p.step_pace_lo is not None else None
+    shown = [pace] + ([a_pace[1]] if ov else []) + list((p_steps if step else p_band) or ())
     out.append(strip("pace", f"Pace (min/{c.unit})", pace, p.steps.pace_s_per_m * pace_k, a_pace,
-                     ov.step_pace_s_per_m * pace_k if ov else None,
-                     y=pace_axis([pace] + ([a_pace[1]] if ov else [])), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
+                     ov.step_pace_s_per_m * pace_k if ov else None, band=p_band, step_band=p_steps,
+                     y=pace_axis(shown), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
 
     band = (p.elapsed_lo / 3600.0, p.elapsed_hi / 3600.0) if p.elapsed_lo is not None else None
     a_el = (c.x(ov.distance_m), ov.time_s / 3600.0) if ov else None

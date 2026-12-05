@@ -15,6 +15,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.gpx import read_gpx
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
+from mikes_app.server.routes_plan import PACE_CAP_MIN
 from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile
@@ -239,6 +240,30 @@ def test_no_draws_no_intervals(client):
     assert next(s for s in j["strips"] if s["key"] == "elapsed")["band"] is None
     assert not any("(" in r["cumulative"] or "(" in r["split"] for r in j["splits"]["rows"])
     assert "Minetti 2002 has no uncertainty information" in j["notes"]["uncertainty"]
+
+
+def test_pace_band(client):
+    rid, cid = add(client), stored(client, 200)
+    body = {"curve": cid, "target": {"field": "time", "text": "6:00:00"}}
+    p = core(curve=wobbly(200), target=("time", 21600.0))
+    pace = next(s for s in plan_of(client, rid, **body)["strips"] if s["key"] == "pace")
+    lo, hi = arr(pace["band"]["lo"]), arr(pace["band"]["hi"])
+    np.testing.assert_array_equal(lo, p.pace_lo * (MI / 60))
+    np.testing.assert_array_equal(hi, p.pace_hi * (MI / 60))
+    assert pace["band"]["level"] == 68 and "grade-model uncertainty only" in pace["band"]["label"]
+    assert hi[0] > lo[0] and hi[-1] > lo[-1]  # unlike elapsed time, pace is uncertain at both ends
+    lo_r, hi_r = pace["y"]["range"]
+    assert lo_r <= np.nanmin(lo) and min(np.nanmax(hi), PACE_CAP_MIN) <= hi_r  # the axis shows the band, capped
+
+    # per-unit steps: each draw's own pace over each unit
+    step = next(s for s in plan_of(client, rid, step_averages=True, **body)["strips"] if s["key"] == "pace")
+    assert step["series"][0]["step"]
+    np.testing.assert_array_equal(arr(step["band"]["lo"]), np.r_[p.step_pace_lo, p.step_pace_lo[-1]] * (MI / 60))
+    np.testing.assert_array_equal(arr(step["band"]["hi"]), np.r_[p.step_pace_hi, p.step_pace_hi[-1]] * (MI / 60))
+
+    # no draws, no band
+    plain = plan_of(client, rid, curve="minetti", step_averages=True, target=body["target"])
+    assert next(s for s in plain["strips"] if s["key"] == "pace")["band"] is None
 
 
 def test_95_refused_with_30_draws(client):

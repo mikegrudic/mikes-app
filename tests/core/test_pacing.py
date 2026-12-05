@@ -254,6 +254,56 @@ def test_gap_target_finish_interval():
     assert p.target_kind == "gap"
 
 
+PACE_ATTRS = ("pace_lo", "pace_hi", "step_pace_lo", "step_pace_hi")
+
+
+def test_pace_interval_needs_draws():
+    p = run(GradeCurve.load("strava"), target=("time", 6 * 3600.0))
+    assert all(getattr(p, a) is None for a in PACE_ATTRS)
+
+
+@pytest.mark.parametrize("target", [("time", 6 * 3600.0), ("gap", 0.33)])
+def test_identical_draws_give_zero_width_pace(target):
+    p = run(wobbly_curve(identical=True), target=target, fatigue_per_h=0.04, technical=((2000.0, 5000.0, 0.2),))
+    assert np.array_equal(p.pace_lo, p.pace_s_per_m) and np.array_equal(p.pace_hi, p.pace_s_per_m)
+    close(p.step_pace_lo, p.steps.pace_s_per_m)
+    close(p.step_pace_hi, p.steps.pace_s_per_m)
+
+
+def test_pace_interval_is_each_draws_own_pace():
+    # Without fatigue, a GAP target makes each draw's elapsed time gap x its own cumulative flat-equivalent distance,
+    # so its pace follows from its factors alone, independently of the time allocation.
+    gap = 0.36
+    curve = wobbly_curve()
+    p = run(curve, target=("gap", gap), level=0.9)
+    dist, edges = p.profile.distance, p.steps.edges_m
+    cum = np.array(
+        [np.r_[0.0, np.cumsum(0.5 * (f[:-1] + f[1:]) * np.diff(dist))] for f in curve.draws_at(p.profile.grade)]
+    )
+    point = np.gradient(gap * cum, dist, axis=1)
+    # The two routes to elapsed time round differently, which a gradient over a near-zero segment magnifies.
+    h = np.diff(dist)
+    ok = np.r_[True, h > 1.0] & np.r_[h > 1.0, True]
+    assert ok.mean() > 0.95
+    close(p.pace_lo[ok], np.quantile(point, 0.05, axis=0)[ok], 1e-9)
+    close(p.pace_hi[ok], np.quantile(point, 0.95, axis=0)[ok], 1e-9)
+    per_bin = gap * np.diff([np.interp(edges, dist, c) for c in cum], axis=1) / np.diff(edges)
+    close(p.step_pace_lo, np.quantile(per_bin, 0.05, axis=0), 1e-9)
+    close(p.step_pace_hi, np.quantile(per_bin, 0.95, axis=0), 1e-9)
+    assert np.all(p.pace_lo <= p.pace_hi) and np.all(p.step_pace_lo < p.step_pace_hi)
+
+
+def test_pace_band_does_not_pinch_under_a_fixed_time():
+    p = run(wobbly_curve(), target=("time", 6 * 3600.0), fatigue_per_h=0.03)
+    assert p.elapsed_hi[0] - p.elapsed_lo[0] == 0.0 and p.elapsed_hi[-1] - p.elapsed_lo[-1] == 0.0
+    width = p.pace_hi - p.pace_lo
+    assert width[0] > 0.0 and width[-1] > 0.0 and np.all(width >= 0.0)
+    step_width = p.step_pace_hi - p.step_pace_lo
+    assert step_width[0] > 0.0 and step_width[-1] > 0.0
+    wide = run(wobbly_curve(), target=("time", 6 * 3600.0), fatigue_per_h=0.03, level=0.95)
+    assert np.all(wide.pace_lo <= p.pace_lo) and np.all(wide.pace_hi >= p.pace_hi)
+
+
 def test_outside_support_fraction():
     p = run(wobbly_curve(), target=("time", 6 * 3600.0))
     g, d = p.profile.grade, p.profile.distance

@@ -255,6 +255,11 @@ class Plan:
     avg_pace_ci: tuple[float, float] | None = None
     avg_gap_ci: tuple[float, float] | None = None
     flat_ci: tuple[float, float] | None = None
+    # pace: each draw's own d(elapsed)/d(distance), per point and per Steps bin
+    pace_lo: np.ndarray | None = None
+    pace_hi: np.ndarray | None = None
+    step_pace_lo: np.ndarray | None = None
+    step_pace_hi: np.ndarray | None = None
     elapsed_draws: np.ndarray | None = field(default=None, repr=False)  # (K, n)
 
 
@@ -693,6 +698,12 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         result.avg_pace_ci = tuple(float(x) for x in _interval(totals / D, lvl))
         result.avg_gap_ci = tuple(float(x) for x in _interval(totals / flats, lvl))
         result.flat_ci = tuple(float(x) for x in _interval(flats, lvl))
+        # Unlike elapsed time, pace does not pinch at the ends under a fixed total.
+        result.pace_lo, result.pace_hi = _interval(np.gradient(el_draws, dist, axis=1), lvl)
+        bin_m = np.diff(edges)
+        bin_s = np.diff(np.array([np.interp(edges, dist, el) for el in el_draws]), axis=1)
+        step_pace = np.divide(bin_s, bin_m, out=np.full(bin_s.shape, np.nan), where=bin_m != 0)
+        result.step_pace_lo, result.step_pace_hi = _interval(step_pace, lvl)
         c_lo, c_hi = _interval(np.array(cum_draws), lvl)
         d_lo, d_hi = _interval(np.array(dur_draws), lvl)
         for i, sp in enumerate(splits):
