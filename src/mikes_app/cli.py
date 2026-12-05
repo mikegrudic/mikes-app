@@ -36,6 +36,39 @@ def serve(args) -> None:
         pass
 
 
+def import_legacy(args) -> None:
+    """Reads the sources only; the library gets copies."""
+    from pathlib import Path
+
+    from mikes_app.store import activities
+    from mikes_app.store.fs import NotFound, profile_dir
+
+    root = fs.data_root(args.data)
+    try:
+        profile_dir(root, args.profile)
+    except NotFound:
+        create_profile(root, args.profile, pid=args.profile)
+    added = skipped = 0
+    for folder in args.runs + args.rides:
+        paths = sorted(Path(folder).expanduser().rglob("*.fit"))
+        print(f"{folder}: {len(paths)} FIT files", flush=True)
+        for k in range(0, len(paths), 50):
+            out = activities.add_files(root, args.profile, [(p.name, p.read_bytes()) for p in paths[k : k + 50]])
+            added += len(out["added"])
+            skipped += len(out["skipped"])
+            print(f"  {min(k + 50, len(paths))} of {len(paths)}", flush=True)
+    if args.runs or args.rides:
+        print(f"added {added}, skipped {skipped} (already present, duplicates or unreadable)")
+    for surface, path in (("road", args.road_table), ("trail", args.trail_table)):
+        if path:
+            from mikes_app.core.curves import GradeCurve
+            from mikes_app.store import curves
+
+            c = curves.add_curve(root, args.profile, GradeCurve.load(path), Path(path).stem, "imported", surface)
+            curves.set_current(root, args.profile, **{surface: c["id"]})
+            print(f"{surface} curve: {path} -> {c['id']} (current)")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="mikes-app")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -46,6 +79,15 @@ def main(argv=None) -> None:
     p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=serve)
+
+    p = sub.add_parser("import-legacy", help="copy FIT files and grade tables into a profile (sources untouched)")
+    p.add_argument("--profile", default="me", help="profile id; created if missing")
+    p.add_argument("--runs", action="append", default=[], metavar="DIR", help="folder of run .fit files")
+    p.add_argument("--rides", action="append", default=[], metavar="DIR", help="folder of ride .fit files")
+    p.add_argument("--road-table", metavar="FILE", help="grade table to import and make the current road curve")
+    p.add_argument("--trail-table", metavar="FILE", help="grade table to import and make the current trail curve")
+    p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
+    p.set_defaults(func=import_legacy)
 
     args = parser.parse_args(argv)
     args.func(args)
