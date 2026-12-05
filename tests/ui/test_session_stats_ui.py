@@ -21,7 +21,7 @@ def model(app, tmp_path):
     """The Model tab on synthetic runs with a run fit, and one ride with no ride fit."""
     ids, fid = mu.seed(tmp_path / "data")
     fx.A.add_files(tmp_path / "data", "me", [("90_ACTIVITY.fit", fx.synth_ride(0, fx.T0 + timedelta(days=1)))])
-    app.get_by_role("tab", name="Model", exact=True).click()
+    app.get_by_role("tab", name="Data and Modeling", exact=True).click()
     app.locator(".m-left tbody tr:not(.empty)").first.wait_for()
     app.ids, app.fid = ids, fid
     return app
@@ -51,7 +51,7 @@ def test_run_and_ride_rows_survive_folding(model):
     model.locator(".m-left select[name=sport]").select_option("ride")
     # the sport is kept; a reload lists rides for certain (the select's change can refetch runs after rides)
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-left tbody tr", has_text="Ride").first.click()
     model.locator(".m-sessstats th", has_text="Power avg / max").wait_for()
     assert labels(model) == RIDE_ROWS

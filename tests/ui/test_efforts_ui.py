@@ -73,7 +73,7 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
 
     efforts_api.seed_rides(tmp_path / "data")
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-left select[name=sport]").select_option("ride")
     model.locator(".m-effwork canvas").first.wait_for()
     head = model.locator("[data-tab=efforts] .m-plothead")
@@ -162,7 +162,7 @@ def test_surface_choice_changes_the_curve_and_is_remembered(model, tmp_path):
     )
 
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-eff canvas").first.wait_for()
     expect(model.locator("select[aria-label='Surface']")).to_have_value("all")
     expect(model.locator("[data-tab=efforts] .m-plothead").first).to_contain_text("All (8 runs)")
@@ -205,7 +205,7 @@ def test_monotone_toggle(model):
 
     # the choice survives a reload
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.get_by_role("tab", name="Best efforts").click()
     model.locator(".m-eff canvas").first.wait_for()
     expect(model.locator("[data-tab=efforts] .m-plothead").first).not_to_contain_text("observed")
@@ -219,7 +219,7 @@ def test_sessions_choice_follows_the_fit(model, tmp_path):
               "window": {"kind": "boxcar", "days": 10, "until": "2026-09-06"}}  # fmt: skip
     fid2 = fit_kind.run(model_ui.Ctx(tmp_path / "data", params))["fit_id"]
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-fitsel").select_option(model.fid)
     open_view(model)
     sess = model.locator("select[aria-label='Sessions']")
@@ -264,7 +264,7 @@ def test_sessions_choice_follows_the_fit(model, tmp_path):
     sess.select_option("fit")
     expect(head).to_contain_text("The fit's 2 road runs")
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-fitsel").select_option(fid2)
     model.get_by_role("tab", name="Best efforts").click()
     expect(model.locator("select[aria-label='Sessions']")).to_have_value("fit")

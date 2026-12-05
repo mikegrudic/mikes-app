@@ -75,7 +75,7 @@ def test_routes_readout_selection_and_zoom_to_selection(app, import_route):
 
 def test_model_readout_drag_zoom_and_trend_dates(app, tmp_path):
     _, fid = model_ui.seed(tmp_path / "data")
-    app.get_by_role("tab", name="Model", exact=True).click()
+    app.get_by_role("tab", name="Data and Modeling", exact=True).click()
     app.get_by_role("tab", name="Sessions").click()
     app.locator(".m-perf tbody tr:not(.empty)").first.click()
     app.locator(".m-hr canvas").first.wait_for()

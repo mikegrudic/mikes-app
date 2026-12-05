@@ -71,7 +71,7 @@ def open_from_menu(page):
 
 
 def open_from_model(page):
-    page.get_by_role("tab", name="Model", exact=True).click()
+    page.get_by_role("tab", name="Data and Modeling", exact=True).click()
     page.get_by_role("button", name="Sync Garmin…").click()
     return page.locator(".dialog")
 

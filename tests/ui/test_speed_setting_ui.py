@@ -72,7 +72,7 @@ def test_parameters_view_shows_a_user_models_labels(app, tmp_path):
     p = {"model": "run_recovery.py", "ids": ids, "slow": False, "n_boot": 0, "cv": False, "compare": False,
          "window": {"kind": "single"}}  # fmt: skip
     fit_kind.run(Ctx(root, p))
-    app.get_by_role("tab", name="Model", exact=True).click()
+    app.get_by_role("tab", name="Data and Modeling", exact=True).click()
     app.get_by_role("tab", name="Parameters").click()
     views = app.locator(".m-views")
     expect(views).to_contain_text("Lag of HR behind effort (s)")

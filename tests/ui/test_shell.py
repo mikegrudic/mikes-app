@@ -5,7 +5,7 @@ GPX = Path(__file__).parent.parent / "data" / "Escarpment_Race.gpx"
 
 def test_shell_loads_and_tabs_switch(app):
     assert app.title().startswith("Mike's App")
-    for tab in ("Model", "Predict", "Routes"):
+    for tab in ("Data and Modeling", "Predict", "Routes and Planning"):
         app.get_by_role("tab", name=tab, exact=True).click()
     assert app.locator("#route-map canvas").count() >= 1
 

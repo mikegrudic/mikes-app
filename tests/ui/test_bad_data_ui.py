@@ -86,7 +86,7 @@ def test_flag_a_stretch_see_it_hatched_and_remove_it(model):
 
     # it stays after a reload
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     open_in_sample(model)
     expect(model.locator(".m-badlist tr")).to_have_count(1)
 
@@ -135,7 +135,7 @@ def test_a_stretch_found_automatically_is_shown_as_such(model, tmp_path):
     raw = fx.synth_run(77, fx.T0 + timedelta(days=30), corrupt=glitch)
     (row,) = A.add_files(tmp_path / "data", "me", [("9400_ACTIVITY.fit", raw)])["added"]
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.set_viewport_size({"width": 1400, "height": 900})
     model.get_by_role("tab", name="Sessions").click()
     perf = model.locator(".m-perf tbody tr", has_text=row["start"][:10])

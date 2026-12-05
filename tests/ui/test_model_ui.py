@@ -42,7 +42,7 @@ def seed(root, n=6):
 def model(app, tmp_path):
     """The Model tab on a seeded data root."""
     ids, fid = seed(tmp_path / "data")
-    app.get_by_role("tab", name="Model", exact=True).click()
+    app.get_by_role("tab", name="Data and Modeling", exact=True).click()
     app.locator(".m-left tbody tr:not(.empty)").first.wait_for()
     app.ids, app.fid = ids, fid
     return app
@@ -63,7 +63,7 @@ def test_table_lists_activities_and_exclusion_sticks(model):
     reason = model.locator(".m-left tr.m-excluded td").last  # the mark; the reason is its tooltip
     assert reason.inner_text() == "×" and "strap slipped" in reason.get_attribute("title")
     model.reload()
-    model.get_by_role("tab", name="Model", exact=True).click()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-left tr.m-excluded").wait_for()
     assert "strap slipped" in model.locator(".m-left tr.m-excluded td").last.get_attribute("title")
 
