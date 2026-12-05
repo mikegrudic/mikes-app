@@ -1,7 +1,529 @@
-// Placeholder for the Predict panel.
+// Predict tab: a workout (typed, imported or saved) or a route with its saved pacing plan, a fit, a date and a
+// baseline -> the HR forecast with stippled bands and a table per step. Every number comes from the server.
 
-import { h } from './ui.js';
+import { h, clear, load, save, debounce, dialog, confirmBox, promptBox, renderTable } from './ui.js';
+import { chart, VGA } from './chart.js';
+
+const SYNTAX = [
+  ['10min easy', 'a duration, then an effort: easy, jog, threshold, rest'],
+  ['5x', 'repeat the indented lines below it'],
+  ['  3min @ 6:30/mi', 'a pace (runs), also /km'],
+  ['2mi @ 7:00/mi +4%', 'a distance (runs), with a treadmill grade'],
+  ['8min @ 250W 90rpm', 'watts and cadence (rides)'],
+  ['20min @ 88%', '% of FTP, or of threshold pace for runs'],
+  ['10min @ 55% -> 75%', 'a ramp'],
+];
+const START = { run: '10min easy\n5x\n  3min @ 6:30/mi\n  90s jog\n10min easy\n', ride: '10min @ 50% -> 70%\n3x\n  8min @ 95%\n  4min @ 50%\n10min easy\n' };
+
+let uid = 0;
+const id = (s) => `pred-${s}-${++uid}`;
+
+function radio(name, value, label, checked) {
+  const input = h('input', { type: 'radio', name, value, id: id('r'), checked });
+  return { input, el: [input, h('label', { for: input.id }, label)] };
+}
+
+function row(label, ...controls) {
+  const first = controls.find((c) => c instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(c.tagName));
+  if (first && !first.id) first.id = id('in');
+  return h('div', { class: 'field-row pred-row' }, h('label', { class: 'pred-label', for: first?.id }, label), controls);
+}
 
 export function mount(el, ctx) {
-  el.append(h('div', { class: 'sunken-panel placeholder' }, 'Predict: not built yet.'));
+  let source = load('predict-source', 'workout');
+  let sport = load('predict-sport', 'run');
+  let wid = null; // the saved workout being edited
+  let settings = null;
+  let lastResult = null;
+  let parseSeq = 0;
+  let predictSeq = 0;
+  let previewChart = null;
+  const resultCharts = [];
+
+  // ---- source ----
+  const srcName = id('src');
+  const srcWorkout = radio(srcName, 'workout', 'Workout', source === 'workout');
+  const srcRoute = radio(srcName, 'route', 'Route + plan', source === 'route');
+  for (const r of [srcWorkout, srcRoute]) r.input.addEventListener('change', () => setSource(r.input.value));
+
+  // ---- workout editor ----
+  const savedSel = h('select', { class: 'pred-saved' });
+  savedSel.addEventListener('change', () => openWorkout(savedSel.value || null));
+  const btn = (label, onclick, title) => h('button', { type: 'button', onclick, title }, label);
+  const newBtn = btn('New', () => newWorkout());
+  const saveBtn = btn('Save', () => saveWorkout(false));
+  const saveAsBtn = btn('Save as…', () => saveWorkout(true));
+  const delBtn = btn('Delete', () => deleteWorkout());
+  const importBtn = btn('Import…', () => importWorkout(), 'A Zwift workout (.zwo) or a FIT workout file (.fit)');
+
+  const sportName = id('sport');
+  const sportRun = radio(sportName, 'run', 'Run', sport === 'run');
+  const sportRide = radio(sportName, 'ride', 'Ride', sport === 'ride');
+  for (const r of [sportRun, sportRide]) r.input.addEventListener('change', () => {
+    sport = r.input.value;
+    save('predict-sport', sport);
+    reparse();
+    loadFits();
+  });
+
+  const gutter = h('div', { class: 'pred-gutter', 'aria-hidden': 'true' });
+  const editor = h('textarea', { class: 'pred-text', spellcheck: false, autocomplete: 'off', wrap: 'off', rows: 10,
+    'aria-label': 'Workout steps, one per line' });
+  editor.value = load('predict-text', START[sport]);
+  editor.addEventListener('input', () => {
+    save('predict-text', editor.value);
+    renderGutter([]);
+    reparse();
+  });
+  editor.addEventListener('scroll', () => (gutter.scrollTop = editor.scrollTop));
+  editor.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab') return; // indent instead of leaving the box, so repeat blocks are easy to type
+    ev.preventDefault();
+    const { selectionStart: a, selectionEnd: b, value } = editor;
+    editor.value = value.slice(0, a) + '  ' + value.slice(b);
+    editor.selectionStart = editor.selectionEnd = a + 2;
+    editor.dispatchEvent(new Event('input'));
+  });
+  const errorList = h('ul', { class: 'pred-errors' });
+  const importNotes = h('div', { class: 'pred-notes', hidden: true });
+  const previewPlot = h('div', { class: 'pred-preview-plot' });
+  const previewHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-preview-label' }), h('span', { class: 'pred-totals' }));
+  const preview = h('div', { class: 'pred-preview' }, previewHead, previewPlot);
+  const syntax = h('details', { class: 'pred-syntax' }, h('summary', {}, 'Syntax'),
+    h('table', { class: 'kv' }, h('tbody', {}, SYNTAX.map(([ex, what]) => h('tr', {}, h('th', {}, h('code', {}, ex)), h('td', {}, what))))));
+
+  const workoutBox = h('fieldset', { class: 'pred-workout' }, h('legend', {}, 'Workout'),
+    row('Saved', savedSel),
+    h('div', { class: 'button-row pred-buttons' }, newBtn, saveBtn, saveAsBtn, delBtn, importBtn),
+    h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Sport'), sportRun.el, sportRide.el),
+    h('div', { class: 'pred-editor' }, gutter, editor),
+    errorList, importNotes, preview, syntax);
+
+  // ---- route ----
+  const routeSel = h('select', { class: 'pred-route' });
+  routeSel.addEventListener('change', () => save('predict-route', routeSel.value));
+  const routeBox = h('fieldset', { class: 'pred-routebox' }, h('legend', {}, 'Route'), row('Route', routeSel),
+    h('p', { class: 'pred-hint' }, 'Paced with the plan settings last saved for the route on the Plan tab.'));
+
+  // ---- prediction settings ----
+  const fitSel = h('select', { class: 'pred-fit' });
+  const fitMsg = h('p', { class: 'pred-hint pred-fit-msg' });
+  const dateIn = h('input', { type: 'date', class: 'pred-date' });
+  const baseName = id('base');
+  const baseForecast = radio(baseName, 'forecast', 'Trend forecast', true);
+  const baseManual = radio(baseName, 'manual', 'Manual', false);
+  const baseValue = h('span', { class: 'pred-base-value' });
+  const baseDetail = h('p', { class: 'pred-hint' });
+  const manualIn = h('input', { type: 'number', min: 30, max: 200, step: 1, class: 'pred-num', 'aria-label': 'Baseline, bpm' });
+  const outerCb = h('input', { type: 'checkbox', id: id('outer'), checked: load('predict-outer', false) });
+  const predictBtn = h('button', { type: 'button', class: 'default pred-go' }, 'Predict');
+  predictBtn.addEventListener('click', () => predict());
+  fitSel.addEventListener('change', () => refreshBaseline());
+  dateIn.addEventListener('change', () => refreshBaseline());
+  baseManual.input.addEventListener('change', () => manualIn.focus());
+  manualIn.addEventListener('input', () => (baseManual.input.checked = true));
+  outerCb.addEventListener('change', () => {
+    save('predict-outer', outerCb.checked);
+    if (lastResult) predict();
+  });
+
+  const predBox = h('fieldset', {}, h('legend', {}, 'Prediction'),
+    row('Fit', fitSel), fitMsg,
+    row('Date', dateIn),
+    h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Baseline'), baseForecast.el, baseValue),
+    baseDetail,
+    h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }), baseManual.el, manualIn, h('span', {}, 'bpm')),
+    h('div', { class: 'field-row' }, outerCb, h('label', { for: outerCb.id }, 'Outer band: add the fit’s held-out scatter')),
+    h('div', { class: 'button-row pred-go-row' }, predictBtn));
+
+  // ---- athlete settings ----
+  const easyIn = h('input', { type: 'text', class: 'pred-pace', name: 'easy_pace', size: 6 });
+  const thrIn = h('input', { type: 'text', class: 'pred-pace', name: 'threshold_pace', size: 6 });
+  const ftpIn = h('input', { type: 'number', class: 'pred-num', name: 'ftp_w', min: 50, max: 2000, step: 1 });
+  const cadIn = h('input', { type: 'number', class: 'pred-num', name: 'cadence_rpm', min: 30, max: 200, step: 1 });
+  const paceUnits = [h('span', { class: 'pred-unit' }), h('span', { class: 'pred-unit' })];
+  const settingsNote = h('p', { class: 'pred-hint' });
+  const settingsErr = h('div', { class: 'error-text' });
+  for (const input of [easyIn, thrIn, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
+  const settingsBox = h('fieldset', {}, h('legend', {}, 'Efforts'),
+    row('Easy pace', easyIn, paceUnits[0]), row('Threshold pace', thrIn, paceUnits[1]),
+    row('FTP', ftpIn, h('span', { class: 'pred-unit' }, 'W')), row('Cadence', cadIn, h('span', { class: 'pred-unit' }, 'rpm')),
+    settingsNote, settingsErr);
+
+  // ---- result ----
+  const resultHead = h('div', { class: 'pred-result-head' });
+  const intensityHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-int-label' }));
+  const intensityPlot = h('div', { class: 'pred-intensity-plot' });
+  const hrHead = h('div', { class: 'strip-head' }, h('span', {}, 'Heart rate (bpm)'), h('span', { class: 'pred-keys' }));
+  const hrPlot = h('div', { class: 'pred-hr-plot' });
+  const excluded = h('p', { class: 'pred-excluded' });
+  const thresholdIn = h('input', { type: 'number', class: 'pred-num', min: 60, max: 230, step: 1, value: load('predict-threshold', '') });
+  const thresholdOut = h('span', { class: 'pred-threshold-out' });
+  thresholdIn.addEventListener('change', () => {
+    save('predict-threshold', thresholdIn.value);
+    if (lastResult) predict();
+  });
+  const wholeOut = h('span', { class: 'pred-whole' });
+  const notesEl = h('ul', { class: 'pred-result-notes' });
+  const stepsEl = h('div', { class: 'pred-steps' });
+  const resultError = h('div', { class: 'pred-result-error', hidden: true });
+  const resultBody = h('div', { class: 'pred-result-body', hidden: true },
+    resultHead,
+    h('div', { class: 'strip pred-intensity' }, intensityHead, intensityPlot),
+    h('div', { class: 'strip pred-hr' }, hrHead, hrPlot),
+    excluded,
+    h('div', { class: 'field-row pred-row pred-threshold' }, h('label', { for: (thresholdIn.id = id('thr')) }, 'Time above'),
+      thresholdIn, h('span', {}, 'bpm:'), thresholdOut, wholeOut),
+    stepsEl, notesEl);
+  const resultEmpty = h('div', { class: 'sunken-panel placeholder pred-empty' }, 'Choose a workout or a route, then Predict.');
+  const result = h('div', { class: 'pred-result' }, resultError, resultEmpty, resultBody);
+
+  const side = h('div', { class: 'pred-side' },
+    h('fieldset', {}, h('legend', {}, 'Source'), h('div', { class: 'field-row' }, srcWorkout.el, srcRoute.el)),
+    workoutBox, routeBox, predBox, settingsBox);
+  const root = h('div', { class: 'predict' }, side, result);
+  clear(el, root);
+
+  // ---- behaviour ----
+  function currentSport() {
+    return source === 'route' ? 'run' : sport;
+  }
+
+  function setSource(s) {
+    source = s;
+    save('predict-source', s);
+    workoutBox.hidden = s !== 'workout';
+    routeBox.hidden = s !== 'route';
+    loadFits();
+    if (s === 'workout') reparse();
+  }
+
+  function renderGutter(errors) {
+    const n = Math.max(1, editor.value.split('\n').length);
+    const bad = new Map(errors.map((e) => [e.line, e.message]));
+    clear(gutter, Array.from({ length: n }, (_, i) =>
+      h('div', { class: bad.has(i + 1) ? 'bad' : null, title: bad.get(i + 1) || null }, bad.has(i + 1) ? '!' + (i + 1) : String(i + 1))));
+    gutter.scrollTop = editor.scrollTop;
+  }
+
+  const reparse = debounce(async () => {
+    if (source !== 'workout') return;
+    const my = ++parseSeq;
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value }, { quiet: true });
+    } catch (e) {
+      if (my === parseSeq) clear(errorList, h('li', {}, e.message));
+      return;
+    }
+    if (my !== parseSeq) return;
+    renderGutter(r.errors);
+    clear(errorList, r.errors.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
+    editor.classList.toggle('has-errors', !r.ok);
+    previewChart?.destroy();
+    previewChart = null;
+    preview.hidden = !r.ok;
+    if (!r.ok) return;
+    previewHead.firstChild.textContent = r.intensity.label;
+    previewHead.lastChild.textContent = `${r.totals.duration_str}${r.totals.distance_str ? ' · ' + r.totals.distance_str : ''} · ${r.steps.length} steps`;
+    previewChart = chart(previewPlot, {
+      height: ctx.phone ? 64 : 70,
+      series: [{ label: r.intensity.label, color: VGA.maroon, step: 'after' }],
+      x: { label: '' },
+      y: { invert: r.intensity.invert, ticks: r.intensity.ticks || undefined },
+      data: [r.intensity.t, r.intensity.y],
+    });
+  }, 250);
+
+  async function loadSaved(select = wid) {
+    const r = await ctx.api.get(ctx.p('/workouts'));
+    clear(savedSel, h('option', { value: '' }, '(unsaved)'),
+      r.workouts.map((w) => h('option', { value: w.id }, `${w.name} (${w.sport})`)));
+    savedSel.value = select || '';
+    wid = savedSel.value || null;
+    delBtn.disabled = !wid;
+  }
+
+  function setSport(s) {
+    sport = s;
+    save('predict-sport', s);
+    sportRun.input.checked = s === 'run';
+    sportRide.input.checked = s === 'ride';
+  }
+
+  function setText(text) {
+    editor.value = text;
+    save('predict-text', text);
+    renderGutter([]);
+    reparse();
+  }
+
+  async function openWorkout(id) {
+    importNotes.hidden = true;
+    if (!id) {
+      wid = null;
+      delBtn.disabled = true;
+      return;
+    }
+    const w = await ctx.api.get(ctx.p(`/workouts/${id}`));
+    wid = id;
+    delBtn.disabled = false;
+    setSport(w.sport);
+    setText(w.text);
+    loadFits();
+  }
+
+  function newWorkout() {
+    wid = null;
+    savedSel.value = '';
+    delBtn.disabled = true;
+    importNotes.hidden = true;
+    setText('');
+    editor.focus();
+  }
+
+  async function saveWorkout(asNew) {
+    let name = null;
+    if (asNew || !wid) {
+      const cur = savedSel.selectedOptions[0];
+      name = await promptBox('Name for the workout:', { title: 'Save workout', value: wid && cur ? cur.textContent.replace(/ \((run|ride)\)$/, '') : '' });
+      if (!name) return;
+    }
+    const body = { name: name ?? savedSel.selectedOptions[0].textContent.replace(/ \((run|ride)\)$/, ''), sport, text: editor.value };
+    const w = asNew || !wid ? await ctx.api.post(ctx.p('/workouts'), body) : await ctx.api.put(ctx.p(`/workouts/${wid}`), body);
+    setText(w.text);
+    await loadSaved(w.id);
+    ctx.status(`Saved workout ${w.name}`);
+  }
+
+  async function deleteWorkout() {
+    if (!wid) return;
+    const name = savedSel.selectedOptions[0]?.textContent;
+    if (!(await confirmBox(`Delete the workout ${name}?`, { title: 'Delete workout' }))) return;
+    await ctx.api.del(ctx.p(`/workouts/${wid}`));
+    wid = null;
+    await loadSaved(null);
+  }
+
+  async function importWorkout() {
+    const file = h('input', { type: 'file', accept: '.zwo,.fit' });
+    const err = h('div', { class: 'error-text' });
+    let got = null;
+    const v = await dialog({
+      title: 'Import workout',
+      body: h('div', {}, h('div', { class: 'field-row-stacked' }, h('label', {}, 'Zwift workout (.zwo) or FIT workout (.fit):'), file), err),
+      buttons: [{ label: 'Import', value: true, default: true }, { label: 'Cancel', value: false }],
+      onButton: async (val) => {
+        if (!val) return true;
+        if (!file.files[0]) {
+          err.textContent = 'Choose a file.';
+          return false;
+        }
+        try {
+          got = await ctx.api.upload(ctx.p('/workouts/import'), { file: file.files[0] }, { quiet: true });
+        } catch (e) {
+          err.textContent = e.message;
+          return false;
+        }
+        return true;
+      },
+    }).result;
+    if (v !== true || !got) return;
+    wid = null;
+    savedSel.value = '';
+    delBtn.disabled = true;
+    setSport(got.sport);
+    setText(got.text);
+    loadFits();
+    clear(importNotes, h('b', {}, `Imported ${got.name}.`),
+      got.notes.length ? [' Not carried over:', h('ul', {}, got.notes.map((n) => h('li', {}, n)))] : ' Everything was carried over.');
+    importNotes.hidden = false;
+  }
+
+  async function loadRoutes() {
+    const r = await ctx.api.get(ctx.p('/routes'));
+    const want = routeSel.value || load('predict-route', null);
+    clear(routeSel, r.routes.length ? r.routes.map((x) => h('option', { value: x.id }, `${x.name} · ${x.distance_str}`))
+      : h('option', { value: '' }, '(no routes: import one on the Routes tab)'));
+    if (want && r.routes.some((x) => x.id === want)) routeSel.value = want;
+  }
+
+  async function loadFits() {
+    const sp = currentSport();
+    const r = await ctx.api.get(ctx.p(`/predict/fits?sport=${sp}`));
+    const keep = fitSel.dataset.sport === sp ? fitSel.value : null;
+    fitSel.dataset.sport = sp;
+    clear(fitSel, r.fits.map((f) => h('option', { value: f.id }, (f.current ? '● ' : '') + f.label)));
+    fitSel.disabled = !r.fits.length;
+    if (keep && r.fits.some((f) => f.id === keep)) fitSel.value = keep;
+    else if (r.current) fitSel.value = r.current;
+    fitMsg.textContent = r.message || '';
+    fitMsg.hidden = !r.message;
+    refreshBaseline();
+  }
+
+  async function refreshBaseline() {
+    baseValue.textContent = '';
+    baseDetail.textContent = '';
+    if (!fitSel.value) return;
+    const q = new URLSearchParams({ sport: currentSport(), fit: fitSel.value });
+    if (dateIn.value) q.set('date', dateIn.value);
+    try {
+      const b = await ctx.api.get(ctx.p(`/predict/baseline?${q}`), { quiet: true });
+      baseValue.textContent = b.str;
+      baseDetail.textContent = b.detail;
+      if (!manualIn.value) manualIn.placeholder = String(Math.round(b.mean));
+    } catch (e) {
+      baseDetail.textContent = e.message;
+    }
+  }
+
+  function fillSettings(s) {
+    settings = s;
+    easyIn.value = s.easy_pace;
+    thrIn.value = s.threshold_pace;
+    ftpIn.value = s.ftp_w;
+    cadIn.value = s.cadence_rpm;
+    for (const u of paceUnits) u.textContent = `/${s.pace_unit}`;
+    settingsNote.textContent = `Named efforts and % use these; ${s.easy_ride_str}.`;
+    if (!dateIn.value) dateIn.value = s.today;
+  }
+
+  async function saveSettings() {
+    try {
+      fillSettings(await ctx.api.put(ctx.p('/predict/settings'), {
+        easy_pace: easyIn.value, threshold_pace: thrIn.value, ftp_w: Number(ftpIn.value), cadence_rpm: Number(cadIn.value),
+      }, { quiet: true }));
+      settingsErr.textContent = '';
+    } catch (e) {
+      settingsErr.textContent = e.message;
+      return;
+    }
+    reparse();
+    if (lastResult) predict();
+  }
+
+  // ---- prediction ----
+  async function predict() {
+    const my = ++predictSeq;
+    const src = source === 'route' ? { kind: 'route', rid: routeSel.value || null } : { kind: 'workout', sport, text: editor.value };
+    const manual = baseManual.input.checked;
+    const body = {
+      source: src,
+      fit: fitSel.value || null,
+      date: dateIn.value || null,
+      baseline: manual ? { mode: 'manual', bpm: manualIn.value === '' ? null : Number(manualIn.value) } : { mode: 'forecast' },
+      threshold_bpm: thresholdIn.value === '' ? null : Number(thresholdIn.value),
+      outer: outerCb.checked,
+    };
+    predictBtn.disabled = true;
+    root.classList.add('busy');
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p('/predict'), body, { quiet: true });
+    } catch (e) {
+      if (my === predictSeq) {
+        resultError.textContent = e.message;
+        resultError.hidden = false;
+      }
+      return;
+    } finally {
+      if (my === predictSeq) {
+        predictBtn.disabled = false;
+        root.classList.remove('busy');
+      }
+    }
+    if (my !== predictSeq) return;
+    resultError.hidden = true;
+    lastResult = r;
+    renderResult(r);
+  }
+
+  function key(cls, label, style) {
+    return h('span', { class: 'pred-key ' + cls }, h('i', { style }), label);
+  }
+
+  function renderResult(r) {
+    resultEmpty.hidden = true;
+    resultBody.hidden = false;
+    while (resultCharts.length) resultCharts.pop().destroy();
+    clear(resultHead,
+      h('div', { class: 'pred-title' }, h('b', {}, r.title), ` · ${r.totals.duration_str}`, r.totals.distance_str ? ` · ${r.totals.distance_str}` : ''),
+      h('table', { class: 'kv pred-facts' }, h('tbody', {},
+        h('tr', {}, h('th', {}, 'Fit'), h('td', {}, `${r.fit.label} · ${r.fit.n_draws} ${r.fit.method} draws · held-out error ${r.fit.heldout_str}`)),
+        h('tr', {}, h('th', {}, 'Baseline'), h('td', {}, h('b', {}, r.baseline.str), ` ${r.baseline.detail}`)))));
+
+    const it = r.intensity;
+    intensityHead.firstChild.textContent = it.label;
+    const group = 'predict';
+    const xLabel = 'Elapsed (min)';
+    resultCharts.push(chart(intensityPlot, {
+      height: ctx.phone ? 60 : 72, group,
+      series: [{ label: it.label, color: VGA.maroon, step: 'after' }],
+      x: { label: '' }, y: { invert: it.invert, ticks: it.ticks || undefined },
+      data: [it.t, it.y],
+    }));
+
+    const c = r.chart;
+    const series = [{ label: 'Median', color: VGA.navy, width: 2 }];
+    const data = [c.t, c.median];
+    const bands = [];
+    const keys = [key('line', 'median', { background: VGA.navy })];
+    for (const lv of r.levels) {
+      series.push({ label: `${lv} % low`, line: false }, { label: `${lv} % high`, line: false });
+      data.push(c.bands[lv][0], c.bands[lv][1]);
+      bands.push({ lower: data.length - 2, upper: data.length - 1, level: lv, color: VGA.navy });
+      keys.push(key(`band stipple-${lv}`, `${lv} %`));
+    }
+    if (c.outer) {
+      const lv = r.levels[r.levels.length - 1];
+      series.push({ label: 'outer low', color: VGA.maroon, dash: [2, 2] }, { label: 'outer high', color: VGA.maroon, dash: [2, 2] });
+      data.push(c.outer[lv][0], c.outer[lv][1]);
+      keys.push(key('dash', `${lv} % with scatter`));
+    }
+    clear(hrHead.lastChild, keys);
+    resultCharts.push(chart(hrPlot, { group, series, bands, data, x: { label: xLabel }, y: {} }));
+
+    excluded.textContent = r.excluded;
+    thresholdOut.textContent = r.threshold ? r.threshold.str : '—';
+    wholeOut.textContent = `Whole session: mean ${r.whole.mean_str}, peak ${r.whole.peak_str} bpm`;
+    clear(notesEl, r.notes.filter((n) => n !== r.excluded).map((n) => h('li', {}, n)));
+
+    const route = r.source === 'route';
+    const cols = [
+      { key: 'n', title: '#', align: 'right', width: ctx.phone ? '24px' : '28px' },
+      { key: 'label', title: route ? 'Split' : 'Step', width: route ? '90px' : ctx.phone ? null : '30%', tip: (s) => s.label },
+      ...(r.steps.some((s) => s.rep) ? [{ key: 'rep', title: 'Rep', width: ctx.phone ? '34px' : '40px', render: (s) => s.rep || '' }] : []),
+      { key: 'duration_str', title: 'Time', align: 'right', width: ctx.phone ? '46px' : '60px' },
+      // on a phone the step text already says what the target is
+      ...(ctx.phone && !route ? [] : [{ key: 'target_str', title: route ? 'Pace' : 'Target', tip: (s) => s.target_str }]),
+      { key: 'mean_str', title: 'Mean HR', align: 'right', width: ctx.phone ? '98px' : '92px' },
+      { key: 'peak_str', title: 'Peak HR', align: 'right', width: ctx.phone ? '98px' : '92px' },
+    ];
+    const table = renderTable(cols, r.steps, {
+      key: 'n',
+      onSelect: (s) => {
+        for (const ch of resultCharts) ch.setCursor(s.start_min + Math.min(s.duration_s / 120, 0.25));
+      },
+    });
+    clear(stepsEl, table.el);
+  }
+
+  ctx.bus.on('route-list-changed', () => loadRoutes());
+  ctx.bus.on('layout', () => lastResult && renderResult(lastResult));
+  ctx.bus.on('job-finished', (job) => {
+    if (/fit/.test(job.kind)) loadFits();
+  });
+
+  // ---- start ----
+  setSource(source);
+  renderGutter([]);
+  Promise.all([
+    ctx.api.get(ctx.p('/predict/settings')).then(fillSettings),
+    loadSaved(null),
+    loadRoutes(),
+  ]).then(() => {
+    loadFits();
+    reparse();
+  });
 }

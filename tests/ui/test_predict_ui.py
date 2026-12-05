@@ -1,0 +1,107 @@
+"""Predict tab smoke tests: the live workout preview, errors by line, import, and a prediction drawn from a fit made
+from synthetic runs and stored in the data root."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from mikes_app.core.fit import fit, jackknife
+from mikes_app.core.models import RunGapModel
+
+DATA = Path(__file__).parent.parent / "data"
+FID = "20261201-070000-000001"
+
+
+def seed_fit(root):
+    """A current run fit for profile ``me``, in the layout the fits store reads."""
+    fits = pytest.importorskip("mikes_app.store.fits")
+    from mikes_app.core.sessions import make_session
+
+    model = RunGapModel()
+    theta = np.array([12.0, 45.0, 0.02, 2.3, 700.0, 4.0, 15.0, 14.0])
+    rng = np.random.default_rng(0)
+    sessions = []
+    for i in range(8):
+        t = np.arange(1200.0)
+        v = np.repeat(rng.uniform(2.0, 3.8, 6), 200)
+        g = 5 * np.sin(2 * np.pi * t / 400 + rng.uniform(0, 6))
+        s = make_session(t, np.r_[110.0, np.full(1199, np.nan)], {"v": v, "g": g}, id=f"a{i}",
+                         start=datetime(2026, 11, 1, 7, tzinfo=UTC) + timedelta(days=2 * i))  # fmt: skip
+        s.hr = model.predict(theta, np.full(1200, rng.normal(60, 2)), s) + rng.normal(0, 1, 1200)
+        sessions.append(s)
+    f = fit(model, sessions, fix={"d": 0.02, "p_d": 2.3, "tau_w": 700.0})
+    f.ensemble = jackknife(f, n_draws=200)
+    d = fits.fits_dir(root, "me") / FID
+    f.save(d)
+    meta = {"id": FID, "sport": "run", "created": "2026-12-01T07:00:00-05:00", "name": "Synthetic",
+            "window": {"kind": "single"}, "surface": "road", "heldout_rms": 3.0, "n_sessions": 8}  # fmt: skip
+    (d / "meta.json").write_text(json.dumps(meta))
+    fits.set_current(root, "me", "run", FID)
+
+
+def open_tab(app):
+    app.get_by_role("tab", name="Predict", exact=True).click()
+    app.locator(".pred-text").wait_for()
+
+
+def type_workout(app, text):
+    app.locator(".pred-text").fill(text)
+
+
+def test_typing_a_workout_shows_the_preview(app):
+    open_tab(app)
+    type_workout(app, "10min easy\n4x\n  3min @ 6:30/mi\n  2min jog\n")
+    totals = app.locator(".pred-totals")
+    totals.filter(has_text="· 9 steps").wait_for()
+    assert totals.inner_text().startswith("30:00")
+    assert app.locator(".pred-preview-plot canvas").count() >= 1
+    assert app.locator(".pred-errors li").count() == 0
+
+
+def test_a_bad_line_shows_its_error(app):
+    open_tab(app)
+    type_workout(app, "10min easy\n2mi @ 250W\n5min tempo\n")
+    app.locator(".pred-errors li").nth(1).wait_for()
+    errors = app.locator(".pred-errors li").all_inner_texts()
+    assert errors[0].startswith("Line 2:") and "watts" in errors[0]
+    assert errors[1].startswith("Line 3:") and "tempo" in errors[1]
+    assert app.locator(".pred-gutter .bad").all_inner_texts() == ["!2", "!3"]
+    assert app.locator(".pred-preview").is_hidden()
+    type_workout(app, "10min easy\n")
+    app.locator(".pred-totals").filter(has_text="1 steps").wait_for()
+    assert app.locator(".pred-gutter .bad").count() == 0
+
+
+def test_import_zwo(app):
+    open_tab(app)
+    app.get_by_role("button", name="Import…").click()
+    app.locator('.dialog input[type="file"]').set_input_files(str(DATA / "workout_sample.zwo"))
+    app.get_by_role("button", name="Import", exact=True).click()
+    app.locator(".pred-notes").filter(has_text="Imported Sample over-unders").wait_for()
+    assert app.locator(".pred-text").input_value().startswith("10min @ 40% -> 75% 85rpm\n")
+    assert app.locator(".pred-notes li").count() == 3
+    app.locator(".pred-preview-label").filter(has_text="Power (W)").wait_for()
+
+
+def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
+    seed_fit(tmp_path / "data")
+    app.reload()
+    app.wait_for_selector("#route-list")
+    open_tab(app)
+    type_workout(app, "10min easy\n3x\n  3min @ 6:30/mi\n  2min jog\n5min easy\n")
+    app.locator(".pred-totals").filter(has_text="8 steps").wait_for()
+    app.locator(".pred-base-value").filter(has_text="±").wait_for()
+    app.get_by_role("button", name="Predict", exact=True).click()
+    app.locator(".pred-hr-plot canvas").first.wait_for()
+    assert app.locator(".pred-steps tbody tr").count() == 8
+    assert app.locator(".pred-keys .pred-key.band").all_inner_texts() == ["68 %", "95 %"]
+    assert "heat, altitude" in app.locator(".pred-excluded").inner_text()
+    first = app.locator(".pred-steps tbody tr").first.locator("td").all_inner_texts()
+    assert first[1] == "10min easy" and "(" in first[-2] and "–" in first[-1]
+    app.locator(".pred-threshold input").fill("100")
+    app.locator(".pred-threshold input").press("Enter")
+    app.locator(".pred-threshold-out").filter(has_text=":").wait_for()
+    assert app.locator(".pred-result-error").is_hidden()

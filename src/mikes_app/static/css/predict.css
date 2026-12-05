@@ -1,1 +1,94 @@
-/* Predict tab. */
+/* Predict tab: inputs in a left column, the forecast on the right; one column on a phone. */
+
+.predict { height: 100%; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 6px; }
+.predict.busy { cursor: progress; }
+.pred-side { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 0 2px 4px 0; }
+.pred-side fieldset { margin: 0; padding: 4px 6px 6px; }
+.pred-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.field-row.pred-row + .field-row, .pred-side .field-row + .pred-row { margin-top: 4px; }
+.pred-label { flex: none; width: 84px; }
+.pred-row select { flex: 1; min-width: 0; }
+.pred-num { width: 56px; }
+.pred-pace { width: 56px; font-variant-numeric: tabular-nums; }
+.pred-unit { flex: none; }
+.pred-hint { margin: 3px 0 0; color: var(--shadow); }
+.pred-side input[type=radio] + label { margin-right: 12px; }
+.pred-hint:empty { display: none; }
+.pred-fit-msg { color: #800000; }
+.pred-base-value { font-weight: bold; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.pred-buttons { margin: 4px 0; }
+.pred-go-row { margin-top: 6px; }
+.pred-go { min-width: 90px; }
+
+/* editor: line-number gutter beside the text, both on one line height so they stay aligned */
+.pred-editor { display: flex; margin-top: 4px; box-shadow: var(--sunken); background: #fff; padding: 2px; }
+.pred-gutter {
+  flex: none; width: 30px; overflow: hidden; height: 170px; padding: 3px 3px 0 0;
+  background: var(--face); border-right: 1px solid var(--shadow);
+  font: 11px/14px var(--font); text-align: right; color: var(--shadow); font-variant-numeric: tabular-nums;
+}
+.pred-gutter .bad { color: #fff; background: #800000; }
+.pred-text {
+  flex: 1; min-width: 0; height: 170px; resize: vertical; padding: 3px 4px 0;
+  border: 0; box-shadow: none; outline: none; white-space: pre; overflow: auto;
+  font: 11px/14px var(--font);
+}
+.pred-text:focus { outline: none; }
+.pred-errors { margin: 4px 0 0; padding: 0 0 0 0; list-style: none; color: #800000; }
+.pred-errors:empty { display: none; }
+.pred-errors li { padding: 1px 0; }
+.pred-notes { margin-top: 4px; padding: 3px 4px; background: #ffffe1; border: 1px solid #000; }
+.pred-notes ul { margin: 2px 0 0 14px; padding: 0; }
+.pred-preview { margin-top: 4px; }
+.pred-totals { font-variant-numeric: tabular-nums; }
+.pred-syntax { margin-top: 4px; }
+.pred-syntax summary { cursor: default; }
+.pred-syntax table.kv th { white-space: nowrap; vertical-align: top; }
+.pred-syntax code { font: 11px var(--font); }
+
+/* result */
+.pred-result { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.pred-empty { flex: 1; }
+.pred-result-error { padding: 4px 6px; margin-bottom: 4px; background: #ffffe1; border: 1px solid #000; white-space: pre-wrap; }
+.pred-result-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.pred-result-head { flex: none; }
+.pred-title { margin-bottom: 2px; }
+.pred-facts th { width: 60px; }
+.pred-facts th, .pred-facts td { vertical-align: top; white-space: normal; height: auto; padding-bottom: 1px; }
+.pred-intensity { flex: none; }
+.pred-hr { flex: 1 0 240px; display: flex; flex-direction: column; }
+.pred-hr-plot { flex: 1; min-height: 0; }
+.pred-keys { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; }
+.pred-key { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.pred-key i { display: inline-block; width: 14px; height: 2px; }
+.pred-key.band i { height: 8px; border: 1px solid #000; background-color: #fff; }
+.pred-key.dash i { height: 0; border-top: 1px dashed #800000; }
+.pred-key i.stipple-68, .pred-key.stipple-68 i {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000080'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23000080'/%3E%3C/svg%3E");
+}
+.pred-key.stipple-95 i {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000080'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23000080'/%3E%3C/svg%3E");
+}
+.pred-excluded { margin: 0; padding: 2px 4px; background: #ffffe1; border: 1px solid #000; flex: none; }
+.pred-threshold { flex: none; flex-wrap: wrap; }
+.pred-threshold-out { font-weight: bold; font-variant-numeric: tabular-nums; min-width: 60px; }
+.pred-whole { margin-left: 12px; font-variant-numeric: tabular-nums; }
+.pred-steps { flex: none; display: flex; }
+.pred-steps .table-scroll { max-height: 320px; flex: 1; }
+.pred-steps td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pred-result-notes { flex: none; margin: 0; padding: 0 0 0 14px; color: #000; }
+.pred-result-notes li { padding: 1px 0; }
+
+/* phone: one scrolling column */
+body.phone .predict { display: flex; flex-direction: column; overflow: auto; }
+body.phone .pred-side { overflow: visible; flex: none; }
+body.phone .pred-result { flex: none; }
+body.phone .pred-result-body { overflow: visible; }
+body.phone .pred-label { width: 104px; }
+body.phone .pred-num, body.phone .pred-pace { width: 76px; }
+body.phone .pred-text, body.phone .pred-gutter { font-size: 16px; line-height: 20px; height: 220px; }
+body.phone .pred-hr { flex: none; }
+body.phone .pred-hr-plot { flex: none; height: 220px; }
+body.phone .pred-steps .table-scroll { max-height: none; }
+body.phone .pred-whole { margin-left: 0; flex-basis: 100%; }
+body.phone .pred-steps td, body.phone .pred-steps th { padding: 0 3px; }

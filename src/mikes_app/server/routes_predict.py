@@ -1,5 +1,318 @@
-"""HR prediction for workouts and route plans."""
+"""HR prediction for a workout or a route's pacing plan, from a stored fit; the per-profile prediction settings."""
 
-from fastapi import APIRouter
+import datetime as dt
+import re
+from typing import Literal
+
+import numpy as np
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+
+from mikes_app.core import predict as pr
+from mikes_app.core import workouts as wk
+from mikes_app.core.trend import fit_trend
+from mikes_app.server import fmt
+from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_workouts import intensity, pace_unit, step_rows, subsample, totals, units_of
+from mikes_app.store import routes as route_store
+from mikes_app.store import workouts as store
+from mikes_app.store.fs import read_json
 
 router = APIRouter()
+
+EXCLUDED = "Not modeled: heat, altitude, and how the session is actually executed."
+TABLE_LEVEL = 68
+
+
+class SettingsIn(BaseModel):
+    easy_pace: str | None = None  # m:ss per mile or km, the profile's unit
+    threshold_pace: str | None = None
+    ftp_w: float | None = Field(None, gt=0, le=2000)
+    cadence_rpm: float | None = Field(None, gt=0, le=250)
+
+
+class Source(BaseModel):
+    kind: Literal["workout", "route"]
+    text: str | None = None  # workout text
+    sport: Literal["run", "ride"] = "run"
+    rid: str | None = None  # route id
+
+
+class BaselineIn(BaseModel):
+    mode: Literal["forecast", "manual"] = "forecast"
+    bpm: float | None = Field(None, gt=20, lt=230)
+
+
+class PredictIn(BaseModel):
+    source: Source
+    fit: str | None = None  # None: the profile's current fit for the sport
+    date: dt.date | None = None  # None: today
+    baseline: BaselineIn = BaselineIn()
+    threshold_bpm: float | None = Field(None, gt=20, lt=250)
+    outer: bool = False  # add the fit's held-out scatter as an outer band
+
+
+# ---------------------------------------------------------------- settings
+
+
+def _mmss(s: float) -> str:
+    s = round(s)
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _pace(text: str, unit: str, what: str) -> float:
+    m = re.fullmatch(r"\s*(\d+):([0-5]\d)\s*", text or "")
+    if not m or not int(m[1]) * 60 + int(m[2]) > 0:
+        raise ValueError(f"{what} must be m:ss per {unit}, e.g. 9:30, not {text!r}")
+    return (int(m[1]) * 60 + int(m[2])) / wk.UNIT_M[unit]
+
+
+def settings_out(s: wk.Settings, units: str) -> dict:
+    unit = pace_unit(units)
+    return {
+        "easy_pace": _mmss(s.easy_pace * wk.UNIT_M[unit]),
+        "threshold_pace": _mmss(s.threshold_pace * wk.UNIT_M[unit]),
+        "pace_unit": unit,
+        "ftp_w": s.ftp,
+        "cadence_rpm": s.cadence,
+        "easy_ride_str": f"easy riding is {wk.EASY_FTP:.0%} of FTP, {wk.EASY_FTP * s.ftp:.0f} W",
+        "today": dt.date.today().isoformat(),
+    }
+
+
+@router.get("/api/p/{pid}/predict/settings")
+def get_settings(pid: str, request: Request):
+    return settings_out(store.get_settings(request.app.state.root, pid), units_of(request, pid))
+
+
+@router.put("/api/p/{pid}/predict/settings")
+def put_settings(pid: str, body: SettingsIn, request: Request):
+    units = units_of(request, pid)
+    unit = pace_unit(units)
+    changes = {"ftp": body.ftp_w, "cadence": body.cadence_rpm}
+    if body.easy_pace is not None:
+        changes["easy_pace"] = _pace(body.easy_pace, unit, "Easy pace")
+    if body.threshold_pace is not None:
+        changes["threshold_pace"] = _pace(body.threshold_pace, unit, "Threshold pace")
+    return settings_out(store.set_settings(request.app.state.root, pid, **changes), units)
+
+
+# ---------------------------------------------------------------- fits
+
+
+def _fits():
+    from mikes_app.store import fits
+
+    return fits
+
+
+def fit_label(meta: dict) -> str:
+    when = str(meta.get("created") or "")[:16].replace("T", " ")
+    parts = [meta.get("name") or when, f"{meta['n_sessions']} sessions" if meta.get("n_sessions") else None]
+    return " · ".join(p for p in parts if p)
+
+
+def no_fit(sport: str) -> str:
+    return f"There is no {sport} fit yet. Fit the model on the Model tab first."
+
+
+class FitCtx:
+    """A stored fit with its model, meta.json and the trend of its baselines."""
+
+    def __init__(self, root, pid, sport, fid=None):
+        fs = _fits()
+        self.fid = fid or fs.get_current(root, pid, sport)
+        if self.fid is None:
+            raise ValueError(no_fit(sport))
+        d = fs.fit_dir(root, pid, self.fid)
+        self.meta = read_json(d / "meta.json")
+        if self.meta.get("sport", sport) != sport:
+            raise ValueError(f"fit {self.fid} is a {self.meta['sport']} fit, not a {sport} fit")
+        self.fit = fs.load_fit(root, pid, self.fid)
+        self.model = fs.model_for(self.fit)
+        if self.fit.ensemble is None or not len(self.fit.ensemble.draws):
+            raise ValueError("This fit has no parameter draws (bootstrap or jackknife), so it gives no intervals.")
+        self.heldout_rms = self.meta.get("heldout_rms")
+        # baselines.json covers every session in a rolling fit's span, under the fit's parameters
+        try:
+            b = read_json(d / "baselines.json")
+            dates, h = [dt.datetime.fromisoformat(x) for x in b["dates"]], b["h"]
+        except (LookupError, ValueError):
+            keep = [i for i, x in enumerate(self.fit.dates) if x is not None]
+            dates, h = [self.fit.dates[i] for i in keep], [float(np.mean(self.fit.h[i])) for i in keep]
+        self.last = max(dates).date() if dates else None
+        self.trend = fit_trend(dates, h) if len(h) >= 3 else None
+
+    def info(self) -> dict:
+        ens = self.fit.ensemble
+        rms = self.heldout_rms
+        return {
+            "id": self.fid,
+            "label": fit_label(self.meta),
+            "n_draws": len(ens.draws),
+            "method": ens.method,
+            "heldout_rms": rms,
+            "heldout_str": f"{rms:.1f} bpm" if rms is not None else "not cross-validated",
+        }
+
+    def forecast(self, when: dt.date) -> dict:
+        if self.trend is None:
+            raise ValueError("A baseline forecast needs at least three fitted sessions; enter the baseline by hand.")
+        mean, var = self.trend.forecast(pr.as_datetime(when))
+        days = (when - self.last).days
+        ago = f"{days} day{'s' * (days != 1)} after" if days >= 0 else f"{-days} days before"
+        return {
+            "mean": mean,
+            "sd": float(np.sqrt(var)),
+            "str": f"{mean:.0f} ± {np.sqrt(var):.0f} bpm",
+            "detail": f"trend forecast for {when.isoformat()}, {ago} the last fitted session ({self.last.isoformat()})",
+        }
+
+
+@router.get("/api/p/{pid}/predict/fits")
+def list_fits(pid: str, request: Request, sport: Literal["run", "ride"] = "run"):
+    root = request.app.state.root
+    try:
+        fs = _fits()
+    except ImportError:
+        return {"fits": [], "current": None, "message": "Stored fits are not available in this version."}
+    rows = fs.list_fits(root, pid, sport)
+    cur = fs.get_current(root, pid, sport)
+    return {
+        "fits": [{"id": m["id"], "label": fit_label(m), "current": m["id"] == cur} for m in rows],
+        "current": cur,
+        "message": None if rows else no_fit(sport),
+    }
+
+
+@router.get("/api/p/{pid}/predict/baseline")
+def baseline(pid: str, request: Request, sport: Literal["run", "ride"] = "run", fit: str | None = None,
+             date: dt.date | None = None):  # fmt: skip
+    """The trend forecast of the baseline on a date under a fit, for showing before predicting."""
+    when = date or dt.date.today()
+    return FitCtx(request.app.state.root, pid, sport, fit or None).forecast(when)
+
+
+# ---------------------------------------------------------------- prediction
+
+
+def _hr(iv: dict) -> str:
+    mid = f"{iv['mid']:.0f}"
+    if TABLE_LEVEL not in iv:
+        return mid
+    lo, hi = (f"{x:.0f}" for x in iv[TABLE_LEVEL])
+    return mid if lo == hi == mid else f"{mid} ({lo}–{hi})"
+
+
+def _num(iv: dict) -> dict:
+    lo, hi = iv.get(TABLE_LEVEL, (None, None))
+    return {"mid": float(iv["mid"]), "lo": None if lo is None else float(lo), "hi": None if hi is None else float(hi)}
+
+
+def _route_plan(root, pid, rid, units):
+    from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
+
+    saved = SAVED in route_store.list_plans(root, pid, rid)
+    c = Ctx(
+        root, pid, rid, PlanSettingsIn(**route_store.load_plan(root, pid, rid, SAVED)) if saved else PlanSettingsIn()
+    )
+    session, bounds = pr.plan_from_route(c.plan)
+    p = c.plan
+    rows = []
+    for j, sp in enumerate([sp for sp in p.splits if sp.kind != "passing"]):
+        label = sp.name if sp.kind == "waypoint" else f"to {fmt.distance(sp.distance_m, units)}"
+        rows.append({
+            "n": j + 1, "label": label, "rep": None, "start_min": float(session.t[bounds[j]] / 60.0),
+            "duration_s": sp.duration_s, "duration_str": fmt.duration(sp.duration_s),
+            "distance_str": fmt.distance(sp.distance_m, units),
+            "target_str": fmt.pace(sp.pace_s_per_m, units) if sp.pace_s_per_m else fmt.MISSING,
+        })  # fmt: skip
+    how = "the plan settings last saved for this route" if saved else "default plan settings (none saved for it)"
+    note = f"Pacing: {fmt.duration(p.time_s)} at {fmt.pace(p.avg_pace_s_per_m, units)} average, from {how}."
+    tot = {"duration_s": p.time_s, "duration_str": fmt.duration(p.time_s), "distance_m": p.distance_m,
+           "distance_str": fmt.distance(p.distance_m, units)}  # fmt: skip
+    return session, bounds, rows, tot, c.route["name"], note
+
+
+@router.post("/api/p/{pid}/predict")
+def predict(pid: str, body: PredictIn, request: Request):
+    root = request.app.state.root
+    units = units_of(request, pid)
+    src = body.source
+    notes = []
+    if src.kind == "workout":
+        sport = src.sport
+        w, errors = wk.parse_workout(src.text or "", sport)
+        if errors:
+            raise ValueError("The workout has errors:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
+        session, flat = pr.plan_from_workout(w, store.get_settings(root, pid))
+        bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
+    else:
+        if not src.rid:
+            raise ValueError("Choose a route.")
+        sport = "run"
+        session, bounds, rows, tot, title, note = _route_plan(root, pid, src.rid, units)
+        notes.append(note)
+
+    fc = FitCtx(root, pid, sport, body.fit or None)
+    when = body.date or dt.date.today()
+    if body.baseline.mode == "manual":
+        if body.baseline.bpm is None:
+            raise ValueError("Enter the baseline in bpm, or use the trend forecast.")
+        base = {"mean": body.baseline.bpm, "sd": 0.0, "str": f"{body.baseline.bpm:.0f} bpm",
+                "detail": "entered by hand; the same for every parameter draw"}  # fmt: skip
+        pred = pr.predict_hr(fc.model, fc.fit, session, when, baseline=body.baseline.bpm)
+    else:
+        base = fc.forecast(when)
+        pred = pr.predict_hr(fc.model, fc.fit, session, when, trend=fc.trend)
+
+    lv = pred.levels
+    idx = subsample(len(pred.t))
+    band = pr.interval(pred.draws[:, idx], lv)
+    rms = fc.heldout_rms
+    outer = None
+    if body.outer and rms and lv:
+        outer = {str(k): list(v) for k, v in pr.outer_band(pred.draws[:, idx], rms, lv).items()}
+
+    for row, st in zip(rows, pr.step_stats(pred, bounds)):
+        row.update(mean_str=_hr(st["mean"]) if st else fmt.MISSING, peak_str=_hr(st["peak"]) if st else fmt.MISSING,
+                   mean=_num(st["mean"]) if st else None, peak=_num(st["peak"]) if st else None)  # fmt: skip
+    (whole,) = pr.step_stats(pred, np.array([0, len(pred.t)]))
+    threshold = None
+    if body.threshold_bpm is not None:
+        iv = pr.time_above(pred, body.threshold_bpm)
+        lo, hi = iv.get(TABLE_LEVEL, (np.nan, np.nan))
+        same = fmt.duration(lo) == fmt.duration(hi) == fmt.duration(iv["mid"])
+        text = fmt.duration(iv["mid"]) if same else fmt.duration_interval(iv["mid"], lo, hi)
+        threshold = {"bpm": body.threshold_bpm, "seconds": _num(iv), "str": text}
+
+    K, info = len(pred.draws), fc.info()
+    if lv:
+        notes.insert(0, f"Bands: {' and '.join(f'{k} %' for k in lv)} over {K} {info['method']} draws of the fit's "
+                        f"parameters, each with its own baseline. Ranges in the table: {TABLE_LEVEL} %.")  # fmt: skip
+    else:
+        notes.insert(0, f"The fit has {K} parameter draws, too few for intervals; medians only.")
+    if outer:
+        notes.append(f"Outer band: adds the fit's held-out scatter (sd {rms:.1f} bpm); it is where a single reading "
+                     "is expected to fall.")  # fmt: skip
+    elif body.outer:
+        notes.append("No outer band: the fit was not cross-validated.")
+    notes.append(EXCLUDED)
+
+    return NumpyJSONResponse({
+        "source": src.kind,
+        "sport": sport,
+        "title": title,
+        "fit": info,
+        "baseline": {"mode": body.baseline.mode, **base},
+        "levels": lv,
+        "chart": {"t": pred.t[idx] / 60.0, "median": band["mid"], "bands": {str(k): list(band[k]) for k in lv},
+                  "outer": outer},
+        "intensity": intensity(session.t, session.channels, sport, units),
+        "steps": rows,
+        "whole": {"mean_str": _hr(whole["mean"]), "peak_str": _hr(whole["peak"])},
+        "threshold": threshold,
+        "totals": tot,
+        "excluded": EXCLUDED,
+        "notes": notes,
+    })  # fmt: skip
