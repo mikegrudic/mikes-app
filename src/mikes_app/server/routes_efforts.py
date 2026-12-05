@@ -165,12 +165,25 @@ def _finite(arrays) -> np.ndarray:
 # --- tables -------------------------------------------------------------------------------------------------
 
 
+def table_curve(line: SE.Line, lo: float) -> tuple[np.ndarray, E.Envelope, np.ndarray | None]:
+    """(durations, monotone envelope, monotone draws) from ``lo`` s: the line's curve with its sessions' longest
+    windows (see ``E.with_tail``), so a session covers whatever it covered in one window."""
+    d, env, draws = E.with_tail(line.env, line.tail, line.draws, line.tail_draws)
+    k = d >= lo
+    return (
+        d[k],
+        E.Envelope(env.best[k], env.which[k], env.start[k], env.held[k]),
+        None if draws is None else draws[:, k],
+    )
+
+
 def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: str, ens) -> dict:
     """For each race distance, the first duration at which the monotone grade-adjusted speed covers it (see
-    ``E.cover_times``), with the pace, a 68 % interval from the draws and the session that set it."""
+    ``E.cover_times`` and ``table_curve``), with the pace, a 68 % interval from the draws and the session that set
+    it."""
     unit = pace_unit(units)
-    d = E.DURATIONS[cols]
     main = lines[0]
+    d, mono, mono_draws = table_curve(main, E.DURATIONS[cols[0]])
     banded = main.mono_draws is not None and ens is not None and _band(ens, main.mono_draws[:, :1], 68)[0] is not None
     cmp_label = labels[1].split(" (")[0] if len(lines) > 1 else None
     columns = [{"key": "name", "title": "Distance"}, {"key": "time", "title": "Time", "num": True},
@@ -181,26 +194,28 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
     if cmp_label:
         columns += [{"key": "cmp_time", "title": f"Time, {cmp_label}", "num": True},
                     {"key": "cmp_pace", "title": f"Pace, {cmp_label}", "num": True}]  # fmt: skip
+        cmp_d, cmp_mono, _ = table_curve(lines[1], E.DURATIONS[cols[0]])
     rows = []
     for name, dist in RACES:
-        t, j = E.cover_times(main.mono.best[cols], dist, d)
+        t, j = E.cover_times(mono.best, dist, d)
         r = {"name": name, "distance_m": dist, "time_s": None, "aid": None, "csv": {}}
         if np.isfinite(t):
-            w = where(main, main.mono, cols[int(j)])
+            j = int(j)
+            w = Where(main.rows[mono.which[j]], float(mono.start[j]), float(mono.held[j]), float(d[j]))
             r.update(time_s=float(t), time=fmt.duration(t), pace=pace_cell(t / dist, units),
                      set=f"{date_str(w.row['start'])}, {w.stretch()}", aid=w.row["id"])  # fmt: skip
             r["from_min"], r["to_min"] = w.zoom()
             r["csv"] = {"set_on": date_str(w.row["start"]), "from": fmt.duration(w.start),
                         "to": fmt.duration(w.start + w.held), "held": fmt.duration(w.held)}  # fmt: skip
             if banded:
-                tk, _ = E.cover_times(main.mono_draws[:, cols], dist, d)
+                tk, _ = E.cover_times(mono_draws, dist, d)
                 lo, hi = _band(ens, np.where(np.isfinite(tk), tk, np.inf), 68)
                 r["lo_s"], r["hi_s"] = float(lo), float(hi)
                 r["interval"] = f"{fmt.duration(lo)}–" + (fmt.duration(hi) if np.isfinite(hi) else NOT_COVERED)
         else:
             r.update(time=fmt.MISSING, pace="", set=NOT_COVERED)
         if cmp_label:
-            ct, _ = E.cover_times(lines[1].mono.best[cols], dist, d)
+            ct, _ = E.cover_times(cmp_mono.best, dist, cmp_d)
             ok = np.isfinite(ct)
             r["cmp_s"] = float(ct) if ok else None
             r["cmp_time"] = fmt.duration(ct) if ok else fmt.MISSING
@@ -208,7 +223,8 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
         rows.append(r)
     note = (
         "Flat-equivalent, not race results: where the monotone curve's grade-adjusted pace first covers "
-        "each distance, interpolated between its durations. Nothing is extrapolated past the longest effort. "
+        "each distance, interpolated between its durations, and a session's longest stretch counts whole where "
+        "it ends between them. Nothing is extrapolated past the longest effort. "
         f"{MONO_STR}"
     )
     return {"title": "Grade-adjusted distance covered, from the monotone curve", "columns": columns, "rows": rows,

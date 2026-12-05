@@ -5,13 +5,14 @@ grades the fit covers (those of its stored grade table) and, past them, the publ
 scaled to meet the factor at each end. Each run is loaded as the fit loads runs (its grade window and speed
 source). The fit's parameter draws give intervals,
 approximately: each draw is evaluated on the windows that are best under the fitted parameters (the best window
-of each of the CONTENDERS best sessions at that duration) and takes the highest of them, so a window elsewhere
-that a draw would favour is missed. Rides: the effort is the recorded power, with no model in it.
+of each of the CONTENDERS best sessions at that duration, and the sessions' longest windows the curve takes) and
+takes the highest of them, so a window elsewhere that a draw would favour is missed. Rides: the effort is the
+recorded power, with no model in it.
 
 Sessions: every activity of the fit's sport that is not excluded and has the channel (runs need altitude, rides
 power), without the stretches flagged or detected now (see ``A.detect``), as a fit made now would see it. Each
-session's curve under the fitted parameters is cached, for runs in the fit's ``efforts.npz``, for rides in the
-profile's ``cache/efforts_ride.npz``, keyed by the raw file and those stretches.
+session's curve and longest window under the fitted parameters are cached, for runs in the fit's ``efforts.npz``,
+for rides in the profile's ``cache/efforts_ride.npz``, keyed by the raw file and those stretches.
 """
 
 import io
@@ -31,20 +32,24 @@ from mikes_app.store.fs import read_json, write_bytes
 
 CONTENDERS = 5  # sessions per duration whose best windows each draw is evaluated on
 DRAW_BLOCK = 32  # draws evaluated at once (memory: block x seconds of a session)
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 @dataclass
 class Line:
     """The best efforts of the sessions in one date range. ``env.start`` is the start of each record's window in
     seconds on its session's clock; ``env.which`` indexes ``rows``. ``draws`` (K, D) is the envelope under each
-    parameter draw, for runs under a fit with draws. ``mono`` and ``mono_draws`` are the same made monotone."""
+    parameter draw, for runs under a fit with draws. ``mono`` and ``mono_draws`` are the same made monotone.
+    ``tail`` holds the sessions' longest windows that lie off the grid and set the monotone curve (see
+    ``E.tail_points``), ``tail_draws`` (K, T) their means under each draw."""
 
     lo: date | None
     hi: date | None
     rows: list[dict]
     env: E.Envelope
+    tail: E.Envelope
     draws: np.ndarray | None = None
+    tail_draws: np.ndarray | None = None
     mono: E.Envelope | None = None
     mono_draws: np.ndarray | None = None
 
@@ -130,11 +135,17 @@ def grid_of(s, x: np.ndarray) -> E.Grid:
     return E.to_grid(s.t, E.piece_starts(s.t, s.reset, ok), ok)
 
 
-def session_curve(s, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(best, start): a session's curve on the duration grid and each window's start on its clock (s)."""
+def session_curve(s, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(best, start, tail): a session's curve on the duration grid, each window's start on its clock (s), and its
+    longest window as [duration (s), mean, start] (NaN without one)."""
     g = grid_of(s, x)
     best, i = E.mean_max(x[g.rec], g.room)
-    return best, np.where(i >= 0, g.t[np.maximum(i, 0)] if len(g) else np.nan, np.nan)
+    start = np.where(i >= 0, g.t[np.maximum(i, 0)] if len(g) else np.nan, np.nan)
+    if not len(g):
+        return best, start, np.full(3, np.nan)
+    n = int(g.room.max())
+    b, k = E.mean_max(x[g.rec], g.room, np.array([n]))
+    return best, start, np.array([n, b[0], g.t[k[0]]])
 
 
 def _read_cache(path: Path) -> dict:
@@ -142,7 +153,8 @@ def _read_cache(path: Path) -> dict:
         with np.load(path) as z:
             if int(z["version"]) != CACHE_VERSION or not np.array_equal(z["durations"], E.DURATIONS):
                 return {}
-            return {a: (fp, b, s) for a, fp, b, s in zip(z["ids"], z["fps"], z["best"], z["start"], strict=True)}
+            cols = (z["ids"], z["fps"], z["best"], z["start"], z["tail"])
+            return {a: (fp, b, s, t) for a, fp, b, s, t in zip(*cols, strict=True)}
     except (OSError, KeyError, ValueError):
         return {}
 
@@ -159,12 +171,14 @@ def _write_cache(path: Path, entries: dict) -> None:
         fps=np.array([entries[a][0] for a in ids], dtype=str),
         best=np.array([entries[a][1] for a in ids], float).reshape(len(ids), D),
         start=np.array([entries[a][2] for a in ids], float).reshape(len(ids), D),
+        tail=np.array([entries[a][3] for a in ids], float).reshape(len(ids), 3),
     )
     write_bytes(path, buf.getvalue())
 
 
 def curves(src: Source, rows: list[dict]) -> tuple[dict, list[tuple[str, str]]]:
-    """({aid: (best, start)}, skipped [(aid, reason)]) for the rows, from the cache where it holds."""
+    """({aid: (best, start, tail)}, skipped [(aid, reason)]) for the rows (see ``session_curve``), from the cache
+    where it holds."""
     cache = _read_cache(src.cache)
     out, skipped, changed = {}, [], False
     for r in rows:
@@ -172,7 +186,7 @@ def curves(src: Source, rows: list[dict]) -> tuple[dict, list[tuple[str, str]]]:
         fp = src.fingerprint(aid)
         hit = cache.get(aid)
         if hit is not None and hit[0] == fp:
-            out[aid] = (hit[1], hit[2])
+            out[aid] = hit[1:]
             continue
         try:
             s = src.session(aid)
@@ -188,10 +202,11 @@ def curves(src: Source, rows: list[dict]) -> tuple[dict, list[tuple[str, str]]]:
 
 
 def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
-    """Each line's envelope under every parameter draw, from its contenders' best windows (see the module)."""
+    """Each line's envelope under every parameter draw, from its contenders' best windows (see the module), and its
+    tail points' means under every draw."""
     draws = src.fit.ensemble.draws
     K, D = len(draws), len(E.DURATIONS)
-    jobs = {}  # aid -> [(line index, duration index, contender rank, window start)]
+    jobs = {}  # aid -> [(line index, column, contender rank, window start, duration)]; columns from D: tail points
     vals = []
     for li, line in enumerate(lines):
         ids = [r["id"] for r in line.rows]
@@ -201,14 +216,17 @@ def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
         for j in range(D):
             for m, i in enumerate(top[j]):
                 if i >= 0:
-                    jobs.setdefault(ids[i], []).append((li, j, m, start[i, j]))
-        vals.append(np.full((K, D, CONTENDERS), np.nan))
+                    jobs.setdefault(ids[i], []).append((li, j, m, start[i, j], E.DURATIONS[j]))
+        tail = line.tail
+        for q in range(len(tail.best)):
+            jobs.setdefault(ids[tail.which[q]], []).append((li, D + q, 0, tail.start[q], tail.held[q]))
+        vals.append(np.full((K, D + len(tail.best), CONTENDERS), np.nan))
     for aid, todo in jobs.items():
         s = src.session(aid)
         g = grid_of(s, src.effort(s))
-        li, j, m, t0 = (np.array(v) for v in zip(*todo, strict=True))
+        li, j, m, t0, dur = (np.array(v) for v in zip(*todo, strict=True))
         at = np.searchsorted(g.t, t0)
-        dur = E.DURATIONS[j]
+        dur = dur.astype(int)
         for k0 in range(0, K, DRAW_BLOCK):
             x = np.array([src.effort(s, th)[g.rec] for th in draws[k0 : k0 + DRAW_BLOCK]])
             c = np.concatenate([np.zeros((len(x), 1)), np.cumsum(x, axis=1)], axis=1)
@@ -217,7 +235,8 @@ def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
                 vals[li[q]][k0 : k0 + DRAW_BLOCK, j[q], m[q]] = w[:, q]
     for line, v in zip(lines, vals, strict=True):
         with np.errstate(all="ignore"):
-            line.draws = np.where(np.isnan(v).all(axis=2), np.nan, np.nanmax(np.where(np.isnan(v), -np.inf, v), axis=2))
+            peak = np.where(np.isnan(v).all(axis=2), np.nan, np.nanmax(np.where(np.isnan(v), -np.inf, v), axis=2))
+        line.draws, line.tail_draws = peak[:, :D], peak[:, D:]
 
 
 def fit_range(meta: dict) -> tuple[date | None, date | None]:
@@ -262,7 +281,9 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=No
         rs = [r for r in rows if r["id"] in by_id]
         best = np.array([by_id[r["id"]][0] for r in rs]).reshape(len(rs), D)
         start = np.array([by_id[r["id"]][1] for r in rs]).reshape(len(rs), D)
-        lines.append(Line(rng[0], rng[1], rs, E.envelope(best, start)))
+        held, mean, at = np.array([by_id[r["id"]][2] for r in rs], float).reshape(len(rs), 3).T
+        env = E.envelope(best, start)
+        lines.append(Line(rng[0], rng[1], rs, env, E.tail_points(env, held, mean, at)))
     ens = src.fit.ensemble
     if src.sport == "run" and ens is not None and len(ens.draws):
         draw_envelopes(src, lines, by_id)

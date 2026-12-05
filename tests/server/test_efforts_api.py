@@ -273,6 +273,25 @@ def test_identical_draws_give_a_zero_width_time_interval(root, client):
     assert all(r["hi_s"] == pytest.approx(r["time_s"], rel=1e-12) for r in rows)
 
 
+def test_a_run_covering_a_distance_in_one_stretch_counts_whole_between_grid_durations(root, client):
+    """Flat at 4 m/s, 5 km takes 1250 s. The run lasts longer than that but ends before the next grid duration,
+    so the curve stops short of 5 km; the table still counts the whole run."""
+    _, fid = model_ui.seed(root)
+    lo, hi = E.DURATIONS[E.DURATIONS < 1250][-1], E.DURATIONS[E.DURATIONS > 1250][0]
+    n = (1250 + int(hi)) // 2  # 1 s records
+    t = np.arange(float(n))
+    raw = fx.activity_fit(t, np.full(n, 140.0), start=fx.T0 + timedelta(days=16), speed=np.full(n, 4.0),
+                          altitude=np.full(n, 300.0))  # fmt: skip
+    (row,) = A.add_files(root, "me", [("9200_ACTIVITY.fit", raw)])["added"]
+    out = efforts(client, fid)
+    assert out["x"][-1] == lo and 4.0 * lo < 5000
+    five = next(r for r in out["table"]["rows"] if r["name"] == "5 km")
+    assert five["aid"] == row["id"] and five["time_s"] == pytest.approx(1250.0, rel=1e-9)
+    assert five["set"].endswith(f", 0:00–{n // 60}:{n % 60:02d}")
+    # flat: every draw's grade factor is 1, so every draw covers 5 km at the same time
+    assert five["lo_s"] == pytest.approx(1250.0, rel=1e-9) and five["hi_s"] == pytest.approx(1250.0, rel=1e-9)
+
+
 def test_comparison_columns_and_csv(root, client):
     ids, fid = model_ui.seed(root)
     days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]

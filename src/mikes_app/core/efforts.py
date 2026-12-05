@@ -6,6 +6,10 @@ piece: an effort never splices across a pause. Window sums come from cumulative 
 
 The monotone curve takes, at each duration, the best effort at that duration or any longer one: an effort held
 for longer was also held for every shorter time, so the bumps of the observed curve are not real.
+
+A session's longest window (its longest piece, whole) mostly lasts between two grid durations, so the curve stops
+short of the distance it covers, by up to the grid's step (about 3.4 %). Its tail point, the mean over that window
+at its own duration, adds it back where distances are read off the curve.
 """
 
 from dataclasses import dataclass
@@ -179,6 +183,32 @@ def monotone_envelope(env: Envelope, durations: np.ndarray = DURATIONS) -> Envel
         start=np.where(ok, np.asarray(env.start, float)[at], np.nan),
         held=np.where(ok, np.asarray(durations, float)[at], np.nan),
     )
+
+
+def tail_points(env: Envelope, held, best, start, durations: np.ndarray = DURATIONS) -> Envelope:
+    """Of the sessions' longest windows (session i's lasting ``held[i]`` s from ``start[i]`` with mean ``best[i]``),
+    those the monotone curve over ``env`` and them takes: off the grid, and beaten by nothing held longer.
+    ``which`` indexes the sessions as given."""
+    held, best, start = (np.asarray(a, float) for a in (held, best, start))
+    d = np.r_[np.asarray(durations, float), held]
+    v = np.nan_to_num(np.r_[env.best, best], nan=-np.inf)
+    o = np.argsort(-d, kind="stable")
+    longer = np.empty(len(d))
+    longer[o] = np.r_[-np.inf, np.maximum.accumulate(v[o])[:-1]]
+    k = np.flatnonzero(np.isfinite(best) & ~np.isin(held, durations) & (best >= longer[len(durations) :]))
+    return Envelope(best=best[k], which=k, start=start[k], held=held[k])
+
+
+def with_tail(env: Envelope, tail: Envelope, draws=None, tail_draws=None, durations: np.ndarray = DURATIONS):
+    """(durations, envelope, draws): the curve ``env`` with the points ``tail`` (each at its own duration,
+    ``tail.held``) in order of duration, made monotone, and the draws' curves ``draws`` (K, D) with theirs
+    ``tail_draws`` (K, T) likewise (None without)."""
+    d = np.r_[np.asarray(durations, float), tail.held]
+    o = np.argsort(d, kind="stable")
+    both = Envelope(best=np.r_[env.best, tail.best][o], which=np.r_[env.which, tail.which][o],
+                    start=np.r_[env.start, tail.start][o])  # fmt: skip
+    k = None if draws is None else monotone(np.concatenate([draws, tail_draws], axis=-1)[..., o])
+    return d[o], monotone_envelope(both, d[o]), k
 
 
 def cover_times(speed: np.ndarray, distance: float, durations: np.ndarray = DURATIONS) -> tuple[np.ndarray, np.ndarray]:
