@@ -9,6 +9,7 @@ from hrmodel.fit import Fit
 from hrmodel.sessions import GAP_S
 from pydantic import BaseModel
 
+from mikes_app.core import intervals as I
 from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
@@ -38,6 +39,7 @@ from mikes_app.store.profiles import get_profile, get_settings
 router = APIRouter()
 
 APPROX = "Bands are approximate: with a few dozen sessions their width is itself uncertain by 15-20 %."
+DELTA_STR = "delta method, centred on the estimate"  # how a jackknife's derived intervals are made
 LABELS = {
     "HR_10": ("Steady HR at 10:00 /mi GAP", "bpm"),
     "HR_8": ("Steady HR at 8:00 /mi GAP", "bpm"),
@@ -252,7 +254,8 @@ def _load(request, pid, fid):
 
 def response_curve(model, fit: Fit, units: str):
     """Steady-state HR against effort (flat-ground pace for runs, power for rides) at the typical baseline,
-    with ensemble bands; built-in dynamics only. Runs are computed in speed, fastest first, so pace ascends."""
+    with ensemble bands (``I.intervals``); built-in dynamics only. Runs are computed in speed, fastest first, so
+    pace ascends."""
     if fit.model_name not in F.BUILTIN_NAMES:
         return None
     ens = fit.ensemble
@@ -275,9 +278,9 @@ def response_curve(model, fit: Fit, units: str):
         out["x_format"] = fmt.hint("num", "W", 0)
     out["y_format"] = fmt.hint("num", "bpm", 1)
     if ens is not None:
-        draws = np.array([ss(th, h) for th, h in zip(ens.draws, ens.h_typ)])
+        _, b = I.intervals(ens, ss)
         for level in (68, 95):
-            out[f"lo{level}"], out[f"hi{level}"] = _band(ens, draws, level)
+            out[f"lo{level}"], out[f"hi{level}"] = b.get(level, (None, None))
     return out
 
 
@@ -325,17 +328,19 @@ def summary(pid: str, fid: str, request: Request):
         })  # fmt: skip
     derived = []
     if fit.derived:
-        der = ens.derived(model) if ens is not None and hasattr(model, "derived") else {}
+        der = I.derived_intervals(model, ens, levels) if ens is not None and hasattr(model, "derived") else {}
         for k, v in fit.derived.items():
             label, unit = label_unit(k, labels, LABELS)
             spec = ".1f" if unit == "bpm" else ".3f"
-            dl, dh = _band(ens, der[k], 68) if k in der and 68 in levels else (None, None)
+            dsd, db = der.get(k, (None, {}))
+            dl, dh = db.get(68, (None, None))
             derived.append({
                 "key": k,
                 "label": label,
                 "value_str": num(v, spec, unit),
-                "sd_str": num(np.std(der[k]), ".2g") if k in der else fmt.MISSING,
+                "sd_str": num(dsd, ".2g") if k in der else fmt.MISSING,
                 "interval_str": f"{num(dl, spec)} – {num(dh, spec)}" if dl is not None else "",
+                "interval": [dl, dh] if dl is not None else None,
             })  # fmt: skip
     comp = meta.get("comparison") or []
     base = comp[0]["rms"] if comp else None
@@ -367,6 +372,7 @@ def summary(pid: str, fid: str, request: Request):
         {"label": "Held fixed", "value": ", ".join(f"{k} = {v:g}" for k, v in fit.options.get("fix", {}).items())
          or "nothing"},
         {"label": "Ensemble", "value": f"{meta.get('estimator')}, {meta.get('n_draws', 0)} draws"
+         + (f"; derived quantities and the response by the {DELTA_STR}" if ens.method == "jackknife" else "")
          if ens is not None else "none"},
         {"label": "Held-out error", "value": bpm(meta.get("heldout_rms"), ".2f") + " RMS"
          if meta.get("heldout_rms") is not None else "not cross-validated"},
@@ -414,12 +420,14 @@ def trend_out(dates, h, tau):
 @router.get("/api/p/{pid}/fits/{fid}/trends")
 def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
     """Rolling windows (derived quantities and raw parameters, 68 and 95 % jackknife bands where the window
-    has enough sessions) and per-session baselines with their smoothed trend. tau: "auto" or days."""
+    has enough sessions, as the rolling fit stored them) and per-session baselines with their smoothed trend.
+    tau: "auto" or days."""
     d, fit, meta = _load(request, pid, fid)
     colors = param_colors(fit.names)
     rolling = None
     if (d / "rolling.json").is_file():
-        wins = read_json(d / "rolling.json")["windows"]
+        rj = read_json(d / "rolling.json")
+        wins = rj["windows"]
         x = [datetime.fromisoformat(w["date"]).timestamp() + 43200 for w in wins]
 
         def series(get_mid, get_band):
@@ -450,12 +458,20 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
             for j, n in enumerate(names)
         ]  # fmt: skip
+        note = ("Jackknife bands, drawn only where a window holds at least 10 effective sessions: derived quantities "
+                f"by the {DELTA_STR}; raw parameters, the draws' percentiles. ")  # fmt: skip
+        if rj.get("bands_version", 1) < I.BANDS_VERSION and any(w["bands"] for w in wins):
+            span = meta["window"]
+            note = ("Jackknife bands, drawn only where a window holds at least 10 effective sessions. The derived "
+                    "quantities' bands are the draws' percentiles, made before they were centred on each window's "
+                    f"estimate; rerun the rolling fit with From {span.get('from')} and Until {span['until']} to "
+                    "refresh them (every window then comes from the cache). ")  # fmt: skip
         rolling = {
             "x": x,
             "derived": derived,
             "params": params,
             "ess": [w["ess"] for w in wins],
-            "note": "Jackknife bands, drawn only where a window holds at least 10 effective sessions. " + APPROX,
+            "note": note + APPROX,
         }
     b = read_json(d / "baselines.json")
     dates = [datetime.fromisoformat(s) for s in b["dates"]]

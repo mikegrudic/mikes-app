@@ -1081,7 +1081,7 @@ export async function mount(el, ctx) {
     if (!out.refit) return messageBox([lines.join('\n'), placesQuestion(ctx, out.ask_places)], { title: 'Import' });
     for (const [sport, params] of Object.entries(out.refit)) {
       const ok = await confirmBox([`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
-        '(Warm start; the band comes from the jackknife.)', placesQuestion(ctx, out.ask_places)], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
+        '(Warm start; the bands come from the jackknife, centred on the estimate.)', placesQuestion(ctx, out.ask_places)], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
       if (ok) await startFit('fit', params);
     }
   }

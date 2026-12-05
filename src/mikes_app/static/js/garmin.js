@@ -109,7 +109,7 @@ export async function finished(ctx, job) {
   const lines = [res.summary, res.fit_note];
   if (refits.length) {
     lines.push(`Refit the newest window of the current ${refits.map(([sport]) => sport).join(' and ')} fit with the ` +
-      'new sessions? (Warm start; the band comes from the jackknife.)');
+      'new sessions? (Warm start; the bands come from the jackknife, centred on the estimate.)');
   }
   const buttons = refits.length
     ? [{ label: 'Refit', value: 'refit', default: true }]

@@ -8,12 +8,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from hrmodel.fit import Ensemble, Fit
+from hrmodel.models import PACE_10, RunGapModel
 
 from mikes_app.jobs.kinds import fit as fit_kind
 from mikes_app.jobs.kinds import rolling_fit
 from mikes_app.server.app import create_app
 from mikes_app.store import curves as curve_store
 from mikes_app.store import fits as F
+from mikes_app.store.fs import read_json, write_json
 from mikes_app.store.profiles import create_profile
 
 _spec = importlib.util.spec_from_file_location("activity_fixtures", Path(__file__).with_name("test_activities_api.py"))
@@ -123,6 +126,134 @@ def test_rolling_trends(tmp_path):
         assert len(r["x"]) == 3 and r["x"] == sorted(r["x"]) and r["derived"][0]["key"] == "HR_10"
         assert len(r["params"]) == 8 and r["params"][0]["lo68"] == [None] * 3  # too few sessions for a band
         assert len(t["baselines"]["h"]) == 6
+
+
+# --- intervals on derived quantities -------------------------------------------------------------------------
+
+Z = {68: 1.0, 95: 1.959964}
+
+
+def curved_jackknife(model):
+    """A jackknife ensemble as a window with the slow stage on below 10:00 pace can have: d and p_d correlated
+    +0.995 with equal relative spreads (sd / d = sd / (P_10 - p_d) = 0.7), so HR_10's slow term
+    d * tau_w * (P_10 - p_d) peaks at the estimate along their common direction. Gaussian about the estimate,
+    clipped to the bounds, as hrmodel's jackknife draws are."""
+    theta = np.array([13.0, 45.0, 0.03, 2.02, 600.0, 4.0, 15.0, 14.0])
+    sd = np.array([0.1, 1.0, 0.021, 0.7 * (PACE_10 - 2.02), 20.0, 0.5, 10.0, 10.0])
+    corr = np.eye(8)
+    corr[2, 3] = corr[3, 2] = 0.995
+    rng = np.random.default_rng(0)
+    dev = rng.standard_normal((200, 8)) @ np.linalg.cholesky(corr * np.outer(sd, sd)).T
+    lo, hi = np.array([p.lo for p in model.params]), np.array([p.hi for p in model.params])
+    h = 100.0 + 0.5 * rng.standard_normal(200)
+    return Ensemble(theta, np.clip(theta + dev, lo, hi), model.names, "jackknife", 30, 100.0, h)
+
+
+def delta_se(ens, grad):
+    """sd over the draws of the linearized change, with grad (P + 1,): d/dtheta, then d/dh_typ."""
+    return np.std((ens.draws - ens.theta_hat) @ grad[:-1] + (ens.h_typ - ens.h_typ_hat) * grad[-1])
+
+
+def hr10_grad(theta):
+    d, p_d, tau_w = theta[2:5]
+    x = PACE_10 - p_d
+    return np.array([PACE_10, 0.0, tau_w * x, -d * tau_w, d * x, 0.0, 0.0, 0.0, 1.0])
+
+
+def test_jackknife_bands_of_derived_quantities_are_centred_on_the_estimate(tmp_path):
+    """The percentile band of the draws misses the estimate here; the delta-method band is the estimate
+    +- z * SE, in the rolling windows, the Parameters view and the response curve alike."""
+    model = RunGapModel()
+    ens = curved_jackknife(model)
+    est = model.derived(ens.theta_hat, ens.h_typ_hat)["HR_10"]
+    q16, q84 = np.percentile(ens.derived(model)["HR_10"], [16, 84])
+    assert not q16 <= est <= q84  # the fault this guards against
+    se = delta_se(ens, hr10_grad(ens.theta_hat))
+    roll = rolling_fit.bands(model, ens, 30.0)
+    for level in (68, 95):
+        lo, hi = roll[str(level)]["derived"]["HR_10"]
+        assert lo <= est <= hi
+        assert (lo + hi) / 2 == pytest.approx(est, abs=1e-9) and (hi - lo) / 2 == pytest.approx(Z[level] * se, rel=1e-6)
+
+    # a stored fit whose ensemble is this jackknife: the Parameters view
+    create_profile(tmp_path, "Me", pid="me")
+    fid = run_fit(tmp_path, ids=fx.seed_runs(tmp_path, "me", 4), n_boot=0, cv=False, slow=True)
+    d = F.fit_dir(tmp_path, "me", fid)
+    f = Fit.load(d)
+    f.theta, f.h_typ, f.ensemble = ens.theta_hat.copy(), ens.h_typ_hat, ens
+    f.derived = model.derived(f.theta, f.h_typ)
+    f.save(d)
+    with TestClient(create_app(tmp_path)) as c:
+        s = c.get(f"/api/p/me/fits/{fid}").json()
+    row = next(r for r in s["derived"] if r["key"] == "HR_10")
+    lo, hi = (float(x) for x in row["interval_str"].split(" – "))
+    assert lo <= round(est, 1) <= hi
+    assert row["interval"] == roll["68"]["derived"]["HR_10"]  # one function for Trends and Parameters
+    assert row["sd_str"] == f"{se:.2g}"
+    info = {x["label"]: x["value"] for x in s["info"]}
+    assert "delta method" in info["Ensemble"] and "centred on the estimate" in info["Ensemble"]
+
+    # the steady-state response: centred on the curve at every pace, half-width z * SE
+    r = s["response"]
+    P = np.linspace(5.0, 1.5, 71)
+    dd, p_d, tau_w = ens.theta_hat[2:5]
+    on = P > p_d
+    for i, p in enumerate(P):
+        grad = np.zeros(9)
+        grad[[0, 2, 3, 4, 8]] = [p, tau_w * (p - p_d) * on[i], -dd * tau_w * on[i], dd * (p - p_d) * on[i], 1.0]
+        se_p = delta_se(ens, grad)
+        for level in (68, 95):
+            lo, hi = r[f"lo{level}"][i], r[f"hi{level}"][i]
+            assert lo <= r["mid"][i] <= hi, (p, level)
+            assert (lo + hi) / 2 == pytest.approx(r["mid"][i], abs=1e-9)
+            assert (hi - lo) / 2 == pytest.approx(Z[level] * se_p, rel=1e-6)
+
+
+def test_trends_and_parameters_agree_on_the_newest_window(tmp_path):
+    """A rolling fit with no bootstrap: its newest window's derived intervals in Trends are the Parameters view's."""
+    create_profile(tmp_path, "Me", pid="me")
+    fx.seed_runs(tmp_path, "me", 11, every_days=1)
+    p = {"window": {"kind": "boxcar", "days": 12, "until": "2026-09-11"}, "grid": {"from": "2026-09-10", "step_days": 1},
+         "n_boot": 0, "cv": False, "compare": False}  # fmt: skip
+    fid = rolling_fit.run(Ctx(tmp_path, p))["fit_id"]
+    meta = F.read_meta(tmp_path, "me", fid)
+    assert meta["estimator"] == "jackknife" and meta["ess"] >= rolling_fit.MIN_ESS
+    rj = F.fit_dir(tmp_path, "me", fid) / "rolling.json"
+    with TestClient(create_app(tmp_path)) as c:
+        s = c.get(f"/api/p/me/fits/{fid}").json()
+        r = c.get(f"/api/p/me/fits/{fid}/trends").json()["rolling"]
+        assert "rerun" not in r["note"]
+        trends = {q["key"]: [q["lo68"][-1], q["hi68"][-1]] for q in r["derived"]}  # oldest first
+        assert trends.keys() == {row["key"] for row in s["derived"]}
+        for row in s["derived"]:
+            assert row["interval"] == trends[row["key"]], row["key"]
+        # a rolling fit stored before the bands were centred says how to refresh them
+        old = read_json(rj)
+        del old["bands_version"]
+        write_json(rj, old)
+        note = c.get(f"/api/p/me/fits/{fid}/trends").json()["rolling"]["note"]
+        assert "rerun" in note and "Until 2026-09-11" in note and "From 2026-09-10" in note
+
+
+def test_bootstrap_intervals_are_the_draws_percentiles(tmp_path):
+    """A bootstrap ensemble's draws are refits: its intervals stay the percentiles of the quantity over them."""
+    create_profile(tmp_path, "Me", pid="me")
+    fid = run_fit(tmp_path, ids=fx.seed_runs(tmp_path, "me", 4), n_boot=40, cv=False)
+    f = F.load_fit(tmp_path, "me", fid)
+    ens, model = f.ensemble, F.model_for(f)
+    assert ens.method == "bootstrap"
+    der = ens.derived(model)
+    with TestClient(create_app(tmp_path)) as c:
+        s = c.get(f"/api/p/me/fits/{fid}").json()
+    assert s["levels"] == [68]
+    for row in s["derived"]:
+        assert row["interval"] == [float(x) for x in ens.band(der[row["key"]], 0.68)], row["key"]
+        assert row["sd_str"] == f"{np.std(der[row['key']]):.2g}"
+    P = np.linspace(5.0, 1.5, 71)
+    ss = np.array([h + th[0] * P + th[2] * th[4] * np.maximum(0.0, P - th[3]) for th, h in zip(ens.draws, ens.h_typ)])
+    lo, hi = ens.band(ss, 0.68)
+    assert s["response"]["lo68"] == lo.tolist() and s["response"]["hi68"] == hi.tolist()
+    assert {x["label"]: x["value"] for x in s["info"]}["Ensemble"] == "bootstrap, 40 draws"
 
 
 def test_curve_publish_and_set_current(client, seeded):
