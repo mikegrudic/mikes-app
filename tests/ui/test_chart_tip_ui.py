@@ -224,3 +224,30 @@ def test_session_tips_give_each_unit_once(model):
     expect(paces).to_have_text(re.compile(r"^\d+:\d\d\nPace \d+:\d\d /mi\nGAP \d+:\d\d /mi$"))
     expect(tip(model, ".m-s-grade .m-in")).to_have_text(re.compile(r"^\d+:\d\d\nGrade −?\d+\.\d %$"))
     expect(tip(model, ".m-hr")).to_contain_text(re.compile(r"\nMeasured \d+ bpm\n"))
+
+
+TIMED = TESTS / "data" / "gpx_timed_outback.gpx"
+
+
+def test_tip_reads_the_recording_all_along(app):
+    """Plan and recording sit on different distance grids; the tip has both values at every cursor position the
+    recording covers, not one of the two at alternate positions."""
+    httpx.post(app.base + "/api/p/me/routes", files={"file": (TIMED.name, TIMED.read_bytes())})
+    app.reload()
+    app.locator("#route-show").get_by_text("Actual (GPX times)", exact=True).click()
+    for name in ("Vert. speed", "GAP"):
+        app.locator("#route-show").get_by_text(name, exact=True).click()
+    expect(app.locator("[data-strip=pace] .plan-keys")).to_contain_text("Actual (GPX)")
+    for key in ("pace", "vspeed", "gap", "elapsed"):
+        strip = f"[data-strip={key}]"
+        app.locator(f"{strip} .u-over").wait_for()
+        missing = {"Plan": 0, "Actual (GPX)": 0}
+        n = 60
+        for f in np.linspace(0.02, 0.98, n):
+            point(app, strip, f)
+            for line in tip(app, strip).inner_text().splitlines()[1:]:
+                label = next((k for k in missing if line.startswith(k)), None)
+                if label and "—" in line:
+                    missing[label] += 1
+        assert missing["Plan"] == 0, (key, missing)
+        assert missing["Actual (GPX)"] <= 2, (key, missing)  # the recording's pause, at most

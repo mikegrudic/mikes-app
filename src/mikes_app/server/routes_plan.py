@@ -408,17 +408,30 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
     return out.getvalue()
 
 
-def _join(parts):
-    """Series on different x grids -> one sorted x grid with NaN where a series has no value there."""
+def _on_grid(x, px, py, log=False):
+    """Series (px, py), px non-decreasing, at the points x: its own value where x is one of its points (the last of
+    tied ones), else on the straight line its chart draws between its neighbours (straight in log y on a log axis).
+    NaN outside its span and between neighbours of which one is NaN, so its gaps stay gaps."""
+    keep = np.r_[px[1:] > px[:-1], True]
+    px, py = np.asarray(px, float)[keep], np.asarray(py, float)[keep]
+    j = np.clip(np.searchsorted(px, x, side="right") - 1, 0, len(px) - 1)
+    k = np.minimum(j + 1, len(px) - 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = np.log(py) if log else py
+        w = (x - px[j]) / (px[k] - px[j])
+        between = v[j] + w * (v[k] - v[j])
+    between = np.exp(between) if log else between
+    inside = (x >= px[0]) & (x <= px[-1])
+    return np.where(px[j] == x, py[j], np.where(inside, between, np.nan))
+
+
+def _join(parts, log=False):
+    """Series on different x grids -> one sorted x grid with every series at every point of it (see _on_grid), so
+    the cursor finds each series' value wherever that series covers the route."""
     if len(parts) == 1:
         return parts[0][0], [parts[0][1]]
     x = np.unique(np.concatenate([px for px, _ in parts]))
-    cols = []
-    for px, py in parts:
-        col = np.full(len(x), np.nan)
-        col[np.searchsorted(x, px)] = py
-        cols.append(col)
-    return x, cols
+    return x, [_on_grid(x, px, py, log) for px, py in parts]
 
 
 def _finite_range(arrays, cap_lo=-np.inf, cap_hi=np.inf):
@@ -452,7 +465,9 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
             ys += [stepped(band[0]), stepped(band[1])] if band is not None else []
         else:
             parts = [(x, model)] + ([actual] if actual is not None else [])
-            xs, ys = _join(parts + ([(x, band[0]), (x, band[1])] if band is not None else []))
+            xs, ys = _join(
+                parts + ([(x, band[0]), (x, band[1])] if band is not None else []), (y or {}).get("log", False)
+            )
             idx = thin_index(len(xs))
             if idx is not None:
                 xs, ys = np.asarray(xs)[idx], [np.asarray(v)[idx] for v in ys]

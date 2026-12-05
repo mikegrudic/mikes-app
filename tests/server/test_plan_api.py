@@ -16,6 +16,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.gpx import read_gpx
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
+from mikes_app.server.display import MAX_POINTS
 from mikes_app.server.pace import SLOWEST_MIN, capped_pace
 from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
@@ -277,7 +278,9 @@ def test_95_refused_with_30_draws(client):
     assert j["levels"] == [68] and "95 % needs at least 200 draws" in j["notes"]["uncertainty"]
     r = client.post(f"/api/p/me/routes/{rid}/plan", json={"curve": cid, "level": 95})
     assert r.status_code == 400
-    assert "95 % intervals need at least 200 grade-adjustment draws" in r.json()["error"] and "has 30" in r.json()["error"]
+    assert (
+        "95 % intervals need at least 200 grade-adjustment draws" in r.json()["error"] and "has 30" in r.json()["error"]
+    )
 
 
 def test_technical_sections_and_reverse(client):
@@ -347,6 +350,68 @@ def test_steps_and_overlay(client):
     np.testing.assert_array_equal(actual[np.isfinite(actual)], p.overlay.time_s / 3600)
     assert np.all(np.diff(x) > 0)
     assert len(next(x for x in j["strips"] if x["key"] == "pace")["series"]) == 2
+
+
+def last_of_ties(px, py):
+    """A series' points with one per distance: where it stood still, the last."""
+    keep = np.r_[px[1:] > px[:-1], True]
+    return px[keep], py[keep]
+
+
+def gaps_are_real(xs, ys, px, py):
+    """Where the joined series (xs, ys) has no value, the series' own points (px, py) have none either: before or
+    after them, or between two of them of which one is missing."""
+    j = np.searchsorted(px, xs, side="right") - 1
+    k = np.minimum(j + 1, len(px) - 1)
+    exact = (j >= 0) & (px[np.maximum(j, 0)] == xs)
+    outside = (j < 0) | (xs > px[-1])
+    real = outside | np.where(
+        exact, ~np.isfinite(py[np.maximum(j, 0)]), ~np.isfinite(py[np.maximum(j, 0)]) | ~np.isfinite(py[k])
+    )
+    return np.all(real[~np.isfinite(ys)])
+
+
+def test_every_series_has_a_value_wherever_it_covers_the_route(client):
+    """The plan and the recording are on different distance grids; at a grid point of one, the other's value is
+    there too (as its line is drawn), so the cursor reads both. Only real gaps stay empty."""
+    rid = add(client, TIMED)
+    j = plan_of(client, rid, overlay=True, target={"field": "time", "text": "1:00:00"}, curve=stored(client, 60))
+    p = core(TIMED, curve=wobbly(60), target=("time", 3600.0))
+    vs_k = 3600 / fmt.M_PER_FT
+
+    def pace(s_per_m):
+        return capped_pace(s_per_m * (MI / 60))
+
+    ov, x, gx = p.overlay, p.profile.distance / MI, p.overlay.grid_distance_m / MI
+    own = {
+        "pace": ((x, pace(p.pace_s_per_m)), last_of_ties(gx, pace(ov.pace_s_per_m))),
+        "vspeed": ((x, p.vspeed_m_per_s * vs_k), last_of_ties(gx, ov.vspeed_m_per_s * vs_k)),
+        "gap": ((x, pace(p.gap_pace_s_per_m)), last_of_ties(gx, pace(ov.gap_pace_s_per_m))),
+        "elapsed": ((x, p.elapsed_s / 3600), (ov.distance_m / MI, ov.time_s / 3600)),
+    }
+    strips = {s["key"]: s for s in j["strips"]}
+    for key, series in own.items():
+        st = strips[key]
+        xs = np.array(st["x"])
+        assert len(xs) <= MAX_POINTS
+        for (px, py), out in zip(series, st["series"], strict=True):
+            ys = arr(out["y"])
+            assert gaps_are_real(xs, ys, px, py), (key, out["label"], int(np.sum(~np.isfinite(ys))))
+            at = np.isin(xs, px)  # the series' own points keep their own values
+            np.testing.assert_array_equal(ys[at], py[np.searchsorted(px, xs[at])])
+        actual = arr(st["series"][1]["y"])
+        assert np.isfinite(actual).mean() > 0.95, key  # the recording covers the route, with a pause
+    band = strips["pace"]["band"]
+    assert np.all(np.isfinite(arr(band["lo"]))) and np.all(np.isfinite(arr(band["hi"])))
+    el = strips["elapsed"]["band"]
+    assert np.all(np.isfinite(arr(el["lo"])))
+    # Between two of its points a series follows the line drawn between them: straight in log pace on the log axis.
+    xs, ys = np.array(strips["pace"]["x"]), arr(strips["pace"]["series"][1]["y"])
+    (gx, gy) = own["pace"][1]
+    i = np.flatnonzero(~np.isin(xs, gx) & np.isfinite(ys))[len(xs) // 4]
+    lo = np.searchsorted(gx, xs[i]) - 1
+    w = (xs[i] - gx[lo]) / (gx[lo + 1] - gx[lo])
+    assert ys[i] == pytest.approx(np.exp(np.log(gy[lo]) + w * (np.log(gy[lo + 1]) - np.log(gy[lo]))), rel=1e-12)
 
 
 def test_segment_and_colours(client):
