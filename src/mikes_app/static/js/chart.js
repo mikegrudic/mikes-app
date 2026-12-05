@@ -57,6 +57,8 @@ export function hatch(color) {
  *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
  *                y.minTicks: for a short plot, at least this many round ticks spanning the data (as many as fit
  *                12 px apart), with the y range snapped to the outer two.
+ *                y.join (with y.range): a value outside the range is left out of its line, which joins over it
+ *                instead of running off the plot; the tooltip still reads it. A null still breaks the line.
  *                format is the server's hint for printing a value at the cursor (see fmtValue); a series may
  *                carry its own.
  * opts.height:   px; omitted means fill el's height.
@@ -215,10 +217,11 @@ export function chart(el, opts = {}) {
       let label = series.length > 1 || !y.label ? sr.label : null;
       // "Speed, mph" over a value in mph: the unit once, after the value
       if (label && f?.unit && label.endsWith(`, ${f.unit}`)) label = label.slice(0, -(f.unit.length + 2));
-      let v = fmtValue(u.data[k + 1]?.[i], f);
+      const data = shown || u.data;
+      let v = fmtValue(data[k + 1]?.[i], f);
       const own = bandsOf(k + 1);
       const ranges = own.map((b) => {
-        const lo = u.data[b.lower]?.[i], hi = u.data[b.upper]?.[i];
+        const lo = data[b.lower]?.[i], hi = data[b.upper]?.[i];
         if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) return null;
         const r = `${fmtValue(Math.min(lo, hi), f, false, true)}–${fmtValue(Math.max(lo, hi), f, false, true)}`;
         return own.length > 1 ? `${b.level} %: ${r}` : r;
@@ -243,7 +246,15 @@ export function chart(el, opts = {}) {
     tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   }
 
-  u = new uPlot(uOpts, opts.data || [[], ...series.map(() => [])], el);
+  // y.join: uPlot joins over undefined and breaks at null, so values off the axis become undefined
+  let shown = null; // the data as given, for the tooltip, when some of it is not drawn
+  const drawable = (data) => {
+    if (!y.join || !y.range || !data) return (shown = null), data;
+    const [lo, hi] = y.range;
+    shown = data;
+    return data.map((col, k) => (k && col ? col.map((v) => (v != null && (v < lo || v > hi) ? undefined : v)) : col));
+  };
+  u = new uPlot(uOpts, drawable(opts.data || [[], ...series.map(() => [])]), el);
   u.over.append(tip);
   u.over.addEventListener('pointerenter', (ev) => (pointer = ev.pointerType !== 'touch'));
   u.over.addEventListener('pointerleave', () => (pointer = false));
@@ -340,7 +351,7 @@ export function chart(el, opts = {}) {
   const handle = {
     u,
     setData(data, resetScales = true) {
-      u.setData(data, resetScales);
+      u.setData(drawable(data), resetScales);
       if (resetScales && zoomed) applyZoom(zoomed); // new data keeps the zoom; resetZoom() to drop it
     },
     // The server's format hints for the tooltip, for charts whose data (and so units) arrive later.

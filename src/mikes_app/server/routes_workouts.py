@@ -65,7 +65,7 @@ def intensity(t, channels: dict, sport: str, units: str) -> dict:
     x = np.asarray(t)[idx] / 60.0
     if sport == "run":
         unit = pace_unit(units)
-        y = pace_from_speed(np.asarray(channels["v"])[idx], unit)
+        y = pace_from_speed(np.asarray(channels["v"])[idx], unit, recorded=False)  # planned: breaks only at a rest
         ok = y[np.isfinite(y)]
         ticks = pace_ticks(float(ok.min()), float(ok.max())) if len(ok) else None
         return {"label": f"Pace (/{unit})", "t": x, "y": y, "invert": True, "ticks": ticks,

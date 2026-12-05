@@ -12,10 +12,9 @@ import numpy as np
 from fastapi import APIRouter, Query, Request, Response
 
 from mikes_app.core import efforts as E
-from mikes_app.core.workouts import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
-from mikes_app.server.pace import capped_pace
+from mikes_app.server.pace import pace_from_speed
 from mikes_app.server.routes_activities import date_str
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.server.routes_workouts import pace_ticks, pace_unit
@@ -384,10 +383,8 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     if run:
         unit = pace_unit(units)
 
-        def to_y(v):
-            with np.errstate(divide="ignore", invalid="ignore"):
-                p = UNIT_M[unit] / np.asarray(v, float) / 60.0
-            return np.where(p > 0, capped_pace(p), np.nan)
+        def to_y(v):  # best average speeds: drawn however slow
+            return pace_from_speed(v, unit, recorded=False)
     else:
 
         def to_y(v):

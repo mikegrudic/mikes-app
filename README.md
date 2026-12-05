@@ -57,8 +57,11 @@ the menu the drag opens) and a double-click shows everything again.
 
 Running speed is always shown as pace, per mile or km by the profile's units, and grade-adjusted speed as GAP: the
 Sessions plots of a run, the steady-state heart rate against flat-ground pace in **Parameters**, the plan, Best efforts
-and the Predict preview. Pace axes put the faster pace at the top (on the right for the steady-state curve). A stop,
-or anything slower than an hour per mile or km, leaves a gap in the line.
+and the Predict preview. Pace axes put the faster pace at the top (on the right for the steady-state curve). A planned
+pace is drawn however slow; a recorded one breaks only where the runner stopped: a pause in the recording, or a speed
+under 0.2 m/s (134 min/mi, 83 min/km), within the noise of standing still. A pace axis fits the bulk of the values and
+any stretch of more than 1 % of them; the rare values beyond it are joined over by the line, and the cursor still
+reads them.
 
 ## Install
 

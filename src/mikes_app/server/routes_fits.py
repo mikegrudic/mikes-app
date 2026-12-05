@@ -265,7 +265,7 @@ def response_curve(model, fit: Fit, units: str):
     out = {"mid": ss(fit.theta, fit.h_typ)}
     if run:
         unit = pace_unit(units)
-        out["x"] = pace_from_speed(P, unit)
+        out["x"] = pace_from_speed(P, unit, recorded=False)
         out["x_label"] = f"Flat-ground pace (GAP), min/{unit}"
         out["x_format"] = fmt.hint("pace", f"/{unit}")
         out["x_axis"] = pace_axis([out["x"]], unit)
@@ -651,10 +651,14 @@ def session(pid: str, fid: str, aid: str, request: Request):
     if "v" in ch:
         unit = pace_unit(units)
         pace_hint = fmt.hint("pace", f"/{unit}")
-        inputs.append({"key": "pace", "label": f"Pace, /{unit}", "values": pace_from_speed(ch["v"], unit),
-                       "format": pace_hint})  # fmt: skip
+        resumed = full.reset & (np.arange(len(full.t)) > 0)  # the first record after a pause: a break before it
+
+        def recorded(v):
+            return np.where(resumed, np.nan, pace_from_speed(v, unit))
+
+        inputs.append({"key": "pace", "label": f"Pace, /{unit}", "values": recorded(ch["v"]), "format": pace_hint})
         if hasattr(model, "grade_factor"):
-            gap = pace_from_speed(ch["v"] * model.grade_factor(fit.theta, ch["g"]), unit)
+            gap = recorded(ch["v"] * model.grade_factor(fit.theta, ch["g"]))
             inputs.append({"key": "gap", "label": f"GAP, /{unit}", "values": gap, "format": pace_hint})
         out["inputs_axis"] = pace_axis([i["values"] for i in inputs], unit, least=3)
         inputs.append({"key": "grade", "label": "Grade, %", "values": ch["g"], "format": fmt.hint("num", "%", 1)})

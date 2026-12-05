@@ -17,7 +17,8 @@ from mikes_app.core.gpx import read_gpx
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.server.display import MAX_POINTS
-from mikes_app.server.pace import SLOWEST_MIN, capped_pace
+from mikes_app.server.pace import moving_pace
+from mikes_app.server.routes_plan import paused
 from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile
@@ -117,16 +118,12 @@ def test_matches_core(client, pid, units, unit, unit_m):
     strips = {s["key"]: s for s in j["strips"]}
     assert list(strips) == ["grade", "effort", "pace", "elapsed", "vspeed", "gap"]
     for key, series in (("grade", p.profile.grade), ("effort", p.factor), ("elapsed", p.elapsed_s / 3600),
-                        ("pace", capped_pace(p.pace_s_per_m * (unit_m / 60))),
-                        ("gap", capped_pace(p.gap_pace_s_per_m * (unit_m / 60))),
+                        ("pace", p.pace_s_per_m * (unit_m / 60)), ("gap", p.gap_pace_s_per_m * (unit_m / 60)),
                         ("vspeed", p.vspeed_m_per_s * (3600 * ele_k))):  # fmt: skip
         np.testing.assert_array_equal(strips[key]["x"], p.profile.distance / unit_m)
         np.testing.assert_array_equal(arr(strips[key]["series"][0]["y"]), series)
         assert strips[key]["band"] is None and len(strips[key]["series"]) == 1
     assert strips["pace"]["y"]["log"] and strips["pace"]["y"]["invert"] and len(strips["pace"]["y"]["ticks"]) >= 2
-    # the steepest pitches are planned slower than the slowest pace drawn: gaps in the line, not spikes
-    slow = p.pace_s_per_m * (unit_m / 60) > SLOWEST_MIN
-    assert slow.any() == (unit == "mi") and np.isnan(arr(strips["pace"]["series"][0]["y"])[slow]).all()
 
     rows = j["splits"]["rows"]
     assert j["splits"]["title"] == ("Mile splits" if unit == "mi" else "Kilometer splits")
@@ -254,12 +251,12 @@ def test_pace_band(client):
     p = core(curve=wobbly(200), target=("time", 21600.0))
     pace = next(s for s in plan_of(client, rid, **body)["strips"] if s["key"] == "pace")
     lo, hi = arr(pace["band"]["lo"]), arr(pace["band"]["hi"])
-    np.testing.assert_array_equal(lo, capped_pace(p.pace_lo * (MI / 60)))
-    np.testing.assert_array_equal(hi, capped_pace(p.pace_hi * (MI / 60)))
+    np.testing.assert_array_equal(lo, p.pace_lo * (MI / 60))
+    np.testing.assert_array_equal(hi, p.pace_hi * (MI / 60))
     assert pace["band"]["level"] == 68 and "grade-model uncertainty only" in pace["band"]["label"]
     assert hi[0] > lo[0] and hi[-1] > lo[-1]  # unlike elapsed time, pace is uncertain at both ends
     lo_r, hi_r = pace["y"]["range"]
-    assert lo_r <= np.nanmin(lo) and min(np.nanmax(hi), SLOWEST_MIN) <= hi_r  # the axis shows the band, capped
+    assert lo_r <= np.nanmin(lo) and np.nanmax(hi) <= hi_r  # the axis shows the band
 
     # per-unit steps: each draw's own pace over each unit
     step = next(s for s in plan_of(client, rid, step_averages=True, **body)["strips"] if s["key"] == "pace")
@@ -379,14 +376,15 @@ def test_every_series_has_a_value_wherever_it_covers_the_route(client):
     p = core(TIMED, curve=wobbly(60), target=("time", 3600.0))
     vs_k = 3600 / fmt.M_PER_FT
 
-    def pace(s_per_m):
-        return capped_pace(s_per_m * (MI / 60))
-
     ov, x, gx = p.overlay, p.profile.distance / MI, p.overlay.grid_distance_m / MI
+
+    def recorded(s_per_m):  # broken where stopped: in the pause, or within standing-still noise
+        return np.where(paused(ov), np.nan, moving_pace(s_per_m * (MI / 60), "mi"))
+
     own = {
-        "pace": ((x, pace(p.pace_s_per_m)), last_of_ties(gx, pace(ov.pace_s_per_m))),
+        "pace": ((x, p.pace_s_per_m * (MI / 60)), last_of_ties(gx, recorded(ov.pace_s_per_m))),
         "vspeed": ((x, p.vspeed_m_per_s * vs_k), last_of_ties(gx, ov.vspeed_m_per_s * vs_k)),
-        "gap": ((x, pace(p.gap_pace_s_per_m)), last_of_ties(gx, pace(ov.gap_pace_s_per_m))),
+        "gap": ((x, p.gap_pace_s_per_m * (MI / 60)), last_of_ties(gx, recorded(ov.gap_pace_s_per_m))),
         "elapsed": ((x, p.elapsed_s / 3600), (ov.distance_m / MI, ov.time_s / 3600)),
     }
     strips = {s["key"]: s for s in j["strips"]}

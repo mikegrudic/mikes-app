@@ -11,6 +11,7 @@ import pytest
 from playwright.sync_api import expect
 
 from mikes_app.core.curves import GradeCurve
+from mikes_app.core.gpx import Track, write_gpx
 
 TESTS = Path(__file__).resolve().parents[1]
 ESC = TESTS / "data" / "Escarpment_Race.gpx"
@@ -285,3 +286,27 @@ def test_a_stop_breaks_the_recorded_line_and_nothing_else(app, tmp_path, steps):
     assert holes["pace"][2:] == [0, 0]  # the band
     assert holes["vspeed"] == [0, 0]
     assert holes["gap"] == [0, 0] if steps else holes["gap"][0] == 0 and holes["gap"][1] > 0
+
+
+def test_an_off_axis_value_is_joined_over_and_still_read(app):
+    """A flat route with one elevation spike: the few paces there are off the pace axis, so the plan's line joins
+    over them instead of running off the plot, and the tip still reads them."""
+    n = 1001
+    s = np.linspace(0.0, 5000.0, n)
+    ele = np.full(n, 300.0)
+    ele[500] += 40.0
+    track = Track(lat=42.0 + s / 111_195.0, lon=np.full(n, -74.0), ele=ele, time=np.full(n, np.nan), name="Spike")
+    httpx.post(app.base + "/api/p/me/routes", files={"file": ("spike.gpx", write_gpx(track))})
+    app.reload()
+    plot = app.locator("[data-strip=pace] .plan-strip-plot")
+    plot.locator(".u-over").wait_for()
+    # uPlot joins over undefined and breaks at null
+    off = plot.evaluate(
+        """el => { const u = el.chart.u, y = u.data[1], i = y.flatMap((v, k) => (v === undefined ? [k] : []));
+            return { n: i.length, nulls: y.filter((v) => v === null).length, x: u.data[0][i[0]], top: u.scales.y.max }; }"""
+    )
+    assert 0 < off["n"] < 20 and off["nulls"] == 0, off
+    plot.evaluate("(el, x) => el.chart.setCursor(x)", off["x"])
+    text = tip(app, "[data-strip=pace]").inner_text()
+    m = re.search(r"Plan (\d+):(\d\d) /mi", text)
+    assert m and int(m[1]) + int(m[2]) / 60 > off["top"], (text, off)

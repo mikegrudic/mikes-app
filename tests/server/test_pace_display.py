@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
-from mikes_app.server.pace import SLOWEST_MIN, capped_pace, pace_axis, pace_from_speed
+from mikes_app.server.pace import STOPPED_M_PER_S, moving_pace, pace_axis, pace_from_speed
 from mikes_app.store.profiles import create_profile, update_profile
 
 _spec = importlib.util.spec_from_file_location("fits_fixtures", Path(__file__).with_name("test_fits_api.py"))
@@ -18,8 +18,7 @@ ft = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ft)
 fx = ft.fx
 
-# A flat run at known speeds (m/s): running, stopped, running, creeping slower than the slowest pace drawn,
-# running, walking, fast.
+# A flat run at known speeds (m/s): running, stopped, running, creeping (89 min/mi), running, walking, fast.
 SPEEDS = [3.0, 0.0, 3.0, 0.3, 3.0, 1.0, 4.0]
 SECONDS = [300, 60, 240, 60, 240, 120, 180]
 
@@ -60,23 +59,23 @@ def test_session_series_are_pace_and_gap(known):
     ends = np.cumsum(SECONDS)
     for v, a, b in zip(SPEEDS, ends - SECONDS, ends, strict=True):
         mid = (t >= a + 10) & (t < b - 10)  # clear of the speed's few-second smoothing at each change
-        if v == 0 or per_mile(v) > SLOWEST_MIN:  # stopped, or slower than the slowest pace: a gap in the line
+        if v < STOPPED_M_PER_S:  # stopped: a gap in the line
             assert np.isnan(p[mid]).all() and np.isnan(g[mid]).all(), v
         else:
             np.testing.assert_allclose(p[mid], per_mile(v), rtol=1e-6)
             np.testing.assert_array_equal(g[mid], p[mid])  # flat: GAP is pace
-    assert np.nanmax(p) <= SLOWEST_MIN and np.isnan(p).sum() >= 100
+    assert np.isnan(p).sum() >= 50
 
     ax = s["inputs_axis"]
     assert ax["log"] and ax["invert"] and len(ax["ticks"]) >= 3
     lo, hi = ax["range"]
-    assert lo <= np.nanmin(p) and np.nanmax(p) <= hi <= SLOWEST_MIN
+    assert lo <= np.nanmin(p) and np.nanmax(p) <= hi  # the minute of creeping is on the axis
     assert [lab for _, lab in ax["ticks"]][:2] == ["6:00", "7:00"]  # round paces about the fastest, 6:42 /mi
 
     kp = values(km["inputs"][0]["values"])
     assert km["inputs"][0]["label"] == "Pace, /km" and km["inputs"][0]["format"]["unit"] == "/km"
+    np.testing.assert_array_equal(np.isnan(kp), np.isnan(p))  # stopped is a speed, the same in either unit
     np.testing.assert_allclose(kp[np.isfinite(p)], p[np.isfinite(p)] * 1000 / fmt.M_PER_MI)
-    assert np.nanmax(kp) <= SLOWEST_MIN  # the cap is per unit: 0.3 m/s is 55:33 /km, drawn
 
 
 def test_ride_sessions_have_no_pace_axis(tmp_path):
@@ -103,13 +102,14 @@ def test_response_is_heart_rate_against_pace(known):
     assert [lab for _, lab in ax["ticks"]] == ["6:00", "7:00", "8:00", "9:00", "10:00", "12:00", "15:00"]
 
 
-def test_pace_from_speed_leaves_out_stops_and_crawls():
-    p = pace_from_speed([0.0, -1.0, np.nan, 0.4, 0.45, 3.0], "mi")
-    assert np.isnan(p[:4]).all()  # 0.4 m/s is 67 min/mi
-    np.testing.assert_allclose(p[4:], [per_mile(0.45), per_mile(3.0)])
-    assert per_mile(0.45) <= SLOWEST_MIN
-    np.testing.assert_allclose(pace_from_speed([2.0], "km"), [1000 / 2.0 / 60])
-    np.testing.assert_array_equal(capped_pace([5.0, 60.0, 61.0, np.inf]), [5.0, 60.0, np.nan, np.nan])
+def test_pace_from_speed_leaves_out_only_stops():
+    p = pace_from_speed([0.0, -1.0, np.nan, 0.19, 0.21, 0.38, 3.0], "mi")
+    assert np.isnan(p[:4]).all()  # under 0.2 m/s (134 min/mi) is standing still
+    np.testing.assert_allclose(p[4:], per_mile(np.array([0.21, 0.38, 3.0])))  # 128, 71 and 9 min/mi
+    planned = pace_from_speed([0.0, 0.05, 3.0], "km", recorded=False)  # a plan: only a rest breaks
+    np.testing.assert_allclose(planned, [np.nan, 1000 / 0.05 / 60, 1000 / 3.0 / 60])
+    np.testing.assert_allclose(moving_pace([9.0, 70.0, 130.0, 140.0, np.inf], "mi"), [9.0, 70.0, 130.0, np.nan, np.nan])
+    np.testing.assert_allclose(moving_pace([80.0, 90.0], "km"), [80.0, np.nan])  # 83:20 /km is 0.2 m/s
 
 
 def test_short_plot_axis_has_round_ticks():
@@ -119,10 +119,21 @@ def test_short_plot_axis_has_round_ticks():
     # one pace throughout still gets three
     ax = pace_axis([[5.0, 5.0]], "km", least=3)
     assert [lab for _, lab in ax["ticks"]] == ["5:00", "5:05", "5:10"]
-    # a wide one: the planner's round paces about the data, never past the slowest
+    # a wide one: the planner's round paces about the data, however slow
     ax = pace_axis([[7.5, 40.0, np.nan, 90.0]], "mi", least=3)
-    assert ax["range"] == [7, 45] and [t for t, _ in ax["ticks"]] == [7, 8, 9, 10, 12, 15, 20, 30, 45]
+    assert ax["range"] == [7, 90] and [t for t, _ in ax["ticks"]] == [7, 8, 9, 10, 12, 15, 20, 30, 45, 60, 90]
     # without least: the data padded by 3 %, as the planner draws it
     ax = pace_axis([[8.0, 12.0]], "mi")
     assert ax["range"] == pytest.approx([8.0 * 0.97, 12.0 * 1.03]) and [t for t, _ in ax["ticks"]] == [8, 9, 10, 12]
-    assert pace_axis([[np.nan, 70.0]], "mi") == {"log": True, "invert": True}
+    assert pace_axis([[np.nan, 0.0]], "mi") == {"log": True, "invert": True}
+
+
+def test_the_axis_fits_the_bulk_and_any_long_stretch():
+    rng = np.random.default_rng(0)
+    run = rng.uniform(8.0, 10.0, 3000)
+    # a few near-stationary samples (slowing into stops) are off the axis, joined over by the line
+    ax = pace_axis([np.r_[run, [40.0, 80.0, 120.0, 130.0]]], "mi", least=3)
+    assert ax["join"] and ax["range"] == [8, 10]
+    # a long slow stretch (here 5 % of the samples, at 70 min/mi) is on it
+    ax = pace_axis([np.r_[run, np.full(150, 70.0)]], "mi", least=3)
+    assert ax["range"] == [8, 90]
