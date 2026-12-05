@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from mikes_app.jobs.kinds import garmin_sync
 from mikes_app.server.routes_activities import sync_blocker
 
 router = APIRouter()
@@ -17,8 +18,10 @@ class JobCreate(BaseModel):
 @router.post("/api/p/{pid}/jobs", status_code=202)
 def submit(pid: str, body: JobCreate, request: Request):
     runner = request.app.state.runner
-    if body.kind == "garmin_sync" and (why := sync_blocker(request.app.state.root, pid)):
-        raise HTTPException(409, why)  # never start a job that can only fail
+    if body.kind == "garmin_sync":
+        garmin_sync.check_params(body.params)  # ValueError: 400
+        if why := sync_blocker(request.app.state.root, pid):
+            raise HTTPException(409, why)  # never start a job that can only fail
     return runner.get(pid, runner.submit(pid, body.kind, body.params))
 
 

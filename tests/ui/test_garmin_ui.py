@@ -5,6 +5,7 @@ runs and nothing reaches Garmin."""
 import json
 import os
 import re
+from datetime import date, timedelta
 
 import pytest
 from conftest import serve
@@ -134,3 +135,37 @@ def test_model_tab_replaces_and_removes_the_stored_key(garmin):
     dlg.get_by_role("button", name="Cancel").click()
     assert len(garmin.started) == 1
     no_key_anywhere(garmin, KEY, KEY2)
+
+
+def test_how_far_back(garmin):
+    A.set_garmin_key(garmin.data, "me", KEY)
+    dlg = open_from_menu(garmin)
+    expect(dlg.locator("fieldset")).to_contain_text("How far back")
+    expect(dlg).to_contain_text("about a second apiece")
+    expect(dlg).to_contain_text("Stop keeps what has arrived")
+    expect(dlg.get_by_label("New since my latest activity")).to_be_checked()
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(garmin.locator(".dialog .message-text", has_text=SUMMARY)).to_be_visible()
+    garmin.locator(".dialog").get_by_role("button", name="OK").click()
+    assert [b["params"] for b in garmin.started] == [{}]  # the job's default: new since the latest activity
+
+    dlg = open_from_menu(garmin)
+    dlg.locator("label", has_text="Since a date").click()
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(dlg.locator(".error-text")).to_have_text("Choose a start date.")
+    dlg.get_by_label("Start date").fill("2025-01-01")
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    assert garmin.started[-1]["params"] == {"since": "2025-01-01"}
+
+    dlg = open_from_model(garmin)
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    dlg.get_by_label("Start date").fill(tomorrow)  # typing a date chooses "Since a date"
+    expect(dlg.get_by_label("Since a date")).to_be_checked()
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(dlg.locator(".error-text")).to_have_text("The start date is in the future.")
+    dlg.locator("label", has_text="Everything").click()
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    assert [b["params"] for b in garmin.started] == [{}, {"since": "2025-01-01"}, {"since": "all"}]
+    no_key_anywhere(garmin, KEY)

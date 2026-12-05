@@ -82,6 +82,10 @@ Bring in activities by any of:
   this computer already has one for Garmin's own client (`GARMIN_PERSONAL_API_KEY` or
   `~/.config/garmin/connect-personal-api-key`), one click copies it. The same dialog replaces or removes the key.
   The key is stored in the profile's `secrets/` folder and is never sent back to the browser.
+  **How far back** is new since the latest activity in the library (the default: a week of overlap; with an
+  empty library, a year of runs and every ride), since a date, or everything. Going far back downloads each missing
+  activity at about a second apiece; Stop keeps what has arrived and syncing again with the same choice carries on.
+  Sessions older than the current fit's newest get no forecast error and prompt no refit.
 - A folder of FIT files, and optionally existing grade tables:
 
   ```

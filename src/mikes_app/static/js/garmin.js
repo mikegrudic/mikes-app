@@ -1,6 +1,6 @@
 // Garmin sync, the same from the Garmin menu and the Model tab: a dialog that gets the profile a key when it has
 // none (pasted, or this machine's own key copied by the server) or lets the stored one be replaced or removed,
-// then starts the sync job. The key goes to the server and never comes back.
+// then starts the sync job, as far back as chosen. The key goes to the server and never comes back.
 
 import { h, dialog, messageBox, confirmBox } from './ui.js';
 
@@ -21,6 +21,7 @@ export async function garminSync(ctx) {
     : [h('p', {}, 'Downloads new runs and virtual rides from Garmin Connect. This profile has no Garmin key yet.'),
       h('div', { class: 'field-row-stacked' }, h('label', {}, 'Create one under ', where, ' and paste it here:'), keyIn),
       g.local_key ? h('p', {}, `This computer already has a Garmin key, in ${g.local_key.where}. “Use this computer’s key” copies it into the profile.`) : null];
+  const back = sinceControl();
   const buttons = g.has_key
     ? [{ label: 'Sync', value: 'sync', default: true }, { label: 'Remove key', value: 'remove' }, { label: 'Cancel', value: false }]
     : [{ label: 'Save and sync', value: 'sync', default: true },
@@ -30,11 +31,12 @@ export async function garminSync(ctx) {
   const v = await dialog({
     title: 'Garmin sync',
     width: 460,
-    body: [...body, err],
+    body: [...body, back.el, err],
     buttons,
     onButton: async (v) => {
       err.textContent = '';
       try {
+        if ((v === 'sync' || v === 'local') && (err.textContent = back.problem())) return false;
         if (v === 'sync') {
           const key = keyIn.value.trim();
           if (!key && !g.has_key) {
@@ -61,7 +63,33 @@ export async function garminSync(ctx) {
     return null;
   }
   if (v !== 'sync' && v !== 'local') return null;
-  return ctx.jobs.start('garmin_sync', {});
+  return ctx.jobs.start('garmin_sync', back.params());
+}
+
+// "How far back": new since the latest activity (the job's default), since a date, or everything.
+function sinceControl() {
+  const uid = Math.random().toString(36).slice(2, 7);
+  const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
+  const radios = {};
+  const option = (value, label, ...extra) => {
+    const id = `g-since-${value}-${uid}`;
+    radios[value] = h('input', { type: 'radio', name: `g-since-${uid}`, id, value, checked: value === 'latest' });
+    return h('div', { class: 'field-row' }, radios[value], h('label', { for: id }, label), ...extra);
+  };
+  const dateIn = h('input', { type: 'date', max: today, 'aria-label': 'Start date', oninput: () => (radios.date.checked = true) });
+  const el = h('fieldset', {}, h('legend', {}, 'How far back'),
+    option('latest', 'New since my latest activity'),
+    option('date', 'Since a date', dateIn),
+    option('all', 'Everything'),
+    h('p', { class: 'muted' }, 'Going far back downloads each missing run or ride one at a time, about a second apiece; ' +
+      'activities already in the library are skipped. Stop keeps what has arrived, and syncing again with the same ' +
+      'choice carries on.'));
+  const chosen = () => Object.keys(radios).find((k) => radios[k].checked);
+  return {
+    el,
+    problem: () => (chosen() !== 'date' ? '' : !dateIn.value ? 'Choose a start date.' : dateIn.value > today ? 'The start date is in the future.' : ''),
+    params: () => ({ latest: {}, date: { since: dateIn.value }, all: { since: 'all' } })[chosen()],
+  };
 }
 
 // A finished sync job, wherever it was started: its summary in the status bar, and in a box unless the Model tab

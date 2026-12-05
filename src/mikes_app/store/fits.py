@@ -557,10 +557,17 @@ def _trend_forecast(fit_d: Path, fit: Fit, when: datetime) -> tuple[float, float
     return fit.h_typ, float(np.std(b["h"])) if len(b["h"]) > 1 else np.nan
 
 
+def _fit_dates(d: Path) -> tuple[Path, dict, datetime | None]:
+    """(dir, meta, start of the newest session) of a stored fit."""
+    dates = read_json(d / "baselines.json")["dates"]
+    return d, read_json(d / "meta.json"), max(map(datetime.fromisoformat, dates)) if dates else None
+
+
 def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
     """For new activities: under the current fit of each one's sport, fit the session's baseline with the
     parameters held and record the forecast error, before the session is used in any fit: modeled HR with the
-    baseline the trend forecasts (the true forecast) and with the session's own fitted baseline. Returns
+    baseline the trend forecasts (the true forecast) and with the session's own fitted baseline. Only sessions
+    after the fit's newest one are forecast; older ones, as from a backfill, get nothing. Returns
     {"forecasts": [record], "refit": {sport: fit request} for each sport that got a new session}. A refit is
     offered, never started."""
     out, refit = [], {}
@@ -570,26 +577,34 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
             recs = read_json(forecasts_path(root, pid))
         except NotFound:
             recs = {}
+        current = {}  # sport -> (fit dir, meta, start of the fit's newest session)
+        loaded = {}  # fit dir -> (Fit, model), loaded only once a session needs them
         for aid in aids:
             r = rows.get(aid)
-            if not r or not r["sport"] or aid in recs or r["exclude"] or r["flags"]:
+            if not r or not r["sport"] or aid in recs or r["exclude"] or r["flags"] or not r["start"]:
                 continue
-            fid = get_current(root, pid, r["sport"])
-            if fid is None:
+            if r["sport"] not in current:
+                fid = get_current(root, pid, r["sport"])
+                current[r["sport"]] = None if fid is None else _fit_dates(fit_dir(root, pid, fid))
+            if current[r["sport"]] is None:
                 continue
-            d = fit_dir(root, pid, fid)
-            meta = read_json(d / "meta.json")
+            d, meta, newest = current[r["sport"]]
+            fid = meta["id"]
             if r["sport"] == "run" and meta["params"]["surface"] not in ("both", r["surface"]):
                 continue
+            when = datetime.fromisoformat(r["start"])
+            if newest is not None and when <= newest:
+                continue  # not after the fit's data, so its baseline trend would be hindsight, not a forecast
             try:
-                fit = Fit.load(d)
+                if d not in loaded:
+                    fit = Fit.load(d)
+                    loaded[d] = (fit, model_for(fit))
+                fit, model = loaded[d]
                 if aid in fit.session_ids:
                     continue
-                model = model_for(fit)
                 s = load_for(root, pid, aid, meta["params"])
                 o = fit.options
                 (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
-                when = datetime.fromisoformat(r["start"])
                 hm, hsd = _trend_forecast(d, fit, when)
                 rms_f, mean_f = errors(s, model.predict(fit.theta, np.full(len(s.t), hm), s))
                 rms_b, mean_b = errors(s, model.predict(fit.theta, h[s.seg], s))

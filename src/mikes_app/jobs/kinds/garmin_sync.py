@@ -1,17 +1,23 @@
 """Download new activities from Garmin Connect's Personal API into the profile's library.
 
-Params (all optional): ``sports`` (["run", "ride"]), ``days_back`` (int; default: from a week before the newest
-activity of that sport in the library, else 365 days of runs and every ride), ``sleep`` (s between downloads,
-default 1).
+Params (all optional, checked by ``check_params``): ``sports`` (["run", "ride"]); how far back, as ``since``:
+"latest" (the default: from a week before the newest activity of that sport in the library, else 365 days of runs
+and every ride), "all", or a date as YYYY-MM-DD; or the older ``days_back`` (int, 0 = all); ``sleep`` (s between
+downloads, default 1).
+
+A long retrieval is safe to stop or to lose part-way: every file is kept as it arrives, and the next sync with the
+same choice skips what the library has and carries on.
 
 Runs are every "running" activity; rides only virtual rides, the ones with the power data the ride model needs.
 The key is the profile's ``secrets/garmin_api_key`` and its bearer token is cached beside it; neither is ever
-logged or emitted. New sessions get their forecast error recorded under the current fit (see
-``store.fits.on_arrival``). Failures talking to Garmin end the job with a message saying what to do next.
+logged or emitted. New sessions after the current fit's data get their forecast error recorded (see
+``store.fits.on_arrival``); older ones, as from a backfill, are only added. Failures talking to Garmin end the job
+with a message saying what to do next.
 
 Events besides ``progress``: ``{"type": "found", "sport", "found", "new"}`` per sport after its search, and
 ``{"type": "downloaded", "id", "sport"}`` per file. Result: {"downloaded": {sport: n}, "found": {sport: n}, "n_new",
-"present": n, "skipped": n, "summary": str, "forecasts": [...], "refit": {sport: fit request} | null}.
+"present": n, "skipped": n, "dates": [first, last] | null, "summary": str, "forecasts": [...], "refit": {sport: fit
+request} | null}.
 """
 
 import fcntl
@@ -30,6 +36,8 @@ NOUN = {"run": ("run", "runs"), "ride": ("virtual ride", "virtual rides")}
 DEFAULT_DAYS = {"run": 365, "ride": None}
 OVERLAP_DAYS = 7
 PAGE = 100
+MAX_PAGES = 1000  # per search: 100,000 activities, far past any real history, so a search always ends
+WINDOW_DAYS = 365  # longest search from start date to end date, the span known to work with Garmin
 RATE_LIMIT_WAITS = (30, 120)  # s to wait after each HTTP 429 before trying again
 
 
@@ -42,18 +50,63 @@ def make_client(key, token_cache):
     return GarminPersonalApiClient(token.access_token)
 
 
-def activity_ids(search, activity_type, type_key, start_date):
-    """IDs of matching activities, paging until a page brings nothing new. The search rejects subtypes such as
-    virtual_ride, so it filters on the parent type and type_key narrows the results here."""
-    dates = {"start_date": start_date, "end_date": date.today()} if start_date else {}
+def check_params(p: dict) -> dict:
+    """The params with ``since`` as "latest", "all" or a date; ValueError for anything the job cannot use."""
+    sports = p.get("sports") or ["run", "ride"]
+    if not isinstance(sports, list) or not set(sports) <= set(SEARCH):
+        raise ValueError(f"sports must be among {list(SEARCH)}")
+    since, days_back = p.get("since", "latest"), p.get("days_back")
+    if days_back is not None and (not isinstance(days_back, int) or isinstance(days_back, bool) or days_back < 0):
+        raise ValueError("days_back must be a whole number of days, 0 or more")
+    if since not in ("latest", "all"):
+        try:
+            since = date.fromisoformat(since)
+        except (TypeError, ValueError):
+            raise ValueError(f"since must be 'latest', 'all' or a date as YYYY-MM-DD, not {since!r}") from None
+        if since > date.today():
+            raise ValueError(f"The start date {since} is in the future.")
+    if since != "latest" and days_back is not None:
+        raise ValueError("Give since or days_back, not both.")
+    return {**p, "sports": sports, "since": since}
+
+
+def windows(since: date, until: date) -> list[tuple[date, date]]:
+    """[since, until] cut into (start, end) spans of at most WINDOW_DAYS from start to end, newest first."""
+    out, end = [], until
+    while end >= since:
+        start = max(since, end - timedelta(days=WINDOW_DAYS))
+        out.append((start, end))
+        end = start - timedelta(days=1)
+    return out
+
+
+def activity_ids(search, activity_type, type_key, since, stop=lambda: False, note=lambda n: None):
+    """IDs of matching activities since a date: one undated search for all of them (since None), else one search
+    per window of dates. Each search is paged until a page brings nothing new, which also ends it if Garmin
+    answers a page past the end with the last one again; a short page does not, in case Garmin caps the page size.
+    The search rejects subtypes such as virtual_ride, so it filters on the parent type and type_key narrows the
+    results here. ``note(n found)`` is called before each search."""
     seen, ids = set(), []
-    while True:
-        page = search(start=len(seen), limit=PAGE, activity_type=activity_type, **dates)
-        new = [a for a in page or [] if str(a["activityId"]) not in seen]
-        if not new:
-            return ids
-        seen.update(str(a["activityId"]) for a in new)
-        ids += [str(a["activityId"]) for a in new if type_key in (None, a["activityType"]["typeKey"])]
+    for span in windows(since, date.today()) if since else [None]:
+        if stop():
+            break
+        note(len(ids))
+        dates = {"start_date": span[0], "end_date": span[1]} if span else {}
+        offset = 0
+        for _ in range(MAX_PAGES):
+            page = search(start=offset, limit=PAGE, activity_type=activity_type, **dates) or []
+            new = [a for a in page if str(a["activityId"]) not in seen]
+            if not new:
+                break
+            offset += len(page)
+            seen.update(str(a["activityId"]) for a in new)
+            ids += [str(a["activityId"]) for a in new if type_key in (None, a["activityType"]["typeKey"])]
+        else:
+            raise JobError(
+                f"Garmin's activity search went on past {MAX_PAGES * PAGE} activities without ending. Sync with a "
+                + "start date instead of Everything."
+            )
+    return ids
 
 
 def fit_member(data: bytes) -> bytes | None:
@@ -70,7 +123,12 @@ def fit_member(data: bytes) -> bytes | None:
     return None
 
 
-def start_date(root, pid, sport, days_back):
+def start_date(root, pid, sport, since, days_back):
+    """The first day to search, or None for every activity."""
+    if since == "all":
+        return None
+    if isinstance(since, date):
+        return since
     if days_back is not None:
         return date.today() - timedelta(days=int(days_back)) if days_back else None
     rows = A.list_activities(root, pid, sport=sport)
@@ -115,10 +173,9 @@ def explain(e: Exception) -> JobError | None:
 
 
 def run(ctx):
-    root, pid, p = ctx.data_root, ctx.pid, ctx.params
-    sports = p.get("sports") or ["run", "ride"]
-    if not set(sports) <= set(SEARCH):
-        raise ValueError(f"sports must be among {list(SEARCH)}")
+    root, pid = ctx.data_root, ctx.pid
+    p = check_params(ctx.params)
+    sports = p["sports"]
     sleep = float(p.get("sleep", 1.0))
     try:
         key = A.garmin_key(root, pid)
@@ -175,11 +232,15 @@ def run(ctx):
                     if ctx.should_stop():
                         break
                     many = NOUN[sport][1]
-                    since = start_date(root, pid, sport, p.get("days_back"))
-                    progress(
-                        k / len(sports), f"Searching Garmin for {many} " + (f"since {since}" if since else "(all)")
+                    since = start_date(root, pid, sport, p["since"], p.get("days_back"))
+                    what = f"Searching Garmin for {many} " + (f"since {since}" if since else "(all)")
+                    hits = activity_ids(
+                        lambda **kw: patiently(client.search_activities, **kw),
+                        *SEARCH[sport],
+                        since,
+                        stop=ctx.should_stop,
+                        note=lambda n, what=what, k=k: progress(k / len(sports), f"{what}: {n} found so far"),
                     )
-                    hits = activity_ids(lambda **kw: patiently(client.search_activities, **kw), *SEARCH[sport], since)
                     ids = [a for a in hits if a not in present]
                     found[sport] = len(hits)
                     ctx.emit({"type": "found", "sport": sport, "found": len(hits), "new": len(ids)})
@@ -210,11 +271,12 @@ def run(ctx):
                 A.garmin_token_cache(root, pid).unlink(missing_ok=True)  # exchange the key afresh next time
             ctx.log(f"{type(e).__name__}: {str(e).replace(key, '***')}")
     if new_ids:  # what did arrive is kept and forecast even when the sync failed partway
-        progress(0.97, "Forecasting the new sessions")
+        progress(0.97, f"Reading {len(new_ids)} new {'file' if len(new_ids) == 1 else 'files'} into the library")
     arrival = F.on_arrival(root, pid, new_ids, log=ctx.log) if new_ids else {"forecasts": [], "refit": None}
     if failure is not None:
         raise failure
-    text = summary(downloaded, skipped, n_present, ctx.should_stop())
+    span = date_span(root, pid, new_ids)
+    text = summary(downloaded, skipped, n_present, ctx.should_stop(), span)
     progress(1.0, text)
     ctx.log(text)
     return {
@@ -223,16 +285,28 @@ def run(ctx):
         "n_new": len(new_ids),
         "present": n_present,
         "skipped": skipped,
+        "dates": span,
         "summary": text,
         **arrival,
     }
 
 
-def summary(downloaded: dict, skipped: int, n_present: int, stopped: bool) -> str:
+def date_span(root, pid, aids) -> list[str] | None:
+    """[first, last] local date of the activities, as YYYY-MM-DD."""
+    rows = {r["id"]: r for r in A.list_activities(root, pid)}
+    days = sorted(
+        datetime.fromisoformat(rows[a]["start"]).astimezone().date() for a in aids if rows.get(a, {}).get("start")
+    )
+    return [str(days[0]), str(days[-1])] if days else None
+
+
+def summary(downloaded: dict, skipped: int, n_present: int, stopped: bool, span: list | None = None) -> str:
     parts = [f"{n} {NOUN[s][n != 1]}" for s, n in downloaded.items() if n]
     out = ("Stopped. " if stopped else "") + (
         f"Downloaded {' and '.join(parts)}" if parts else "No new activities on Garmin Connect"
     )
+    if parts and span:
+        out += f", dated {span[0]}" + (f" to {span[1]}" if span[1] != span[0] else "")
     out += f"; {n_present} already in the library."
     if skipped:
         out += f" Skipped {skipped} without a FIT file."

@@ -1,14 +1,27 @@
 """The Garmin key API and the guard on sync jobs: a key is set, replaced, removed or copied from this machine's own
 Garmin config, and never comes back. Home is a temp folder and every key is fake."""
 
+import importlib.util
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
+from mikes_app.jobs import worker
+from mikes_app.jobs.kinds import garmin_sync
 from mikes_app.jobs.runner import Runner
 from mikes_app.server import routes_activities
 from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
 from mikes_app.store.profiles import create_profile
+
+_spec = importlib.util.spec_from_file_location(
+    "garmin_job_tests", Path(__file__).resolve().parents[1] / "jobs" / "test_garmin_sync.py"
+)
+gj = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gj)
 
 KEY = "fake-key-AAAA1111"
 KEY2 = "fake-key-BBBB2222"
@@ -121,3 +134,48 @@ def test_local_key_only_for_a_local_server(client, root, home, monkeypatch):
     assert client.get("/api/p/me/garmin").json()["local_key"] is None
     r = client.post("/api/p/me/garmin/key/local", json={"source": "environment"})
     assert r.status_code == 403 and not A.has_garmin_key(root, "me")
+
+
+@pytest.mark.parametrize(
+    "since, error",
+    [("someday", "since must be"), ("2026-02-30", "since must be"), (str(date.today() + timedelta(days=1)), "future")],
+)
+def test_bad_start_date_starts_nothing(client, root, since, error):
+    client.put("/api/p/me/garmin/key", json={"key": KEY})
+    r = client.post("/api/p/me/jobs", json={"kind": "garmin_sync", "params": {"since": since}})
+    assert r.status_code == 400 and error in r.json()["error"] and jobs(root) == []
+    r = client.post("/api/p/me/jobs", json={"kind": "garmin_sync", "params": {"since": "all", "days_back": 9}})
+    assert r.status_code == 400 and jobs(root) == []
+
+
+@pytest.fixture
+def garmin(monkeypatch, home):
+    """The fake Personal API with Garmin's stub activities plus 150 runs, one a day back from today."""
+    fake = gj.FakeGarmin(gj.activities(), KEY)
+    fake.dates = {a[0]: str(gj.fx.T0.date()) for a in fake.acts}
+    gj.add_runs(fake, 150)
+    monkeypatch.setenv("GARMIN_PERSONAL_API_BASE_URL", fake.url)
+    monkeypatch.setattr(garmin_sync, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    yield fake
+    fake.server.shutdown()
+    fake.server.server_close()
+
+
+@pytest.mark.parametrize(
+    "params, runs",
+    [({}, 152), ({"since": str(date.today() - timedelta(days=120))}, 121 + 2), ({"since": "all"}, 152)],
+)
+def test_each_choice_through_the_api(client, root, garmin, params, runs):
+    """The default (empty library: a year of runs), since a date, and everything; submitted, then run. Garmin's
+    stub runs and ride are dated 2026-09-01, inside every choice; 150 more runs go back a day each from today."""
+    client.put("/api/p/me/garmin/key", json={"key": KEY})
+    r = client.post("/api/p/me/jobs", json={"kind": "garmin_sync", "params": {**params, "sleep": 0}})
+    assert r.status_code == 202
+    (d,) = jobs(root)
+    assert json.loads((d / "request.json").read_text())["params"] == {**params, "sleep": 0}
+    assert worker.main(str(d)) == 0
+    res = client.get(f"/api/p/me/jobs/{d.name}/result").json()
+    assert res["downloaded"] == {"run": runs, "ride": 1}
+    events = client.get(f"/api/p/me/jobs/{d.name}/events").text
+    assert KEY not in events and all(KEY not in f.read_text() for f in d.iterdir() if f.is_file())
+    assert len(client.get("/api/p/me/activities").json()["activities"]) == runs + res["downloaded"]["ride"]

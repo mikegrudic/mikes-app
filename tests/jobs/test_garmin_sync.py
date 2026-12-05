@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -126,7 +126,7 @@ def test_no_key_fails_before_contacting_garmin(root, stub):
 
 
 def test_arrivals_are_forecast(root, stub):
-    ids = fx.seed_runs(root, "me", 4)
+    ids = fx.seed_runs(root, "me", 4, start=fx.T0 - timedelta(days=20))  # the fit's sessions end before 101
     A.set_garmin_key(root, "me", KEY)
     fid = fit_kind.run(fj.FakeCtx(root, {**fj.FAST, "n_boot": 0, "cv": False, "window": {"kind": "single"}}))["fit_id"]
     assert F.get_current(root, "me", "run") == fid and ids
@@ -164,11 +164,14 @@ def jwt(exp):
 class FakeGarmin:
     """The Personal API endpoints the sync uses, as Garmin documents them: the key exchanged for a JWT, the activity
     search (parent types only) and the original-file download as a zip. ``fail[(kind, id)]`` lists statuses to
-    answer before answering normally; kind is "token", "search" or "download"."""
+    answer before answering normally; kind is "token", "search" or "download". ``dates[id]`` (YYYY-MM-DD) is what
+    a dated search filters on. ``page_cap`` caps the page size below what was asked; ``repeat_past_end`` answers a
+    page past the end with the last page again; ``runaway`` never stops finding activities."""
 
     def __init__(self, acts, key):
         self.acts, self.key, self.token = acts, key, jwt(time.time() + 86400)
-        self.fail, self.log = {}, []
+        self.fail, self.log, self.dates = {}, [], {}
+        self.page_cap, self.repeat_past_end, self.runaway = None, False, False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -209,9 +212,20 @@ class FakeGarmin:
                     if q.get("activityType") not in ("running", "cycling"):
                         return self.send(400, b"not a parent type", "text/plain")
                     hits = [a for a in fake.acts if a[1] == q["activityType"]]
-                    start, limit = int(q["start"]), int(q["limit"])
+                    if "startDate" in q:
+                        hits = [a for a in hits if q["startDate"] <= fake.dates[a[0]] <= q["endDate"]]
+                    start, limit = int(q["start"]), min(int(q["limit"]), fake.page_cap or 10**9)
                     rows = [{"activityId": int(a[0]), "activityType": {"typeKey": a[2]}} for a in hits]
-                    return self.send(200, json.dumps(rows[start : start + limit]).encode())
+                    if fake.runaway:
+                        rows = [
+                            {"activityId": 10**7 + start + i, "activityType": {"typeKey": "running"}}
+                            for i in range(limit)
+                        ]
+                        return self.send(200, json.dumps(rows).encode())
+                    page = rows[start : start + limit]
+                    if not page and fake.repeat_past_end:
+                        page = rows[-limit:]
+                    return self.send(200, json.dumps(page).encode())
                 if url.path.startswith(DOWNLOAD_PATH):
                     aid = url.path[len(DOWNLOAD_PATH) :]
                     if self.failing("download", aid):
@@ -237,6 +251,7 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("GARMIN_PERSONAL_API_KEY", raising=False)
     fake = FakeGarmin(activities(), FAKE_KEY)
+    fake.dates = {a[0]: str(fx.T0.date() + timedelta(days=1 if a[0] == "102" else 0)) for a in fake.acts}
     monkeypatch.setenv("GARMIN_PERSONAL_API_BASE_URL", fake.url)
     waits = []
     monkeypatch.setattr(garmin_sync, "time", SimpleNamespace(sleep=waits.append))
@@ -255,7 +270,10 @@ def test_sync_through_the_client_library(root, api, tmp_path):
     A.set_garmin_key(root, "me", FAKE_KEY)
     ctx, res = sync(root)
     assert res["downloaded"] == {"run": 2, "ride": 1} and res["found"] == {"run": 2, "ride": 1}
-    assert res["summary"] == "Downloaded 2 runs and 1 virtual ride; 0 already in the library."
+    assert (
+        res["summary"]
+        == "Downloaded 2 runs and 1 virtual ride, dated 2026-09-01 to 2026-09-02; 0 already in the library."
+    )
     assert A.present_ids(root, "me") == {"101", "102", "201"}
     token_posts = [r for r in api.log if r[0] == "POST"]
     assert token_posts == [("POST", TOKEN_PATH, True)]  # the key went in the ApiKey header
@@ -342,11 +360,11 @@ def test_no_network(root, api, monkeypatch):
         sync(root)
 
 
-def run_in_worker(root, monkeypatch, capsys):
+def run_in_worker(root, monkeypatch, capsys, params=None):
     """Submit a sync as the server does, run its worker in this process, and return the job's files and output."""
     monkeypatch.setattr(Runner, "_spawn", lambda self, d: None)
     runner = Runner(root)
-    jid = runner.submit("me", "garmin_sync", {"sleep": 0, "days_back": 0})
+    jid = runner.submit("me", "garmin_sync", params or {"sleep": 0, "days_back": 0})
     d = root / "profiles/me/jobs" / jid
     worker.main(str(d))
     files = {p.name: p.read_text() for p in d.iterdir() if p.is_file()}
@@ -370,3 +388,168 @@ def test_worker_reports_a_rejected_key_plainly(root, api, monkeypatch, capsys):
     assert job["status"] == "failed" and job["error"].startswith("Garmin rejected this profile's key (HTTP 401)")
     assert all("fake-key" not in text for text in files.values())
     assert "fake-key" not in out.out + out.err
+
+
+# --- how far back: the default, since a date, everything ----------------------------------------------------
+
+TODAY = date.today()
+
+
+def backfill(root, stop_after=None, **params):
+    """A sync with the given ``since``; ``stop_after`` downloads, Stop is pressed."""
+    ctx = fj.FakeCtx(root, {"sleep": 0, **params})
+    if stop_after is not None:
+        ctx.should_stop = lambda: len(ctx.of("downloaded")) >= stop_after
+    return ctx, garmin_sync.run(ctx)
+
+
+def add_runs(api, n, first=3000, every_days=1):
+    """n more runs on Garmin, the k-th dated k * every_days days before today (one small FIT file for all)."""
+    data = fx.synth_run(0, fx.T0, minutes=2)
+    for k in range(n):
+        aid = str(first + k)
+        api.acts.append((aid, "running", "running", data))
+        api.dates[aid] = str(TODAY - timedelta(days=k * every_days))
+    return [str(first + k) for k in range(n)]
+
+
+def searches(api, activity_type="running"):
+    return [r[2] for r in api.log if r[1] == SEARCH_PATH and r[2]["activityType"] == activity_type]
+
+
+def test_check_params():
+    assert garmin_sync.check_params({})["since"] == "latest"
+    assert garmin_sync.check_params({"since": "all"})["since"] == "all"
+    assert garmin_sync.check_params({"since": "2019-03-02"})["since"] == date(2019, 3, 2)
+    assert garmin_sync.check_params({"days_back": 30})["since"] == "latest"  # the older parameter still works
+    bad = {
+        "yesterday": "since must be", "2026-13-01": "since must be", 5: "since must be", None: "since must be",
+        str(TODAY + timedelta(days=1)): "in the future",
+    }  # fmt: skip
+    for since, msg in bad.items():
+        with pytest.raises(ValueError, match=msg):
+            garmin_sync.check_params({"since": since})
+    with pytest.raises(ValueError, match="not both"):
+        garmin_sync.check_params({"since": "all", "days_back": 3})
+    for days_back in (-1, "7", 1.5, True):
+        with pytest.raises(ValueError, match="days_back"):
+            garmin_sync.check_params({"days_back": days_back})
+    with pytest.raises(ValueError, match="sports"):
+        garmin_sync.check_params({"sports": ["swim"]})
+
+
+def test_windows_cover_the_range_newest_first():
+    w = garmin_sync.windows(date(2023, 1, 1), date(2026, 12, 5))
+    assert w[0][1] == date(2026, 12, 5) and w[-1][0] == date(2023, 1, 1)
+    assert all(b - a <= timedelta(days=garmin_sync.WINDOW_DAYS) for a, b in w)
+    assert all(w[i + 1][1] == w[i][0] - timedelta(days=1) for i in range(len(w) - 1))  # no gap, no overlap
+    assert garmin_sync.windows(TODAY - timedelta(days=365), TODAY) == [(TODAY - timedelta(days=365), TODAY)]
+
+
+def test_default_is_unchanged(root, api):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    backfill(root)  # empty library: a year of runs, every ride
+    run_q = searches(api)[0]
+    assert {q["startDate"] for q in searches(api)} == {run_q["startDate"]}
+    assert run_q["startDate"] == str(TODAY - timedelta(days=365)) and run_q["endDate"] == str(TODAY)
+    assert all("startDate" not in q for q in searches(api, "cycling"))
+    api.log.clear()
+    backfill(root)  # then from a week before the newest of each sport
+    newest_run = fx.T0.date() + timedelta(days=1)
+    assert searches(api)[0]["startDate"] == str(newest_run - timedelta(days=garmin_sync.OVERLAP_DAYS))
+
+
+def test_since_a_date(root, api):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    ids = add_runs(api, 110, every_days=10)  # back to about three years ago
+    since = TODAY - timedelta(days=730)
+    ctx, res = backfill(root, since=str(since), sports=["run"])
+    spans = list(
+        dict.fromkeys((date.fromisoformat(q["startDate"]), date.fromisoformat(q["endDate"])) for q in searches(api))
+    )
+    assert spans == garmin_sync.windows(since, TODAY) and len(spans) == 2
+    want = {a for a in ids if api.dates[a] >= str(since)} | {"101", "102"}
+    assert len(want) == 76 and A.present_ids(root, "me") == want
+    assert res["found"] == {"run": 76} and res["downloaded"] == {"run": 76}
+    assert any("found so far" in (e.get("message") or "") for e in ctx.of("progress"))
+
+
+@pytest.mark.parametrize("quirk", [None, "page_cap", "repeat_past_end"])
+def test_everything_pages_through_a_long_history(root, api, quirk):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    add_runs(api, 250)
+    if quirk == "page_cap":
+        api.page_cap = 40  # fewer per page than asked for: a short page is not the end
+    elif quirk == "repeat_past_end":
+        api.repeat_past_end = True
+    ctx, res = backfill(root, since="all", sports=["run"])
+    assert res["found"] == {"run": 252} and res["downloaded"] == {"run": 252} and len(A.present_ids(root, "me")) == 252
+    qs = searches(api)
+    assert all("startDate" not in q for q in qs)
+    step = 40 if quirk == "page_cap" else 100
+    assert [int(q["start"]) for q in qs] == [*range(0, 252, step), 252]
+    msgs = [e["message"] for e in ctx.of("progress")]
+    assert "Runs: 252 found, 252 new; downloading 252 of 252" in msgs
+
+
+def test_a_search_that_never_ends_is_an_error(root, api, monkeypatch):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    monkeypatch.setattr(garmin_sync, "MAX_PAGES", 5)
+    api.runaway = True
+    with pytest.raises(JobError, match="went on past 500 activities"):
+        backfill(root, since="all", sports=["run"])
+    assert len(searches(api)) == 5
+
+
+def test_stopped_backfill_resumes(root, api):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    add_runs(api, 120)
+    _, res = backfill(root, stop_after=30, since="all", sports=["run"])
+    assert res["summary"].startswith("Stopped. Downloaded 30 runs") and len(A.present_ids(root, "me")) == 30
+    _, res = backfill(root, since="all", sports=["run"])
+    assert res["found"] == {"run": 122} and res["downloaded"] == {"run": 92} and res["present"] == 30
+    assert len(A.present_ids(root, "me")) == 122
+    assert api.count("GET", SEARCH_PATH) > 0 and sum(1 for r in api.log if r[1].startswith(DOWNLOAD_PATH)) == 122
+
+
+def test_failed_backfill_keeps_what_arrived_and_resumes(root, api):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    ids = add_runs(api, 40)
+    api.fail[("download", ids[20])] = [503]
+    with pytest.raises(JobError, match="server error"):
+        backfill(root, since="all", sports=["run"])
+    assert len(A.present_ids(root, "me")) == 22  # 101, 102 and the first 20
+    _, res = backfill(root, since="all", sports=["run"])
+    assert res["downloaded"] == {"run": 20} and len(A.present_ids(root, "me")) == 42
+
+
+def test_backfill_forecasts_only_sessions_after_the_fit(root, api):
+    fx.seed_runs(root, "me", 4)  # T0 .. T0 + 6 d
+    fid = fit_kind.run(fj.FakeCtx(root, {**fj.FAST, "n_boot": 0, "cv": False, "window": {"kind": "single"}}))["fit_id"]
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    api.acts = []
+    for k, days in enumerate((-30, -20, -10, 20)):
+        aid, when = str(4000 + k), fx.T0 + timedelta(days=days)
+        api.acts.append((aid, "running", "running", fx.synth_run(10 + k, when)))
+        api.dates[aid] = str(when.date())
+    newer = api.acts.pop()
+    _, res = backfill(root, since="all", sports=["run"])  # only sessions older than the fit's
+    assert res["downloaded"] == {"run": 3} and res["forecasts"] == [] and res["refit"] is None
+    assert res["summary"] == (
+        f"Downloaded 3 runs, dated {(fx.T0 - timedelta(days=30)).date()} to {(fx.T0 - timedelta(days=10)).date()}; "
+        + "4 already in the library."
+    )
+    assert not F.forecasts_path(root, "me").exists()
+    api.acts.append(newer)
+    _, res = backfill(root, since="all", sports=["run"])
+    assert [f["id"] for f in res["forecasts"]] == ["4003"] and res["refit"]["run"]["start_from"] == fid
+
+
+def test_worker_backfill_never_writes_the_key(root, api, monkeypatch, capsys):
+    A.set_garmin_key(root, "me", FAKE_KEY)
+    add_runs(api, 150)
+    files, out = run_in_worker(root, monkeypatch, capsys, {"sleep": 0, "since": "all"})
+    assert json.loads(files["job.json"])["status"] == "done"
+    events = [json.loads(line) for line in files["events.jsonl"].splitlines()]
+    assert sum(e["type"] == "downloaded" for e in events) == 153
+    assert all(FAKE_KEY not in text for text in files.values()) and FAKE_KEY not in out.out + out.err
