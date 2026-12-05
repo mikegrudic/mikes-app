@@ -205,7 +205,8 @@ export async function mount(el, ctx) {
   // keeps that view instead of fitting.
   let keepViewFor = map.restored ? remembered() : null;
 
-  async function refresh(selectId = undefined, reselect = true) {
+  // keys: give the list the keyboard as it is drawn (as it is when it had it already).
+  async function refresh(selectId = undefined, reselect = true, keys = false) {
     const r = await ctx.api.get(ctx.p('/routes'));
     routes = r.routes;
     table = renderTable([
@@ -215,11 +216,11 @@ export async function mount(el, ctx) {
       { key: 'source', title: 'Src', width: '40px', render: (rt) => SOURCE[rt.source] || rt.source, tip: (rt) => rt.source },
     ], routes, {
       onSelect: (rt) => select(rt.id),
-      onActivate: () => rename(),
-      onDelete: () => remove(),
+      onActivate: (rt) => rename(rt),
+      onDelete: (rt) => remove(rt),
       empty: 'No routes yet. Use Import… to add a GPX file.',
     });
-    const hadKeys = listBox.contains(document.activeElement);
+    const hadKeys = keys || listBox.contains(document.activeElement);
     clear(listBox, table.el);
     if (hadKeys) table.focus();
     ctx.bus.emit('route-list-changed', { routes });
@@ -230,7 +231,9 @@ export async function mount(el, ctx) {
     else await select(null);
   }
 
+  let selectSeq = 0;
   async function select(rid) {
+    const my = ++selectSeq;
     range = null;
     if (rid !== current?.id) profile.resetZoom(); // a zoom belongs to one route
     const keepView = rid != null && rid === keepViewFor;
@@ -247,6 +250,7 @@ export async function mount(el, ctx) {
     }
     table?.select(rid);
     const det = await ctx.api.get(ctx.p('/routes/' + rid));
+    if (my !== selectSeq) return; // superseded by a newer selection
     current = det;
     ctx.route = det;
     track = det.track;
@@ -282,24 +286,24 @@ export async function mount(el, ctx) {
         h('button', { type: 'button', onclick: () => rename() }, 'Rename…')));
   }
 
-  async function rename() {
-    if (!current) return;
-    const name = await promptBox('New name for this route:', { title: 'Rename route', value: current.name });
-    if (!name || name === current.name) return;
-    await ctx.api.patch(ctx.p('/routes/' + current.id), { name });
-    await refresh(current.id);
+  // rt: the list's row when a key acts on it; its detail (current) may still be loading.
+  async function rename(rt = current) {
+    if (!rt) return;
+    const name = await promptBox('New name for this route:', { title: 'Rename route', value: rt.name });
+    if (!name || name === rt.name) return;
+    await ctx.api.patch(ctx.p('/routes/' + rt.id), { name });
+    await refresh(rt.id);
   }
 
-  async function remove() {
-    if (!current) return;
-    if (!(await confirmBox(`Delete the route "${current.name}"? This cannot be undone.`, { title: 'Delete route', icon: 'warning', ok: 'Delete' }))) return;
-    const id = current.id;
-    await ctx.api.del(ctx.p('/routes/' + id));
-    const i = routes.findIndex((rt) => rt.id === id);
+  async function remove(rt = current) {
+    if (!rt) return;
+    if (!(await confirmBox(`Delete the route "${rt.name}"? This cannot be undone.`, { title: 'Delete route', icon: 'warning', ok: 'Delete' }))) return;
+    await ctx.api.del(ctx.p('/routes/' + rt.id));
+    const i = routes.findIndex((x) => x.id === rt.id);
     const next = routes[i + 1] || routes[i - 1];
     current = null;
-    await refresh(next ? next.id : null);
-    table.focus(); // the confirmation took the keyboard; give it back so the next key acts on the list
+    // the confirmation took the keyboard: the new list gets it, so the next key acts on the list
+    await refresh(next ? next.id : null, true, true);
   }
 
   // ---- shared with the Plan and Vertmaxxer panels ----

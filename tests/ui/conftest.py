@@ -78,10 +78,12 @@ def import_route(app):
     """Import a GPX file through the Import dialog and wait for it to be listed and selected."""
 
     def run(path):
-        app.get_by_role("button", name="Import…").click()
-        app.locator('input[type="file"]').set_input_files(str(path))
-        app.get_by_role("button", name="Import", exact=True).click()
-        app.locator("#route-list tbody tr:not(.empty)").first.wait_for()
+        # the route list's button: the Pacing Plan has an Import… of its own once a plan has drawn
+        app.locator(".list-pane").get_by_role("button", name="Import…").click()
+        dialog = app.locator(".modal-layer")
+        dialog.locator('input[type="file"]').set_input_files(str(path))
+        dialog.get_by_role("button", name="Import", exact=True).click()
+        dialog.wait_for(state="detached")  # it closes once the route is listed and selected
         app.locator("#route-profile canvas").first.wait_for()
 
     return run
