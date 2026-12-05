@@ -1,0 +1,107 @@
+"""Plan panel smoke tests: the real server and browser, map tiles stubbed."""
+
+import re
+from pathlib import Path
+
+import httpx
+import numpy as np
+from playwright.sync_api import expect
+
+from mikes_app.core.curves import GradeCurve
+
+ESC = Path(__file__).parent.parent / "data" / "Escarpment_Race.gpx"
+
+
+def splits_text(page):
+    return page.locator(".plan-splits-table tbody").inner_text()
+
+
+def setup(app, import_route):
+    import_route(ESC)
+    app.locator(".plan-metric").first.wait_for()
+    rid = httpx.get(app.base + "/api/p/me/routes").json()["routes"][0]["id"]
+    return rid
+
+
+def test_metrics_match_the_api(app, import_route):
+    rid = setup(app, import_route)
+    expected = httpx.post(f"{app.base}/api/p/me/routes/{rid}/plan", json={}).json()
+    for m in expected["metrics"]:
+        expect(app.locator(f".plan-metric[data-key={m['key']}] .plan-metric-value")).to_have_text(m["str"])
+    expect(app.locator("input.plan-target[name=time]")).to_have_value(expected["targets"]["time"]["text"])
+    assert app.locator(".plan-splits-table tbody tr").count() == len(expected["splits"]["rows"])
+
+
+def test_targets_drive_the_plan(app, import_route):
+    setup(app, import_route)
+    before = splits_text(app)
+    time_in = app.locator("input.plan-target[name=time]")
+    time_in.fill("6:00:00")
+    time_in.press("Enter")
+    expect(app.locator(".plan-metric[data-key=time] .plan-metric-value")).to_have_text("6:00:00")
+    assert splits_text(app) != before
+
+    gap_in = app.locator("input.plan-target[name=gap]")
+    gap_in.fill("12:00")
+    gap_in.press("Enter")
+    expect(time_in).not_to_have_value("6:00:00")
+    expect(app.locator(".plan-metric[data-key=gap] .plan-metric-value")).to_have_text("12:00 /mi")
+    assert app.locator(".plan-error").inner_text() == ""
+
+
+def test_profile_pointer_moves_map_marker(app, import_route):
+    setup(app, import_route)
+    over = app.locator("#route-profile .u-over")
+    box = over.bounding_box()
+    app.mouse.move(box["x"] + box["width"] * 0.2, box["y"] + box["height"] / 2)
+    marker = app.locator(".map-cursor")
+    expect(marker).to_have_count(1)
+    first = marker.evaluate("e => e.closest('.maplibregl-marker').style.transform")
+    app.mouse.move(box["x"] + box["width"] * 0.8, box["y"] + box["height"] / 2)
+    app.wait_for_function(
+        "t => document.querySelector('.map-cursor').closest('.maplibregl-marker').style.transform !== t", arg=first
+    )
+
+
+def test_curve_with_draws_gives_intervals(app, import_route, tmp_path):
+    setup(app, import_route)
+    assert "(" not in splits_text(app)
+    g = np.arange(-20.0, 21.0)
+    f = 1.0 + 0.035 * g + 0.0015 * g**2
+    rng = np.random.default_rng(3)
+    draws = f * (1.0 + np.outer(rng.normal(0, 0.03, 200), g / 20.0) + rng.normal(0, 0.01, (200, 1)))
+    GradeCurve(grade=g, f=f, draws=draws, meta={"name": "Bootstrapped"}).save(tmp_path / "boot.dat")
+
+    app.get_by_role("button", name="Import…").nth(1).click()  # the first is the route list's
+    app.locator('.modal-layer input[type="file"]').set_input_files(str(tmp_path / "boot.dat"))
+    app.locator(".modal-layer").get_by_role("button", name="Import", exact=True).click()
+    expect(app.locator(".plan-curve")).to_have_value(
+        httpx.get(app.base + "/api/p/me/curves").json()["curves"][-1]["id"]
+    )
+    expect(app.locator(".plan-splits-head")).to_contain_text("grade-model uncertainty only")
+    expect(app.locator(".plan-splits-table tbody tr").nth(3)).to_contain_text("(")
+    # The time drives, so the average GAP it requires gets the interval.
+    expect(app.locator(".plan-ci").nth(0)).to_be_empty()
+    expect(app.locator(".plan-ci").nth(1)).to_have_text(re.compile(r"^\(\d+:\d\d–\d+:\d\d\)$"))
+
+
+def test_course_download(app, import_route):
+    setup(app, import_route)
+    with app.expect_download() as dl:
+        app.get_by_role("button", name="Download course (.fit)").click()
+    data = Path(dl.value.path()).read_bytes()
+    assert dl.value.suggested_filename.endswith(".fit")
+    assert data[0] == 14 and data[8:12] == b".FIT" and len(data) > 1000
+
+
+def test_stale_saved_settings_fall_back(page, app_url):
+    # Not the `app` fixture: the stale request's 404 is expected and the browser logs it as a console error.
+    page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda r: r.abort())
+    r = httpx.post(app_url + "/api/p/me/routes", files={"file": (ESC.name, ESC.read_bytes())})
+    rid = r.json()["id"]
+    stale = {"curve": "20000101-000000-000000", "target": {"field": "time", "text": "7:00:00"}}
+    assert httpx.put(f"{app_url}/api/p/me/routes/{rid}/plan/settings", json=stale).status_code == 200
+    page.goto(app_url)
+    expect(page.locator(".plan-error")).to_contain_text("showing the defaults")
+    expect(page.locator(".plan-metric[data-key=time] .plan-metric-value")).not_to_have_text("7:00:00")
+    expect(page.locator(".plan-curve")).to_have_value("strava")

@@ -1,5 +1,565 @@
-"""Pacing plans: stateless plan computation and saved plan settings."""
+"""Pacing plans for a stored route: the plan with every display string, saved settings, and the plan as a Garmin
+course or a timed GPX.
 
-from fastapi import APIRouter
+The browser sends the target as typed plus which of the three linked fields was edited; that field drives the plan
+and the other two are derived from it. Technical sections are text in the display unit, along the direction of
+travel; ``technical_unit`` and ``technical_reversed`` say what the text was written for, so a change of units or
+direction rewrites it (``settings.technical`` in the response) instead of silently moving the sections.
+"""
+
+import re
+import time
+from typing import Literal
+from urllib.parse import quote
+
+import numpy as np
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from mikes_app.core import pacing
+from mikes_app.core.fit_course import course_fit
+from mikes_app.core.gpx import Track, read_gpx, write_gpx
+from mikes_app.server import fmt
+from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_curves import curve_out, support_str
+from mikes_app.store import curves as curve_store
+from mikes_app.store import routes as route_store
+from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
+
+LEVELS = (68, 95)
+MIN_TAIL_DRAWS = 5  # a band level needs at least this many draws beyond each of its edges
+SAVED = "last"  # plans/<name>.json holding the settings last used for a route
+INTERVAL_LABEL = "grade-model uncertainty only"
+
+# Pace axes: the original web calculator's ticks (min per unit); pace slower than an hour per unit is off the chart.
+PACE_TICKS = {
+    "mi": (4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 45, 60),
+    "km": (2.5, 3, 3.5, 4, 5, 6, 8, 10, 15, 20, 30, 45, 60),
+}
+PACE_CAP_MIN = 60.0
+VSPEED_CAP = {"ft": 10000.0, "m": 3048.0}  # per hour
+
+GRADE_STOPS = ((-20, "#000080"), (-10, "#0000ff"), (-3, "#00ffff"), (0, "#00ff00"), (3, "#ffff00"), (10, "#ff0000"),
+               (20, "#800000"))  # fmt: skip
+PACE_COLOURS = ("#0000ff", "#008000", "#ffff00", "#ff0000", "#800000")  # fast to slow, at the 5/25/50/75/95 % points
+PACE_QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
+
+
+class Target(BaseModel):
+    field: Literal["time", "gap", "pace"]
+    text: str
+
+
+class PlanSettingsIn(BaseModel):
+    target: Target | None = None  # None: the route's default time
+    fatigue_pct: float = Field(0.0, gt=-100.0, description="GAP-pace increase per hour, %")
+    split_pct: float = Field(0.0, gt=-100.0, description="final over initial GAP pace - 1, %; overrides fatigue")
+    units: Literal["imperial", "metric"] | None = None  # None: the profile's
+    curve: str | None = None  # curve id; None: the profile's current road curve
+    bias: float = Field(0.0, ge=-1.0, le=1.0, description="added to the grade factor per % grade")
+    technical: str = ""
+    technical_unit: Literal["mi", "km"] | None = None
+    technical_reversed: bool | None = None
+    smoothing_m: float = Field(30.0, ge=0.0, le=5000.0)
+    reverse: bool = False
+    split_mode: Literal["distance", "distance-waypoints", "waypoints"] = "distance"
+    level: Literal[68, 95] = 68
+    step_averages: bool = False
+    overlay: bool = False
+    colour: Literal["none", "grade", "pace"] = "none"
+
+
+class PlanRequest(PlanSettingsIn):
+    range: tuple[float, float] | None = None  # a stretch of the profile, display units, for segment statistics
+
+
+# ---------------------------------------------------------------- parsing and formatting
+
+
+def parse_target(t: Target, unit: str) -> tuple[str, float]:
+    """("time", s) | ("gap" | "pace", s/m) from the text typed in a target field."""
+    if t.field == "time":
+        m = re.fullmatch(r"\s*(\d+):([0-5]?\d):([0-5]?\d)\s*", t.text)
+        if not m:
+            raise ValueError(f"Total time must be h:mm:ss, e.g. 6:30:00, not {t.text!r}")
+        value = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+    else:
+        m = re.fullmatch(r"\s*(\d+):([0-5]?\d)\s*", t.text)
+        what = "Average GAP" if t.field == "gap" else "Average pace"
+        if not m:
+            raise ValueError(f"{what} must be m:ss per {unit}, e.g. 10:30, not {t.text!r}")
+        value = (int(m[1]) * 60 + int(m[2])) / pacing.UNIT_M[unit]
+    if value <= 0:
+        raise ValueError("the target must be more than zero")
+    return t.field, float(value)
+
+
+def hms(s: float) -> str:
+    """Total-time field text, always h:mm:ss so it reads back unambiguously."""
+    s = round(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def mmss(s_per_m: float, units: str) -> str:
+    """Pace field text, ``10:30`` (per mile or km)."""
+    return fmt.pace(s_per_m, units).split(" ")[0]
+
+
+def dur_range(lo: float, hi: float) -> str | None:
+    """``1:39–1:46`` (to the minute past an hour, else to the second), or None when the bounds read the same."""
+    coarse = max(abs(lo), abs(hi)) >= 3600
+    a, b = fmt.duration(lo, not coarse), fmt.duration(hi, not coarse)
+    return None if a == b else f"{a}–{b}"
+
+
+def pace_range(lo: float, hi: float, units: str) -> str | None:
+    a, b = mmss(lo, units), mmss(hi, units)
+    return None if a == b else f"{a}–{b}"
+
+
+def with_range(mid: str, rng: str | None) -> str:
+    return f"{mid} ({rng})" if rng else mid
+
+
+def tech_text(sections, unit_m: float) -> str:
+    return "\n".join(f"{a / unit_m:.2f}-{b / unit_m:.2f} {frac * 100:g}" for a, b, frac in sections)
+
+
+def levels_for(n_draws: int) -> list[int]:
+    # 68 % is offered whenever there are draws; wider levels need MIN_TAIL_DRAWS draws in each tail.
+    if not n_draws:
+        return []
+    return [lv for lv in LEVELS if lv == 68 or round(n_draws * (1 - lv / 100) / 2, 9) >= MIN_TAIL_DRAWS]
+
+
+# ---------------------------------------------------------------- the plan
+
+
+class Ctx:
+    """A computed plan with the units, curve and settings it was computed under."""
+
+    def __init__(self, root, pid, rid, s: PlanSettingsIn):
+        self.units = s.units or get_profile(root, pid)["units"]
+        self.unit = "mi" if self.units == "imperial" else "km"
+        self.unit_m = pacing.UNIT_M[self.unit]
+        self.ele_unit = "ft" if self.units == "imperial" else "m"
+        self.ele_k = 1.0 / fmt.M_PER_FT if self.units == "imperial" else 1.0
+        self.route = route_store.get_route(root, pid, rid)
+        track, waypoints = read_gpx(route_store.gpx_path(root, pid, rid))
+
+        self.curve_id = s.curve or curve_store.get_current(root, pid)["road"]
+        self.curve = curve_store.load_curve(root, pid, self.curve_id)
+        self.curve_info = curve_store.describe(self.curve_id, self.curve)
+        n = self.curve_info["n_draws"]
+        self.levels = levels_for(n)
+        if n and s.level not in self.levels:
+            raise ValueError(
+                f"{s.level} % intervals need at least {round(MIN_TAIL_DRAWS / ((1 - s.level / 100) / 2))} curve draws "
+                f"({MIN_TAIL_DRAWS} in each tail); {self.curve_info['name']} has {n}. Choose 68 %."
+            )
+
+        # Technical sections: as written (unit, direction) -> metres along the recorded route.
+        D = float(self.route["distance_m"])
+        t_unit = s.technical_unit or self.unit
+        t_rev = s.reverse if s.technical_reversed is None else s.technical_reversed
+        written = pacing.parse_technical(s.technical, t_unit)
+        recorded = tuple((D - b, D - a, f) if t_rev else (a, b, f) for a, b, f in written)
+
+        target = parse_target(s.target, self.unit) if s.target else None
+        self.settings = pacing.PlanSettings(
+            target=target,
+            fatigue_per_h=s.fatigue_pct / 100.0,
+            split_pct=s.split_pct,
+            split_unit=self.unit,
+            split_mode=s.split_mode,
+            bias=s.bias,
+            technical=recorded,
+            smoothing_m=s.smoothing_m,
+            reverse=s.reverse,
+            level=s.level / 100.0,
+        )
+        self.plan = pacing.plan(track, self.curve, self.settings, waypoints)
+        self.waypoints = waypoints
+
+        technical = s.technical
+        if (t_unit, t_rev) != (self.unit, s.reverse):
+            technical = tech_text(self.plan.technical_m, self.unit_m)
+        self.echo = {
+            **s.model_dump(exclude={"range"}),
+            "units": s.units,
+            "curve": self.curve_id,
+            "technical": technical,
+            "technical_unit": self.unit,
+            "technical_reversed": s.reverse,
+        }
+
+    def x(self, m):
+        return np.asarray(m, dtype=float) / self.unit_m
+
+
+def _range_str(lo, hi, fmt_one) -> str | None:
+    a, b = fmt_one(lo), fmt_one(hi)
+    return None if a == b else f"{a}–{b}"
+
+
+def targets(c: Ctx, s: PlanSettingsIn) -> dict:
+    p, u = c.plan, c.units
+    driver = s.target.field if s.target else "time"
+    ci = {"time": p.time_ci, "gap": p.avg_gap_ci, "pace": p.avg_pace_ci}
+    out = {
+        "driver": driver,
+        "is_default": s.target is None,
+        "time": {"text": hms(p.time_s), "value": p.time_s},
+        "gap": {"text": mmss(p.avg_gap_s_per_m, u), "value": p.avg_gap_s_per_m},
+        "pace": {"text": mmss(p.avg_pace_s_per_m, u), "value": p.avg_pace_s_per_m},
+    }
+    for k in ("time", "gap", "pace"):
+        rng = None
+        if k != driver and ci[k] is not None:
+            rng = dur_range(*ci[k]) if k == "time" else pace_range(*ci[k], u)
+        out[k]["interval"] = rng
+    return out
+
+
+def metrics(c: Ctx) -> list[dict]:
+    p, u = c.plan, c.units
+    rows = []
+
+    def add(key, label, value, text):
+        rows.append({"key": key, "label": label, "value": value, "str": text})
+
+    def dist_ci(ci):
+        return _range_str(*ci, lambda m: f"{m / c.unit_m:.2f}") if ci else None
+
+    def pace_ci(ci):
+        return pace_range(*ci, u) if ci else None
+
+    add("distance", "Distance", p.distance_m, fmt.distance(p.distance_m, u))
+    add("flat", "Flat-equivalent", p.flat_m, with_range(fmt.distance(p.flat_m, u), dist_ci(p.flat_ci)))
+    add("gain", "Total gain", p.gain_m, fmt.elevation(p.gain_m, u))
+    add("grades", "Grade range", [p.grade_min, p.grade_max], f"{p.grade_min:+.1f} / {p.grade_max:+.1f} %")
+    add("time", "Time", p.time_s, with_range(fmt.duration(p.time_s), dur_range(*p.time_ci) if p.time_ci else None))
+    add("pace", "Average pace", p.avg_pace_s_per_m, with_range(fmt.pace(p.avg_pace_s_per_m, u), pace_ci(p.avg_pace_ci)))
+    speed = p.avg_speed_m_per_s * 3600
+    add("speed", "Average speed", p.avg_speed_m_per_s,
+        f"{speed / fmt.M_PER_MI:.2f} mph" if u == "imperial" else f"{speed / 1000:.2f} km/h")  # fmt: skip
+    add("gap", "Average GAP", p.avg_gap_s_per_m, with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))
+    add("initial_gap", "Initial GAP", p.initial_gap_s_per_m, fmt.pace(p.initial_gap_s_per_m, u))
+    add("final_gap", "Final GAP", p.final_gap_s_per_m, fmt.pace(p.final_gap_s_per_m, u))
+    return rows
+
+
+def splits(c: Ctx) -> dict:
+    p, u = c.plan, c.units
+    rows = []
+    for sp in p.splits:
+        x = sp.distance_m / c.unit_m
+        if sp.kind == "distance":
+            label = f"{round(x)}" if abs(x - round(x)) < 1e-6 else f"{x:.2f}"
+        elif sp.kind == "finish":
+            label = "Finish"
+        else:
+            label = f"{sp.name} ({x:.2f} {c.unit})"
+        cum = with_range(
+            fmt.duration(sp.elapsed_s), dur_range(sp.elapsed_lo, sp.elapsed_hi) if sp.elapsed_lo is not None else None
+        )
+        if sp.kind == "passing":
+            rows.append({"kind": sp.kind, "x": x, "label": label, "gain": fmt.MISSING, "split": fmt.MISSING,
+                         "pace": fmt.MISSING, "cumulative": cum})  # fmt: skip
+            continue
+        split = with_range(
+            fmt.duration(sp.duration_s),
+            dur_range(sp.duration_lo, sp.duration_hi) if sp.duration_lo is not None else None,
+        )
+        rows.append({
+            "kind": sp.kind,
+            "x": x,
+            "label": label,
+            "gain": f"{round(sp.gain_m * c.ele_k):,}",
+            "split": split,
+            "pace": mmss(sp.pace_s_per_m, u) if sp.pace_s_per_m is not None else fmt.MISSING,
+            "cumulative": cum,
+        })  # fmt: skip
+    mode = c.settings.split_mode
+    title = "Waypoint splits" if mode == "waypoints" else "Mile splits" if c.unit == "mi" else "Kilometer splits"
+    columns = [
+        {
+            "key": "label",
+            "title": "Waypoint" if mode == "waypoints" else c.unit.capitalize() if c.unit == "km" else "Mile",
+        },
+        {"key": "gain", "title": f"Gain ({c.ele_unit})", "align": "right"},
+        {"key": "split", "title": "Split", "align": "right"},
+        {"key": "pace", "title": f"Pace (/{c.unit})", "align": "right"},
+        {"key": "cumulative", "title": "Cumulative", "align": "right"},
+    ]
+    return {"title": title, "columns": columns, "rows": rows}
+
+
+def _join(parts):
+    """Series on different x grids -> one sorted x grid with NaN where a series has no value there."""
+    if len(parts) == 1:
+        return parts[0][0], [parts[0][1]]
+    x = np.unique(np.concatenate([px for px, _ in parts]))
+    cols = []
+    for px, py in parts:
+        col = np.full(len(x), np.nan)
+        col[np.searchsorted(x, px)] = py
+        cols.append(col)
+    return x, cols
+
+
+def _finite_range(arrays, cap_lo=-np.inf, cap_hi=np.inf):
+    vals = np.concatenate([np.asarray(a, float).ravel() for a in arrays])
+    vals = vals[np.isfinite(vals)]
+    if not len(vals):
+        return None
+    return [float(max(vals.min(), cap_lo)), float(min(vals.max(), cap_hi))]
+
+
+def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
+    p = c.plan
+    prof = p.profile
+    x = c.x(prof.distance)
+    ov = p.overlay if s.overlay else None
+    step = s.step_averages
+    edges = c.x(p.steps.edges_m)
+    pace_k = c.unit_m / 60.0  # s/m -> min per unit
+    vs_k = 3600.0 * c.ele_k  # m/s -> unit per hour
+
+    def stepped(v):
+        return np.r_[v, v[-1:]]  # a stepped line needs a value at the last edge too
+
+    def strip(key, label, model, steps=None, actual=None, actual_steps=None, y=None, band=None):
+        is_step = bool(step and steps is not None)
+        if is_step:
+            xs, ys = edges, [stepped(steps)] + ([stepped(actual_steps)] if actual_steps is not None else [])
+        else:
+            parts = [(x, model)] + ([actual] if actual is not None else [])
+            xs, ys = _join(parts + ([(x, band[0]), (x, band[1])] if band is not None else []))
+        series = [{"label": "Plan", "y": ys[0], "step": is_step}]
+        if actual is not None or (is_step and actual_steps is not None):
+            series.append({"label": "Actual (GPX)", "y": ys[1], "step": is_step})
+        out = {"key": key, "label": label, "x": xs, "series": series, "band": None, "y": y or {}}
+        if band is not None and not is_step:
+            out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {INTERVAL_LABEL}"}
+        return out
+
+    def pace_axis(arrays):
+        rng = _finite_range(arrays, cap_hi=PACE_CAP_MIN)
+        if rng is None:
+            return {"log": True, "invert": True}
+        lo, hi = rng[0] * 0.97, rng[1] * 1.03
+        ticks = [[t, f"{int(t)}:{round(t % 1 * 60):02d}"] for t in PACE_TICKS[c.unit] if lo <= t <= hi]
+        return {"log": True, "invert": True, "range": [lo, hi], "ticks": ticks if len(ticks) >= 2 else None}
+
+    out = []
+    out.append(strip("grade", "Grade (%)", prof.grade))
+    out.append(strip("effort", "Effort (× flat)", p.factor, steps=p.steps.factor))
+
+    pace = p.pace_s_per_m * pace_k
+    a_pace = (c.x(ov.grid_distance_m), ov.pace_s_per_m * pace_k) if ov else None
+    out.append(strip("pace", f"Pace (min/{c.unit})", pace, p.steps.pace_s_per_m * pace_k, a_pace,
+                     ov.step_pace_s_per_m * pace_k if ov else None,
+                     y=pace_axis([pace] + ([a_pace[1]] if ov else []))))  # fmt: skip
+
+    band = (p.elapsed_lo / 3600.0, p.elapsed_hi / 3600.0) if p.elapsed_lo is not None else None
+    a_el = (c.x(ov.distance_m), ov.time_s / 3600.0) if ov else None
+    top = _finite_range([p.elapsed_s / 3600.0] + ([band[1]] if band else []) + ([a_el[1]] if ov else []))[1]
+    hstep = next((st for st in (0.25, 0.5, 1, 2, 3, 4, 6, 12, 24, 48) if top / st <= 5), 96)
+    ticks = [[k * hstep, fmt.duration(k * hstep * 3600, seconds=False)] for k in range(int(top / hstep) + 1)]
+    out.append(strip("elapsed", "Elapsed (h:mm)", p.elapsed_s / 3600.0, actual=a_el, band=band, y={"ticks": ticks}))
+
+    vs = p.vspeed_m_per_s * vs_k
+    a_vs = (c.x(ov.grid_distance_m), ov.vspeed_m_per_s * vs_k) if ov else None
+    cap = VSPEED_CAP[c.ele_unit]
+    vs_range = _finite_range([vs] + ([a_vs[1]] if ov else []), -cap, cap)
+    out.append(strip("vspeed", f"Vert. speed ({c.ele_unit}/h)", vs, p.steps.vspeed_m_per_s * vs_k, a_vs,
+                     ov.step_vspeed_m_per_s * vs_k if ov else None, y={"range": vs_range}))  # fmt: skip
+
+    gap = p.gap_pace_s_per_m * pace_k
+    a_gap = (c.x(ov.grid_distance_m), ov.gap_pace_s_per_m * pace_k) if ov else None
+    out.append(strip("gap", f"GAP (min/{c.unit})", gap, p.steps.gap_pace_s_per_m * pace_k, a_gap,
+                     ov.step_gap_pace_s_per_m * pace_k if ov else None,
+                     y=pace_axis([gap] + ([a_gap[1]] if ov else []))))  # fmt: skip
+    return out
+
+
+def map_colour(c: Ctx, mode: str) -> dict | None:
+    p = c.plan
+    if mode == "grade":
+        stops = [[v, col] for v, col in GRADE_STOPS]
+        legend = [{"color": col, "label": f"{v:+d}%" if v else "0%"} for v, col in GRADE_STOPS]
+        return {"label": "Grade", "scalar": p.profile.grade, "stops": stops, "legend": legend}
+    if mode == "pace":
+        pace = p.pace_s_per_m * c.unit_m / 60.0
+        q = np.quantile(pace[np.isfinite(pace)], PACE_QUANTILES)
+        stops, legend = [], []
+        for v, col in zip(q, PACE_COLOURS):
+            if stops and v <= stops[-1][0]:
+                continue  # interpolation stops must increase
+            stops.append([float(v), col])
+            legend.append({"color": col, "label": mmss(v * 60.0 / c.unit_m, c.units)})
+        return {"label": f"Planned pace (/{c.unit})", "scalar": pace, "stops": stops, "legend": legend}
+    return None
+
+
+def _interp_segment(dist, values, a, b):
+    """values on [a, b] with the ends interpolated: (distances, values)."""
+    inside = (dist > a) & (dist < b)
+    return np.r_[a, dist[inside], b], np.r_[np.interp(a, dist, values), values[inside], np.interp(b, dist, values)]
+
+
+def segment(c: Ctx, x0: float, x1: float) -> dict | None:
+    p, u = c.plan, c.units
+    dist, D = p.profile.distance, p.distance_m
+    a, b = sorted((float(x0) * c.unit_m, float(x1) * c.unit_m))
+    a, b = max(a, 0.0), min(b, D)
+    if b - a <= 0:
+        return None
+    d, z = _interp_segment(dist, p.profile.elevation, a, b)
+    dz = np.diff(z)
+    _, g = _interp_segment(dist, p.profile.grade, a, b)
+    _, f = _interp_segment(dist, p.factor, a, b)
+    flat = float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(d)))
+    t0, t1 = (float(np.interp(v, dist, p.elapsed_s)) for v in (a, b))
+    dur = t1 - t0
+    dur_rng = arrive_rng = None
+    if p.elapsed_draws is not None:
+        k = np.array([[np.interp(a, dist, el), np.interp(b, dist, el)] for el in p.elapsed_draws])
+        lo, hi = np.quantile(k[:, 1] - k[:, 0], [(1 - c.settings.level) / 2, (1 + c.settings.level) / 2])
+        dur_rng = dur_range(lo, hi)
+        lo, hi = np.quantile(k[:, 1], [(1 - c.settings.level) / 2, (1 + c.settings.level) / 2])
+        arrive_rng = dur_range(lo, hi)
+    xa, xb = a / c.unit_m, b / c.unit_m
+    loss = -float(np.sum(np.minimum(dz, 0.0)))
+    rows = [
+        ("Stretch", f"{xa:.2f}–{xb:.2f} {c.unit}"),
+        ("Length", fmt.distance(b - a, u)),
+        ("Gain / loss", f"{fmt.elevation(float(np.sum(np.maximum(dz, 0.0))), u)} / {fmt.elevation(loss, u)}"),
+        ("Average grade", f"{(z[-1] - z[0]) / (b - a) * 100:+.1f} %"),
+        ("Steepest", f"{g.max():+.1f} % / {g.min():+.1f} %"),
+        ("Flat-equivalent", fmt.distance(flat, u)),
+        ("Planned time", with_range(fmt.duration(dur), dur_rng)),
+        ("Arrive at end", with_range(fmt.duration(t1), arrive_rng)),
+        ("Average pace", fmt.pace(dur / (b - a), u)),
+        ("Average GAP", fmt.pace(dur / flat, u) if flat > 0 else fmt.MISSING),
+    ]
+    return {
+        "x0": xa,
+        "x1": xb,
+        "rows": [{"label": k, "value": v} for k, v in rows],
+        "technical_range": f"{xa:.2f}-{xb:.2f}",
+    }
+
+
+def notes(c: Ctx, s: PlanSettingsIn) -> dict:
+    p, info = c.plan, c.curve_info
+    sup = support_str(*c.curve.support)
+    beyond = (
+        "it is extended linearly"
+        if c.curve_id in ("strava", "garmin")
+        else (
+            "the polynomial is extrapolated"
+            if c.curve_id == "minetti"
+            else "it follows Strava's curve, scaled to meet it"
+        )
+    )
+    pct = p.outside_support * 100.0
+    if pct == 0:
+        support = f"The whole route lies within the grades {info['name']} covers ({sup})."
+    else:
+        share = "<0.1" if pct < 0.05 else f"{pct:.1f}"
+        support = f"{share} % of the route lies at grades outside {info['name']}'s support ({sup}); there {beyond}."
+    if not info["n_draws"]:
+        unc = f"{info['name']} has no uncertainty information, so the plan has no intervals."
+    else:
+        unc = f"Intervals: {s.level} % over {info['n_draws']} curve draws, {INTERVAL_LABEL}."
+        if 95 not in c.levels:
+            unc += f" 95 % needs at least {round(MIN_TAIL_DRAWS / 0.025)} draws."
+    return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
+
+
+def _plan(request: Request, pid: str, rid: str, s: PlanSettingsIn) -> Ctx:
+    return Ctx(request.app.state.root, pid, rid, s)
+
+
+@router.post("/api/p/{pid}/routes/{rid}/plan")
+def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
+    c = _plan(request, pid, rid, body)
+    p = c.plan
+    prof = p.profile
+    return NumpyJSONResponse({
+        "settings": c.echo,
+        "units": c.units,
+        "dist_unit": c.unit,
+        "ele_unit": c.ele_unit,
+        "curve": curve_out(c.curve_info),
+        "levels": c.levels,
+        "level": body.level,
+        "interval_label": INTERVAL_LABEL if p.n_draws else None,
+        "has_times": bool(np.any(np.isfinite(prof.time_s))),
+        "targets": targets(c, body),
+        "default_target": {"field": "time", "text": hms(p.default_time_s)},
+        "metrics": metrics(c),
+        "notes": notes(c, body),
+        "track": {
+            "lat": prof.lat,
+            "lon": prof.lon,
+            "dist_disp": c.x(prof.distance),
+            "ele_disp": prof.elevation * c.ele_k,
+            "dist_unit": c.unit,
+            "ele_unit": c.ele_unit,
+        },
+        "technical_bands": [[a / c.unit_m, b / c.unit_m] for a, b, _ in p.technical_m],
+        "strips": strips(c, body),
+        "splits": splits(c),
+        "map_colour": map_colour(c, body.colour),
+        "segment": segment(c, *body.range) if body.range else None,
+    })  # fmt: skip
+
+
+@router.get("/api/p/{pid}/routes/{rid}/plan/settings")
+def get_settings(pid: str, rid: str, request: Request):
+    root = request.app.state.root
+    if SAVED not in route_store.list_plans(root, pid, rid):
+        return {"settings": None}
+    return {"settings": PlanSettingsIn(**route_store.load_plan(root, pid, rid, SAVED)).model_dump()}
+
+
+@router.put("/api/p/{pid}/routes/{rid}/plan/settings")
+def put_settings(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    settings = body.model_dump()
+    route_store.save_plan(request.app.state.root, pid, rid, SAVED, settings)
+    return {"settings": settings}
+
+
+def _filename(name: str, ext: str) -> str:
+    return (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip() or "route") + ext
+
+
+def _download(data: bytes, media_type: str, filename: str) -> Response:
+    return Response(data, media_type=media_type,
+                    headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"})  # fmt: skip
+
+
+@router.post("/api/p/{pid}/routes/{rid}/course.fit")
+def course_file(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    c = _plan(request, pid, rid, body)
+    prof = c.plan.profile
+    name = c.route["name"]
+    data = course_fit(name, prof.lat, prof.lon, prof.elevation, prof.distance, c.plan.elapsed_s)
+    return _download(data, "application/vnd.ant.fit", _filename(name, ".fit"))
+
+
+@router.post("/api/p/{pid}/routes/{rid}/plan.gpx")
+def plan_gpx(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    """The route in the planned direction, its points timed by the plan from now."""
+    c = _plan(request, pid, rid, body)
+    prof = c.plan.profile
+    name = c.route["name"]
+    start = float(int(time.time()))
+    track = Track(lat=prof.lat, lon=prof.lon, ele=prof.elevation, time=start + c.plan.elapsed_s, name=name)
+    return _download(write_gpx(track, c.waypoints), "application/gpx+xml", _filename(name + " plan", ".gpx"))

@@ -1,7 +1,477 @@
-// Placeholder for the Plan panel.
+// Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
+// Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
-import { h } from './ui.js';
+import { h, clear, load, save, dialog, messageBox, promptBox } from './ui.js';
+import { chart, VGA } from './chart.js';
+
+const DEFAULTS = {
+  target: null, fatigue_pct: 0, split_pct: 0, units: null, curve: null, bias: 0, technical: '',
+  technical_unit: null, technical_reversed: null, smoothing_m: 30, reverse: false, split_mode: 'distance',
+  level: 68, step_averages: false, overlay: false, colour: 'none',
+};
+
+const STRIPS = [
+  { key: 'grade', label: 'Grade' },
+  { key: 'effort', label: 'Effort' },
+  { key: 'pace', label: 'Pace' },
+  { key: 'elapsed', label: 'Elapsed' },
+  { key: 'vspeed', label: 'Vert. speed' },
+  { key: 'gap', label: 'GAP' },
+];
+
+const TARGETS = [
+  { field: 'time', label: 'Total time', unit: 'h:mm:ss' },
+  { field: 'gap', label: 'Average GAP', unit: '/mi' },
+  { field: 'pace', label: 'Average pace', unit: '/mi' },
+];
+
+let uid = 0;
+const id = (s) => `plan-${s}-${++uid}`;
+
+function check(label, attrs = {}) {
+  const input = h('input', { type: 'checkbox', id: id('cb'), ...attrs });
+  return { input, el: h('div', { class: 'field-row' }, input, h('label', { for: input.id }, label)) };
+}
+
+function labelled(label, input, suffix = null) {
+  input.id = input.id || id('in');
+  return h('div', { class: 'field-row plan-row' }, h('label', { for: input.id, class: 'plan-label' }, label), input, suffix);
+}
 
 export function mount(el, ctx) {
-  el.append(h('div', { class: 'sunken-panel placeholder' }, 'Plan: not built yet.'));
+  let rid = null;
+  let settings = { ...DEFAULTS };
+  let rangeX = null;
+  let last = null;
+  let seq = 0;
+  let curves = [];
+  let shownStrips = load('plan-strips', { pace: true, elapsed: true });
+  const charts = [];
+
+  // ---- controls ----
+  const error = h('div', { class: 'error-text plan-error' });
+
+  const targetIn = {}, targetCi = {}, targetUnit = {};
+  const targetRows = TARGETS.map((t) => {
+    const input = h('input', { type: 'text', size: 8, class: 'plan-target', name: t.field, autocomplete: 'off', spellcheck: false });
+    input.addEventListener('change', () => {
+      settings.target = { field: t.field, text: input.value };
+      run();
+    });
+    targetIn[t.field] = input;
+    targetCi[t.field] = h('span', { class: 'plan-ci' });
+    targetUnit[t.field] = h('span', { class: 'plan-unit' }, t.unit);
+    return h('div', {}, labelled(t.label, input, targetUnit[t.field]), h('div', { class: 'plan-ci-row' }, targetCi[t.field]));
+  });
+  const defaultBtn = h('button', { type: 'button', title: 'Twice world-record pace over the flat-equivalent distance, or the GPX time' }, 'Default');
+  defaultBtn.addEventListener('click', () => {
+    settings.target = null;
+    run();
+  });
+  const driverNote = h('span', { class: 'muted plan-driver' });
+
+  const num = (name, attrs) => {
+    const input = h('input', { type: 'number', name, ...attrs });
+    input.addEventListener('change', () => {
+      const v = Number(input.value);
+      if (input.value === '' || !Number.isFinite(v)) return showError(`Enter a number for ${name.replace('_', ' ')}.`);
+      settings[name] = v;
+      run();
+    });
+    return input;
+  };
+  const fatigue = num('fatigue_pct', { min: 0, max: 50, step: 0.5, class: 'plan-num' });
+  const splitPct = num('split_pct', { min: -50, max: 100, step: 1, class: 'plan-num' });
+
+  const slider = (name, attrs, fmt) => {
+    const input = h('input', { type: 'range', name, ...attrs });
+    const val = h('span', { class: 'plan-slider-val' });
+    const show = () => (val.textContent = fmt(Number(input.value)));
+    input.addEventListener('input', show);
+    input.addEventListener('change', () => {
+      settings[name] = Number(input.value);
+      run();
+    });
+    return { input, val, show };
+  };
+  const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
+  const smooth = slider('smoothing_m', { min: 0, max: 1000, step: 10 }, (v) => `${v} m`);
+
+  const curveSel = h('select', { name: 'curve', class: 'plan-curve' });
+  curveSel.addEventListener('change', () => {
+    settings.curve = curveSel.value;
+    settings.level = 68;
+    run();
+  });
+  const importBtn = h('button', { type: 'button' }, 'Import…');
+  importBtn.addEventListener('click', () => importCurve());
+  const levelName = id('level');
+  const levelIn = {};
+  const levelRow = h('div', { class: 'field-row plan-levels' }, h('span', { class: 'plan-label' }, 'Intervals'),
+    [68, 95].map((lv) => {
+      const r = h('input', { type: 'radio', name: levelName, id: id('lv'), value: String(lv) });
+      r.addEventListener('change', () => {
+        settings.level = lv;
+        run();
+      });
+      levelIn[lv] = r;
+      return [r, h('label', { for: r.id }, `${lv} %`)];
+    }));
+  const supportNote = h('p', { class: 'plan-note' });
+  const uncNote = h('p', { class: 'plan-note' });
+
+  const reverse = check('Reverse route');
+  reverse.input.addEventListener('change', () => {
+    settings.reverse = reverse.input.checked;
+    run();
+  });
+  const technical = h('textarea', { rows: 3, name: 'technical', placeholder: '3.2-4.5 20', spellcheck: false, class: 'plan-technical' });
+  technical.id = id('tech');
+  const techHint = h('div', { class: 'muted plan-hint' });
+  technical.addEventListener('change', () => {
+    settings.technical = technical.value;
+    run();
+  });
+
+  const select = (name, options) => {
+    const s = h('select', { name }, options.map(([v, t]) => h('option', { value: v }, t)));
+    s.addEventListener('change', () => {
+      settings[name] = s.value;
+      run();
+    });
+    return s;
+  };
+  const splitMode = select('split_mode', [['distance', 'Distance only'], ['distance-waypoints', 'Distance + waypoints'], ['waypoints', 'Waypoints only']]);
+  const units = select('units', [['imperial', 'Imperial (mi, ft)'], ['metric', 'Metric (km, m)']]);
+  const colour = select('colour', [['none', 'None'], ['grade', 'Grade'], ['pace', 'Planned pace']]);
+  const colourLegend = h('div', { class: 'plan-legend' });
+
+  const steps = check('Per-unit step averages');
+  steps.input.addEventListener('change', () => {
+    settings.step_averages = steps.input.checked;
+    run();
+  });
+  const overlay = check('Actual pace from the GPX times');
+  overlay.input.addEventListener('change', () => {
+    settings.overlay = overlay.input.checked;
+    run();
+  });
+
+  const stripChecks = STRIPS.map((s) => {
+    const c = check(s.label, { checked: !!shownStrips[s.key] });
+    c.input.addEventListener('change', () => {
+      shownStrips = { ...shownStrips, [s.key]: c.input.checked };
+      save('plan-strips', shownStrips);
+      if (last) renderStrips(last);
+    });
+    return c.el;
+  });
+
+  const segBox = h('fieldset', { class: 'plan-segment', hidden: true });
+
+  const fitBtn = h('button', { type: 'button' }, 'Download course (.fit)');
+  fitBtn.addEventListener('click', () => download('course.fit'));
+  const gpxBtn = h('button', { type: 'button', title: 'The route as planned: its direction, with points timed by the plan' }, 'Download GPX');
+  gpxBtn.addEventListener('click', () => download('plan.gpx'));
+
+  const form = h('div', { class: 'plan-form' },
+    error,
+    h('fieldset', {}, h('legend', {}, 'Target'), targetRows, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
+    h('fieldset', {}, h('legend', {}, 'Effort'),
+      labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
+      labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
+      labelled('Up/down bias', bias.input, bias.val)),
+    h('fieldset', {}, h('legend', {}, 'Grade curve'),
+      h('div', { class: 'field-row plan-row' }, curveSel, importBtn),
+      levelRow, supportNote, uncNote),
+    h('fieldset', {}, h('legend', {}, 'Course'),
+      labelled('Smoothing', smooth.input, smooth.val),
+      reverse.el,
+      h('div', { class: 'field-row-stacked' }, h('label', { for: technical.id }, 'Technical sections'), technical, techHint)),
+    h('fieldset', {}, h('legend', {}, 'Splits and display'),
+      labelled('Splits', splitMode),
+      labelled('Units', units),
+      steps.el, overlay.el,
+      labelled('Colour route', colour), colourLegend,
+      h('div', { class: 'plan-strip-checks' }, h('span', { class: 'plan-label' }, 'Strips'), h('div', {}, stripChecks))),
+    segBox,
+    h('div', { class: 'button-row plan-downloads' }, fitBtn, gpxBtn));
+  const empty = h('div', { class: 'sunken-panel placeholder' }, 'Select or import a route to plan it.');
+  clear(el, empty);
+
+  // Centre outputs live in their own children so other panels can share the containers.
+  const metricsEl = h('div', { class: 'plan-metrics' });
+  const stripsEl = h('div', { class: 'plan-strips' });
+  const splitsEl = h('div', { class: 'plan-splits' });
+
+  // ---- server round trips ----
+  function showError(msg) {
+    error.textContent = msg || '';
+  }
+
+  // Resolves to true when the plan was drawn.
+  async function run() {
+    if (!rid) return false;
+    const my = ++seq;
+    const body = { ...settings, range: rangeX };
+    let res;
+    el.classList.add('busy');
+    try {
+      res = await ctx.api.post(ctx.p(`/routes/${rid}/plan`), body, { quiet: true });
+    } catch (e) {
+      if (my === seq) {
+        if (el.firstChild !== form) clear(el, form);
+        // Back to the last good settings, so the rejected value is not sent again with the next change; the
+        // technical-sections text stays as typed so it can be corrected.
+        const typed = technical.value;
+        if (last) settings = { ...last.settings };
+        fillForm();
+        technical.value = typed;
+        showError(e.message);
+      }
+      return false;
+    } finally {
+      if (my === seq) el.classList.remove('busy');
+    }
+    if (my !== seq) return false; // superseded by a newer request
+    showError('');
+    last = res;
+    settings = { ...res.settings };
+    if (res.settings.technical !== body.technical) technical.value = res.settings.technical;
+    render(res);
+    ctx.api.put(ctx.p(`/routes/${rid}/plan/settings`), res.settings, { quiet: true }).catch(() => {});
+    return true;
+  }
+
+  async function download(kind) {
+    if (!rid) return;
+    let r;
+    try {
+      r = await fetch(ctx.api.url(ctx.p(`/routes/${rid}/${kind}`)), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
+      });
+    } catch {
+      return messageBox("Cannot reach the Mike's App server.", { title: 'Download', icon: 'error' });
+    }
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      return messageBox(j.error || `${r.status} ${r.statusText}`, { title: 'Download', icon: 'error' });
+    }
+    const m = /filename\*=utf-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '');
+    const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : kind });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  async function loadCurves(selectId) {
+    const r = await ctx.api.get(ctx.p('/curves'), { quiet: true });
+    curves = r.curves;
+    clear(curveSel, curves.map((c) => h('option', { value: c.id, title: `${c.support_str}${c.n_draws ? `, ${c.n_draws} draws` : ''}` },
+      c.kind === 'builtin' ? c.name : `${c.name}${c.n_draws ? ` (${c.n_draws} draws)` : ''}`)));
+    if (selectId) curveSel.value = selectId;
+  }
+  const curvesReady = loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
+
+  async function importCurve() {
+    const file = h('input', { type: 'file', name: 'file', accept: '.dat,.txt,.csv,.tsv,text/plain' });
+    const name = h('input', { type: 'text', name: 'name', placeholder: 'from the file', class: 'wide' });
+    const surface = h('select', { name: 'surface' }, h('option', { value: '' }, '(either)'), h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
+    const err = h('div', { class: 'error-text' });
+    const d = dialog({
+      title: 'Import grade curve',
+      width: 400,
+      body: [
+        h('p', {}, 'A table of grade (%) and factor columns: a plain two-column table, an older personal table, or a curve saved by this app.'),
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Table file'), file),
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name (optional)'), name),
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Surface'), surface),
+        err,
+      ],
+      buttons: [{ label: 'Import', value: true, default: true }, { label: 'Cancel', value: false }],
+      onButton: async (v) => {
+        if (!v) return true;
+        if (!file.files[0]) {
+          err.textContent = 'Choose a table file first.';
+          return false;
+        }
+        try {
+          const c = await ctx.api.upload(ctx.p('/curves'), { file: file.files[0], name: name.value.trim() || null, surface: surface.value || null }, { quiet: true });
+          await loadCurves(c.id);
+          settings.curve = c.id;
+          settings.level = 68;
+          ctx.status(`Imported grade curve ${c.name}`);
+          run();
+          return true;
+        } catch (e) {
+          err.textContent = e.message;
+          return false;
+        }
+      },
+    });
+    await d.result;
+  }
+
+  // ---- drawing ----
+  function fillForm() {
+    const s = settings;
+    for (const t of TARGETS) {
+      const tt = last?.targets?.[t.field];
+      if (document.activeElement !== targetIn[t.field] || !tt) targetIn[t.field].value = tt ? tt.text : '';
+      targetCi[t.field].textContent = tt?.interval ? `(${tt.interval})` : '';
+      targetIn[t.field].classList.toggle('driver', last?.targets?.driver === t.field);
+    }
+    fatigue.value = String(s.fatigue_pct);
+    splitPct.value = String(s.split_pct);
+    bias.input.value = String(s.bias);
+    bias.show();
+    smooth.input.value = String(s.smoothing_m);
+    smooth.show();
+    if (s.curve && [...curveSel.options].some((o) => o.value === s.curve)) curveSel.value = s.curve;
+    reverse.input.checked = !!s.reverse;
+    technical.value = s.technical || '';
+    splitMode.value = s.split_mode;
+    units.value = s.units || last?.units || ctx.units;
+    colour.value = s.colour;
+    steps.input.checked = !!s.step_averages;
+    overlay.input.checked = !!s.overlay;
+  }
+
+  function render(res) {
+    if (el.firstChild !== form) clear(el, form);
+    fillForm();
+    const u = res.dist_unit;
+    targetUnit.gap.textContent = `/${u}`;
+    targetUnit.pace.textContent = `/${u}`;
+    const t = res.targets;
+    driverNote.textContent = t.is_default ? 'default target' : `set from ${TARGETS.find((x) => x.field === t.driver).label.toLowerCase()}`;
+    techHint.textContent = `One per line: start-end % extra effort, in ${u} along the route as shown.`;
+
+    for (const lv of [68, 95]) {
+      levelIn[lv].disabled = !res.levels.includes(lv);
+      levelIn[lv].checked = res.levels.length > 0 && res.level === lv;
+    }
+    levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 curve draws' : 'This curve has no draws';
+    supportNote.textContent = res.notes.support;
+    uncNote.textContent = res.notes.uncertainty;
+    overlay.input.disabled = !res.has_times;
+    overlay.el.title = res.has_times ? '' : 'This route has no timestamps';
+
+    clear(colourLegend, res.map_colour ? res.map_colour.legend.map((l) =>
+      h('span', { class: 'plan-swatch' }, h('i', { style: { background: l.color } }), l.label)) : null);
+
+    ctx.showTrack?.(res.track, res.map_colour);
+    renderMetrics(res);
+    renderStrips(res);
+    renderSplits(res);
+    renderSegment(res);
+  }
+
+  function renderMetrics(res) {
+    clear(metricsEl, res.metrics.map((m) =>
+      h('div', { class: 'plan-metric', 'data-key': m.key }, h('span', { class: 'plan-metric-label' }, m.label), h('span', { class: 'plan-metric-value' }, m.str))));
+    if (!ctx.slots.metrics.contains(metricsEl)) ctx.slots.metrics.append(metricsEl);
+  }
+
+  function renderStrips(res) {
+    while (charts.length) charts.pop().destroy();
+    const height = ctx.phone ? 72 : 90;
+    const nodes = [];
+    for (const s of res.strips) {
+      if (!shownStrips[s.key]) continue;
+      const series = s.series.map((ser, i) => ({ label: ser.label, color: i ? VGA.red : VGA.navy, step: ser.step ? 'after' : false, spanGaps: true }));
+      const data = [s.x, ...s.series.map((ser) => ser.y)];
+      const bands = [];
+      if (s.band) {
+        series.push({ label: 'low', line: false, spanGaps: true }, { label: 'high', line: false, spanGaps: true });
+        data.push(s.band.lo, s.band.hi);
+        bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy });
+      }
+      const legend = [
+        s.series.length > 1 ? s.series.map((ser, i) => h('span', { class: 'plan-key' }, h('i', { style: { background: i ? VGA.red : VGA.navy } }), ser.label)) : null,
+        s.band ? h('span', { class: 'plan-key band' }, h('i', { class: `stipple-${s.band.level}` }), s.band.label) : null,
+      ];
+      const plot = h('div', { class: 'plan-strip-plot' });
+      nodes.push(h('div', { class: 'strip', 'data-strip': s.key }, h('div', { class: 'strip-head' }, h('span', {}, s.label), h('span', { class: 'plan-keys' }, legend)), plot));
+      charts.push({ plot, opts: { group: ctx.chartGroup, height, series, bands, y: s.y, data } });
+    }
+    clear(stripsEl, nodes);
+    if (!ctx.slots.strips.contains(stripsEl)) ctx.slots.strips.append(stripsEl);
+    // uPlot measures its container, so build the charts once they are in the document.
+    for (let i = 0; i < charts.length; i++) charts[i] = chart(charts[i].plot, charts[i].opts);
+  }
+
+  function renderSplits(res) {
+    const sp = res.splits;
+    const cols = sp.columns;
+    const body = h('tbody', {}, sp.rows.map((r) => {
+      const tr = h('tr', { class: r.kind === 'distance' ? null : 'waypoint', title: 'Show on the profile and map' },
+        cols.map((c) => h('td', { class: c.align === 'right' ? 'num' : null }, r[c.key])));
+      tr.addEventListener('click', () => ctx.cursorTo?.(r.x));
+      return tr;
+    }));
+    clear(splitsEl,
+      h('div', { class: 'plan-splits-head' }, h('b', {}, sp.title), res.interval_label ? h('span', { class: 'muted' }, ` Intervals ${res.level} %, ${res.interval_label}`) : null),
+      h('div', { class: 'sunken-panel plan-splits-table' },
+        h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.align === 'right' ? 'num' : null }, c.title)))), body)));
+    if (!ctx.slots.splits.contains(splitsEl)) ctx.slots.splits.append(splitsEl);
+  }
+
+  function renderSegment(res) {
+    const seg = res.segment;
+    segBox.hidden = !seg;
+    if (!seg) return;
+    const add = h('button', { type: 'button' }, 'Add as technical section');
+    add.addEventListener('click', async () => {
+      const pct = await promptBox(`Extra effort (%) on ${seg.technical_range} ${res.dist_unit}:`, { title: 'Technical section', value: '20' });
+      if (pct == null) return;
+      const text = technical.value.trimEnd();
+      technical.value = (text ? text + '\n' : '') + `${seg.technical_range} ${pct}`;
+      settings.technical = technical.value;
+      run();
+    });
+    clear(segBox, h('legend', {}, 'Selection'),
+      h('table', { class: 'kv' }, h('tbody', {}, seg.rows.map((r) => h('tr', {}, h('th', {}, r.label), h('td', {}, r.value))))),
+      h('div', { class: 'button-row' }, add));
+  }
+
+  function clearOutputs() {
+    last = null;
+    while (charts.length) charts.pop().destroy();
+    metricsEl.remove();
+    stripsEl.remove();
+    splitsEl.remove();
+    clear(el, empty);
+  }
+
+  // ---- events ----
+  ctx.bus.on('route-selected', async (det) => {
+    seq++;
+    rid = det ? det.id : null;
+    rangeX = null;
+    last = null;
+    showError('');
+    if (!rid) return clearOutputs();
+    const want = rid;
+    let saved = null;
+    try {
+      saved = (await ctx.api.get(ctx.p(`/routes/${rid}/plan/settings`), { quiet: true })).settings;
+    } catch {
+      /* no saved settings: start from the defaults */
+    }
+    await curvesReady;
+    if (want !== rid) return;
+    settings = { ...DEFAULTS, ...(saved || {}) };
+    // Saved settings can go stale (a deleted curve): fall back to the defaults rather than show nothing.
+    if (!(await run()) && saved && want === rid && !last) {
+      const why = error.textContent;
+      settings = { ...DEFAULTS };
+      if (await run()) showError(`The saved settings were not usable (${why}); showing the defaults.`);
+    }
+  });
+  ctx.bus.on('range-selected', (r) => {
+    rangeX = r ? [r.x0, r.x1] : null;
+    if (rid && last) run();
+  });
 }

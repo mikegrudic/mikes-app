@@ -166,17 +166,24 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .waypoint-label { background: #ffffe1; border: 1px solid #000; padding: 0 3px; white-space: nowrap; font: 11px var(--font); }
 
 /* ---- routes workspace ---- */
-.routes { height: 100%; display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; gap: 6px; }
+.routes { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 6px; }
+.side-col { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.side-col .list-pane { flex: none; }
+.side-col .route-list { flex: none; height: 142px; } /* about seven rows; scrolls beyond */
+.side-col .side-tabs { flex: 1; }
 .pane, .centre { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+/* map and the scrolling region below the profile share the height evenly */
+.routes:not(.phone) .centre { display: grid; grid-template-rows: minmax(200px, 3fr) auto auto minmax(0, 2fr); }
+.centre-lower { min-height: 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .route-list { flex: 1; min-height: 0; display: flex; }
-#route-map { flex: 1 1 auto; min-height: 220px; }
+#route-map { min-height: 200px; }
 .metrics-row { flex: none; display: flex; flex-wrap: wrap; gap: 4px; }
 .strip { flex: none; display: flex; flex-direction: column; }
 .strip-head { display: flex; justify-content: space-between; gap: 8px; padding: 0 2px 1px; }
 .readout { font-variant-numeric: tabular-nums; white-space: pre; }
 .profile-plot { height: 140px; }
 .strips { flex: none; display: flex; flex-direction: column; gap: 4px; }
-.splits { flex: 0 1 auto; max-height: 30%; min-height: 0; overflow: auto; }
+.splits { flex: none; min-height: 0; }
 .metrics-row:empty, .strips:empty, .splits:empty { display: none; }
 .side-tabs { min-height: 0; min-width: 0; }
 .side-tabs .tab-panel, .phone-tabs .tab-panel { overflow: auto; }
@@ -201,10 +208,11 @@ body.phone .modal-layer .dialog { width: 100% !important; max-width: none; max-h
 body.phone .dialog-body { flex: 1; }
 body.phone .tabs > .tab-body { padding: 4px; }
 body.phone .layer-picker { width: 240px; }
-.routes.phone { display: flex; flex-direction: column; gap: 4px; }
-.routes.phone .centre { flex: none; }
-.routes.phone #route-map { flex: none; height: 38vh; min-height: 200px; }
+.routes.phone { display: flex; flex-direction: column; }
+.routes.phone .centre { flex: 1; }
+.routes.phone .centre-lower { flex: 1; }
+.routes.phone #route-map { flex: none; height: 40vh; min-height: 200px; }
 .routes.phone .profile-plot { height: 110px; }
-.routes.phone .phone-tabs { flex: 1; min-height: 180px; }
+.routes.phone .phone-tabs { flex: 1 0 auto; min-height: 100%; }
 .routes.phone .list-pane { min-height: 220px; height: 60%; }
 .routes.phone .route-info { margin-top: 8px; }

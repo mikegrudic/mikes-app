@@ -1,0 +1,395 @@
+"""The plan endpoint against core.pacing.plan on Escarpment_Race.gpx, intervals, saved settings, exports."""
+
+import datetime
+import io
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from mikes_app.core import pacing
+from mikes_app.core.curves import GradeCurve
+from mikes_app.core.gpx import read_gpx
+from mikes_app.server import fmt
+from mikes_app.server.app import create_app
+from mikes_app.store import curves as curve_store
+from mikes_app.store import routes as route_store
+from mikes_app.store.profiles import create_profile
+
+DATA = Path(__file__).parent.parent / "data"
+ESC = DATA / "Escarpment_Race.gpx"
+TIMED = DATA / "gpx_timed_outback.gpx"
+MI = pacing.UNIT_M["mi"]
+KM = pacing.UNIT_M["km"]
+RANGE = re.compile(r"^\S+( /\S+)? \((\S+)–(\S+)\)$")
+
+
+@pytest.fixture
+def client(tmp_path):
+    create_profile(tmp_path, "Me", pid="me")
+    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    with TestClient(create_app(tmp_path)) as c:
+        c.root = tmp_path
+        yield c
+
+
+def add(client, path=ESC, pid="me"):
+    return client.post(f"/api/p/{pid}/routes", files={"file": (path.name, path.read_bytes())}).json()["id"]
+
+
+def plan_of(client, rid, pid="me", status=200, **body):
+    r = client.post(f"/api/p/{pid}/routes/{rid}/plan", json=body)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def core(path=ESC, curve="strava", **kw):
+    track, wps = read_gpx(path)
+    return pacing.plan(
+        track, curve if isinstance(curve, GradeCurve) else GradeCurve.load(curve), pacing.PlanSettings(**kw), wps
+    )
+
+
+def wobbly(k):
+    """Draws that tilt the curve, so climbs and descents trade time between draws."""
+    g = np.arange(-20.0, 21.0)
+    f = 1.0 + 0.035 * g + 0.0015 * g**2
+    rng = np.random.default_rng(3)
+    draws = f * (1.0 + np.outer(rng.normal(0, 0.03, k), g / 20.0) + rng.normal(0, 0.01, (k, 1)))
+    return GradeCurve(grade=g, f=f, draws=draws)
+
+
+def stored(client, k, pid="me"):
+    return curve_store.add_curve(client.root, pid, wobbly(k), f"wobbly {k}", "fitted", "trail")["id"]
+
+
+def by_key(rows):
+    return {m["key"]: m for m in rows}
+
+
+def arr(x):
+    return np.array([np.nan if v is None else v for v in x], dtype=float)
+
+
+@pytest.mark.parametrize("pid,units,unit,unit_m", [("me", "imperial", "mi", MI), ("robin", "metric", "km", KM)])
+def test_matches_core(client, pid, units, unit, unit_m):
+    rid = add(client, pid=pid)
+    j = plan_of(client, rid, pid, target={"field": "time", "text": "6:00:00"}, fatigue_pct=4, bias=0.01,
+                technical="3-4 20", split_mode="distance-waypoints", smoothing_m=50)  # fmt: skip
+    p = core(target=("time", 21600.0), fatigue_per_h=0.04, bias=0.01, split_unit=unit, smoothing_m=50.0,
+             technical=((3 * unit_m, 4 * unit_m, 0.2),), split_mode="distance-waypoints")  # fmt: skip
+    assert (j["units"], j["dist_unit"], j["ele_unit"]) == (units, unit, "ft" if units == "imperial" else "m")
+
+    m = by_key(j["metrics"])
+    for key, attr in (("distance", "distance_m"), ("flat", "flat_m"), ("gain", "gain_m"), ("time", "time_s"),
+                      ("pace", "avg_pace_s_per_m"), ("gap", "avg_gap_s_per_m"), ("initial_gap", "initial_gap_s_per_m"),
+                      ("final_gap", "final_gap_s_per_m")):  # fmt: skip
+        assert m[key]["value"] == getattr(p, attr), key
+    assert m["distance"]["str"] == fmt.distance(p.distance_m, units) and m["distance"]["str"].endswith(unit)
+    assert m["gain"]["str"] == fmt.elevation(p.gain_m, units)
+    assert m["time"]["str"] == "6:00:00"
+    assert m["gap"]["str"] == fmt.pace(p.avg_gap_s_per_m, units) and m["gap"]["str"].endswith("/" + unit)
+    assert m["final_gap"]["str"] == fmt.pace(p.final_gap_s_per_m, units) != m["initial_gap"]["str"]
+    assert m["grades"]["str"] == f"{p.grade_min:+.1f} / {p.grade_max:+.1f} %"
+
+    t = j["targets"]
+    assert t["driver"] == "time" and not t["is_default"]
+    assert (t["time"]["text"], t["gap"]["text"], t["pace"]["text"]) == (
+        "6:00:00",
+        fmt.pace(p.avg_gap_s_per_m, units).split()[0],
+        fmt.pace(p.avg_pace_s_per_m, units).split()[0],
+    )
+    assert all(t[k]["interval"] is None for k in ("time", "gap", "pace"))
+
+    tr = j["track"]
+    np.testing.assert_array_equal(tr["lat"], p.profile.lat)
+    np.testing.assert_array_equal(tr["dist_disp"], p.profile.distance / unit_m)
+    ele_k = 1 / fmt.M_PER_FT if units == "imperial" else 1.0
+    np.testing.assert_array_equal(tr["ele_disp"], p.profile.elevation * ele_k)
+
+    strips = {s["key"]: s for s in j["strips"]}
+    assert list(strips) == ["grade", "effort", "pace", "elapsed", "vspeed", "gap"]
+    for key, series in (("grade", p.profile.grade), ("effort", p.factor), ("elapsed", p.elapsed_s / 3600),
+                        ("pace", p.pace_s_per_m * (unit_m / 60)), ("gap", p.gap_pace_s_per_m * (unit_m / 60)),
+                        ("vspeed", p.vspeed_m_per_s * (3600 * ele_k))):  # fmt: skip
+        np.testing.assert_array_equal(strips[key]["x"], p.profile.distance / unit_m)
+        np.testing.assert_array_equal(arr(strips[key]["series"][0]["y"]), series)
+        assert strips[key]["band"] is None and len(strips[key]["series"]) == 1
+    assert strips["pace"]["y"]["log"] and strips["pace"]["y"]["invert"] and len(strips["pace"]["y"]["ticks"]) >= 2
+
+    rows = j["splits"]["rows"]
+    assert j["splits"]["title"] == ("Mile splits" if unit == "mi" else "Kilometer splits")
+    assert [r["kind"] for r in rows] == [s.kind for s in p.splits]
+    for r, s in zip(rows, p.splits):
+        assert r["x"] == s.distance_m / unit_m
+        assert r["cumulative"] == fmt.duration(s.elapsed_s)
+        if s.kind == "passing":
+            assert r["label"].startswith(s.name) and r["split"] == r["gain"] == "—"
+        else:
+            assert r["split"] == fmt.duration(s.duration_s)
+            assert r["gain"] == f"{round(s.gain_m * ele_k):,}"
+            assert r["pace"] == fmt.pace(s.pace_s_per_m, units).split()[0]
+    assert rows[0]["label"] == "1" and rows[-1]["label"] == f"{p.distance_m / unit_m:.2f}"
+    assert j["technical_bands"] == [[3.0, 4.0]]
+    assert "Strava has no uncertainty information" in j["notes"]["uncertainty"]
+    assert j["notes"]["support"].startswith(f"{p.outside_support * 100:.1f} % of the route")
+    assert j["levels"] == [] and j["interval_label"] is None
+
+
+@pytest.mark.parametrize("field,text", [("time", "5:10:20"), ("gap", "15:30"), ("pace", "19:45")])
+def test_each_target_drives(client, field, text):
+    rid = add(client)
+    j = plan_of(client, rid, target={"field": field, "text": text}, fatigue_pct=3)
+    if field == "time":
+        value = 5 * 3600 + 10 * 60 + 20
+    else:
+        mm, ss = text.split(":")
+        value = (int(mm) * 60 + int(ss)) / MI
+    p = core(target=(field, value), fatigue_per_h=0.03)
+    t = j["targets"]
+    assert t["driver"] == field and t[field]["text"] == text
+    assert (
+        t["time"]["text"] == f"{round(p.time_s) // 3600}:{round(p.time_s) % 3600 // 60:02d}:{round(p.time_s) % 60:02d}"
+    )
+    assert t["gap"]["text"] == fmt.pace(p.avg_gap_s_per_m, "imperial").split()[0]
+    assert t["pace"]["text"] == fmt.pace(p.avg_pace_s_per_m, "imperial").split()[0]
+    assert by_key(j["metrics"])["time"]["value"] == p.time_s
+    np.testing.assert_array_equal(arr(j["strips"][3]["series"][0]["y"]), p.elapsed_s / 3600)
+
+
+def test_default_target(client):
+    rid = add(client)
+    j = plan_of(client, rid)
+    p = core()
+    assert j["targets"]["driver"] == "time" and j["targets"]["is_default"]
+    assert j["default_target"] == {"field": "time", "text": j["targets"]["time"]["text"]}
+    assert by_key(j["metrics"])["time"]["value"] == p.default_time_s == p.time_s
+
+
+def test_bad_targets(client):
+    rid = add(client)
+    for field, text, msg in (
+        ("time", "6:00", "h:mm:ss"),
+        ("gap", "9:75", "m:ss per mi"),
+        ("pace", "0:00", "more than zero"),
+    ):
+        r = client.post(f"/api/p/me/routes/{rid}/plan", json={"target": {"field": field, "text": text}})
+        assert r.status_code == 400 and msg in r.json()["error"], r.text
+    r = client.post(f"/api/p/me/routes/{rid}/plan", json={"technical": "4-3 10"})
+    assert r.status_code == 400 and "end must be after start" in r.json()["error"]
+    assert client.post("/api/p/me/routes/nope/plan", json={}).status_code == 404
+    assert client.post(f"/api/p/me/routes/{rid}/plan", json={"curve": "nope"}).status_code == 404
+
+
+def test_intervals_fixed_time(client):
+    rid, cid = add(client), stored(client, 200)
+    j = plan_of(client, rid, curve=cid, target={"field": "time", "text": "6:00:00"}, split_mode="distance-waypoints")
+    assert j["levels"] == [68, 95] and j["level"] == 68 and j["interval_label"] == "grade-model uncertainty only"
+    assert "68 % over 200 curve draws, grade-model uncertainty only" in j["notes"]["uncertainty"]
+    t = j["targets"]
+    assert t["time"]["interval"] is None and t["pace"]["interval"] is None  # fixed by the target
+    assert re.fullmatch(r"\d+:\d\d–\d+:\d\d", t["gap"]["interval"])  # the average GAP that 6:00:00 requires
+    el = next(s for s in j["strips"] if s["key"] == "elapsed")
+    lo, hi = arr(el["band"]["lo"]), arr(el["band"]["hi"])
+    assert el["band"]["level"] == 68 and "grade-model uncertainty only" in el["band"]["label"]
+    assert lo[0] == hi[0] == 0.0 and lo[-1] == pytest.approx(hi[-1], abs=1e-9)  # bounds meet at the finish
+    assert np.max(hi - lo) > 0.01
+    rows = [r for r in j["splits"]["rows"] if r["kind"] == "distance"]
+    assert "(" not in rows[-1]["cumulative"]
+    assert sum(bool(RANGE.match(r["cumulative"])) for r in rows) >= len(rows) // 2
+    assert any(RANGE.match(r["split"]) for r in rows)
+    assert "(" in by_key(j["metrics"])["gap"]["str"] and "(" not in by_key(j["metrics"])["time"]["str"]
+
+    # The same numbers as core at the 68 % level.
+    p = core(curve=wobbly(200), target=("time", 21600.0), split_mode="distance-waypoints")
+    np.testing.assert_array_equal(lo, p.elapsed_lo / 3600)
+    s = next(sp for sp in p.splits if sp.kind == "distance" and sp.distance_m > 5 * MI)
+    row = next(r for r in rows if r["x"] == s.distance_m / MI)
+    assert row["cumulative"] == fmt.duration_interval(s.elapsed_s, s.elapsed_lo, s.elapsed_hi)
+
+    j95 = plan_of(client, rid, curve=cid, target={"field": "time", "text": "6:00:00"}, level=95)
+    el95 = next(s for s in j95["strips"] if s["key"] == "elapsed")
+    assert el95["band"]["level"] == 95 and np.all(arr(el95["band"]["hi"]) >= hi - 1e-12)
+
+
+def test_intervals_fixed_gap(client):
+    rid, cid = add(client), stored(client, 200)
+    j = plan_of(client, rid, curve=cid, target={"field": "gap", "text": "15:00"})
+    t = j["targets"]
+    assert t["gap"]["interval"] is None
+    assert re.fullmatch(r"\d+:\d\d–\d+:\d\d", t["time"]["interval"]) and t["pace"]["interval"]
+    finish = j["splits"]["rows"][-1]
+    assert RANGE.match(finish["cumulative"])  # the finish time has an interval
+    p = core(curve=wobbly(200), target=("gap", 900 / MI))
+    assert finish["cumulative"] == fmt.duration_interval(p.time_s, *p.time_ci)
+    assert by_key(j["metrics"])["time"]["str"] == fmt.duration_interval(p.time_s, *p.time_ci)
+    el = next(s for s in j["strips"] if s["key"] == "elapsed")
+    w = arr(el["band"]["hi"]) - arr(el["band"]["lo"])
+    assert w[0] == 0 and w[len(w) // 2] < w[-1]
+
+
+def test_no_draws_no_intervals(client):
+    rid = add(client)
+    j = plan_of(client, rid, curve="minetti", target={"field": "gap", "text": "15:00"})
+    assert all(j["targets"][k]["interval"] is None for k in ("time", "gap", "pace"))
+    assert next(s for s in j["strips"] if s["key"] == "elapsed")["band"] is None
+    assert not any("(" in r["cumulative"] or "(" in r["split"] for r in j["splits"]["rows"])
+    assert "Minetti 2002 has no uncertainty information" in j["notes"]["uncertainty"]
+
+
+def test_95_refused_with_30_draws(client):
+    rid, cid = add(client), stored(client, 30)
+    j = plan_of(client, rid, curve=cid)
+    assert j["levels"] == [68] and "95 % needs at least 200 draws" in j["notes"]["uncertainty"]
+    r = client.post(f"/api/p/me/routes/{rid}/plan", json={"curve": cid, "level": 95})
+    assert r.status_code == 400
+    assert "95 % intervals need at least 200 curve draws" in r.json()["error"] and "has 30" in r.json()["error"]
+
+
+def test_technical_sections_and_reverse(client):
+    rid = add(client)
+    D = route_store.get_route(client.root, "me", rid)["distance_m"]
+    base = {"target": {"field": "time", "text": "6:00:00"}}
+    fwd = plan_of(client, rid, technical="3-4.5 25", **base)
+    p = core(target=("time", 21600.0), technical=((3 * MI, 4.5 * MI, 0.25),))
+    assert by_key(fwd["metrics"])["flat"]["value"] == p.flat_m
+    assert fwd["settings"]["technical"] == "3-4.5 25"  # as typed when nothing moved it
+
+    # Reversing: the sections stay on the same terrain and the text is rewritten for the new direction.
+    rev = plan_of(
+        client, rid, technical="3-4.5 25", technical_unit="mi", technical_reversed=False, reverse=True, **base
+    )
+    pr = core(target=("time", 21600.0), technical=((3 * MI, 4.5 * MI, 0.25),), reverse=True)
+    assert by_key(rev["metrics"])["flat"]["value"] == pytest.approx(pr.flat_m, rel=1e-12)
+    a, b = (D - 4.5 * MI) / MI, (D - 3 * MI) / MI
+    assert rev["settings"]["technical"] == f"{a:.2f}-{b:.2f} 25" and rev["settings"]["technical_reversed"] is True
+    assert rev["technical_bands"][0] == pytest.approx([a, b], abs=1e-9)
+    np.testing.assert_array_equal(rev["track"]["lat"], pr.profile.lat)
+    assert rev["has_times"] is False
+
+    # Units: the text follows a change of units.
+    km = plan_of(
+        client, rid, technical="3-4.5 25", technical_unit="mi", technical_reversed=False, units="metric", **base
+    )
+    assert km["settings"]["technical"] == f"{3 * MI / 1000:.2f}-{4.5 * MI / 1000:.2f} 25"
+    assert km["dist_unit"] == "km" and by_key(km["metrics"])["distance"]["str"].endswith(" km")
+
+
+def test_split_modes(client):
+    rid = add(client)
+    names = [w.name for w in read_gpx(ESC)[1]]
+    for mode in ("distance", "distance-waypoints", "waypoints"):
+        j = plan_of(client, rid, split_mode=mode, target={"field": "time", "text": "6:00:00"})
+        p = core(split_mode=mode, target=("time", 21600.0))
+        rows = j["splits"]["rows"]
+        assert [r["kind"] for r in rows] == [s.kind for s in p.splits], mode
+        if mode == "waypoints":
+            assert j["splits"]["title"] == "Waypoint splits" and j["splits"]["columns"][0]["title"] == "Waypoint"
+            assert any(r["label"].split(" (")[0] in names for r in rows)
+        elif mode == "distance":
+            assert all(r["kind"] == "distance" for r in rows)
+
+
+def test_steps_and_overlay(client):
+    rid = add(client, TIMED)
+    j = plan_of(client, rid, step_averages=True, overlay=True, target={"field": "time", "text": "1:00:00"})
+    p = core(TIMED, target=("time", 3600.0))
+    assert j["has_times"]
+    s = {x["key"]: x for x in j["strips"]}
+    np.testing.assert_array_equal(s["pace"]["x"], p.steps.edges_m / MI)
+    np.testing.assert_array_equal(
+        arr(s["pace"]["series"][0]["y"]), np.r_[p.steps.pace_s_per_m, p.steps.pace_s_per_m[-1]] * (MI / 60)
+    )
+    assert s["pace"]["series"][0]["step"] and s["pace"]["series"][1]["label"] == "Actual (GPX)"
+    np.testing.assert_array_equal(
+        arr(s["vspeed"]["series"][1]["y"])[:-1], p.overlay.step_vspeed_m_per_s * (3600 / fmt.M_PER_FT)
+    )
+    # Per point: the plan and the GPX's own times on one x grid.
+    j = plan_of(client, rid, overlay=True, target={"field": "time", "text": "1:00:00"})
+    el = next(x for x in j["strips"] if x["key"] == "elapsed")
+    x, plan_y, actual = np.array(el["x"]), arr(el["series"][0]["y"]), arr(el["series"][1]["y"])
+    keep = np.isfinite(plan_y)
+    np.testing.assert_array_equal(x[keep], p.profile.distance / MI)
+    np.testing.assert_array_equal(actual[np.isfinite(actual)], p.overlay.time_s / 3600)
+    assert np.all(np.diff(x) > 0)
+    assert len(next(x for x in j["strips"] if x["key"] == "pace")["series"]) == 2
+
+
+def test_segment_and_colours(client):
+    rid = add(client)
+    j = plan_of(client, rid, range=[4.5, 3.0], colour="grade", target={"field": "time", "text": "6:00:00"})
+    seg = j["segment"]
+    assert seg["technical_range"] == "3.00-4.50" and seg["x0"] == 3.0
+    rows = {r["label"]: r["value"] for r in seg["rows"]}
+    p = core(target=("time", 21600.0))
+    t0, t1 = np.interp([3 * MI, 4.5 * MI], p.profile.distance, p.elapsed_s)
+    assert rows["Stretch"] == "3.00–4.50 mi" and rows["Planned time"] == fmt.duration(t1 - t0)
+    assert rows["Arrive at end"] == fmt.duration(t1)
+    mc = j["map_colour"]
+    assert len(mc["scalar"]) == len(p.profile.grade) and mc["stops"][0] == [-20, "#000080"]
+    pace = plan_of(client, rid, colour="pace")["map_colour"]
+    v = [s[0] for s in pace["stops"]]
+    assert v == sorted(v) and len(pace["legend"]) == len(v) and pace["legend"][0]["label"].count(":") == 1
+    assert plan_of(client, rid)["map_colour"] is None and plan_of(client, rid)["segment"] is None
+    cid = stored(client, 200)
+    seg = plan_of(client, rid, curve=cid, range=[3, 4.5], target={"field": "gap", "text": "15:00"})["segment"]
+    assert RANGE.match({r["label"]: r["value"] for r in seg["rows"]}["Arrive at end"])
+
+
+def test_saved_settings(client):
+    rid = add(client)
+    url = f"/api/p/me/routes/{rid}/plan/settings"
+    assert client.get(url).json() == {"settings": None}
+    j = plan_of(client, rid, target={"field": "gap", "text": "15:00"}, fatigue_pct=2, technical="1-2 10", reverse=True,
+                technical_reversed=False, split_mode="waypoints", colour="pace")  # fmt: skip
+    saved = client.put(url, json=j["settings"]).json()["settings"]
+    assert client.get(url).json()["settings"] == saved == j["settings"]
+    assert saved["target"] == {"field": "gap", "text": "15:00"} and saved["technical_reversed"] is True
+    again = plan_of(client, rid, **saved)
+    assert again["metrics"] == j["metrics"] and again["settings"] == saved
+    assert client.put(url, json={"level": 50}).status_code == 422
+    assert client.get(f"/api/p/robin/routes/{rid}/plan/settings").status_code == 404
+
+
+@pytest.mark.filterwarnings("ignore:datetime.datetime.utcfromtimestamp:DeprecationWarning")
+def test_course_file(client):
+    fitparse = pytest.importorskip("fitparse")
+    rid = add(client)
+    body = {"target": {"field": "gap", "text": "14:30"}, "reverse": True}
+    r = client.post(f"/api/p/me/routes/{rid}/course.fit", json=body)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/vnd.ant.fit"
+    assert "Escarpment" in r.headers["content-disposition"] and ".fit" in r.headers["content-disposition"]
+    fit = fitparse.FitFile(io.BytesIO(r.content), check_crc=True)
+    rec = [m.get_values() for m in fit.get_messages("record")]
+    total = by_key(plan_of(client, rid, **body)["metrics"])["time"]["value"]
+    assert (rec[-1]["timestamp"] - rec[0]["timestamp"]).total_seconds() == round(total)
+    p = core(target=("gap", 870 / MI), reverse=True)
+    assert total == p.time_s
+    assert rec[0]["position_lat"] == round(p.profile.lat[0] * 2**31 / 180)
+
+
+def test_plan_gpx(client):
+    rid = add(client)
+    r = client.post(f"/api/p/me/routes/{rid}/plan.gpx", json={"target": {"field": "time", "text": "6:00:00"}})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/gpx+xml")
+    track, wps = read_gpx(r.content)
+    p = core(target=("time", 21600.0))
+    np.testing.assert_array_equal(track.lat, p.profile.lat)
+    np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s, atol=1e-5)
+    assert len(wps) == 7 and datetime.datetime.fromtimestamp(track.time[0]).year >= 2026
+
+
+def test_route_detail_display_units_and_info(client):
+    rid = add(client, pid="robin")
+    d = client.get(f"/api/p/robin/routes/{rid}").json()
+    tr = d["track"]
+    assert (tr["dist_unit"], tr["ele_unit"], d["info"]) == ("km", "m", [])
+    np.testing.assert_array_equal(tr["dist_disp"], np.array(tr["dist_m"]) / 1000.0)
+    np.testing.assert_array_equal(tr["ele_disp"], tr["ele_m"])
+    info = [{"label": "Shape", "value": "loop"}, {"label": "Gain vs bound", "value": "1,234 / 1,300 ft"}]
+    r = route_store.add_route(client.root, "me", ESC.read_bytes(), source="finder", metadata={"info": info})
+    d = client.get(f"/api/p/me/routes/{r['id']}").json()
+    assert d["info"] == info and d["track"]["dist_unit"] == "mi"
+    np.testing.assert_array_equal(d["track"]["ele_disp"], np.array(d["track"]["ele_m"]) / fmt.M_PER_FT)

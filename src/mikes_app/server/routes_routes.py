@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from mikes_app.core.pacing import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.store import routes as store
@@ -53,13 +54,29 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
     return summary(route, units)
 
 
+def display_track(track: dict, units: str) -> dict:
+    """Adds dist_disp / ele_disp in the given units (mi and ft, or km and m) to the stored per-point arrays."""
+    imperial = units == "imperial"
+    unit = "mi" if imperial else "km"
+    return {
+        **track,
+        "dist_disp": track["dist_m"] / UNIT_M[unit],
+        "ele_disp": track["ele_m"] / fmt.M_PER_FT if imperial else track["ele_m"],
+        "dist_unit": unit,
+        "ele_unit": "ft" if imperial else "m",
+    }
+
+
 @router.get("/api/p/{pid}/routes/{rid}")
 def route_detail(pid: str, rid: str, request: Request):
     root, units = request.app.state.root, _units(request, pid)
     route = store.get_route(root, pid, rid)
-    return NumpyJSONResponse(
-        {**summary(route, units), "track": store.get_track(root, pid, rid), "waypoints": route["waypoints"]}
-    )
+    return NumpyJSONResponse({
+        **summary(route, units),
+        "track": display_track(store.get_track(root, pid, rid), units),
+        "waypoints": route["waypoints"],
+        "info": route.get("metadata", {}).get("info", []),
+    })  # fmt: skip
 
 
 @router.get("/api/p/{pid}/routes/{rid}/gpx")

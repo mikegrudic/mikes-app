@@ -28,11 +28,18 @@ export async function mount(el, ctx) {
   const planEl = h('div', { id: 'route-plan' });
   const findEl = h('div', { id: 'route-find' });
 
-  // Desktop: three columns. Phone: map and profile on top, everything else under sub-tabs.
+  // Desktop: the centre holds the map, then the profile at a fixed height, then a region of its own that scrolls
+  // (strips, splits), so switching on more output never shrinks the map; the compact route list sits above the
+  // Plan | Find | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
   const side = tabs([{ id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
-  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'splits', label: 'Splits' }], { cls: 'phone-tabs' });
-  const centre = h('div', { class: 'centre' }, mapEl, metrics, profileStrip, strips, splits);
-  const root = h('div', { class: 'routes' }, listPane, centre, side.el);
+  let phoneTabsReady = false;
+  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'splits', label: 'Splits' }],
+    { cls: 'phone-tabs', onChange: () => phoneTabsReady && phoneTabs.el.scrollIntoView({ block: 'start' }) });
+  phoneTabsReady = true;
+  const lower = h('div', { class: 'centre-lower' });
+  const centre = h('div', { class: 'centre' });
+  const sideCol = h('div', { class: 'side-col' });
+  const root = h('div', { class: 'routes' }, centre, sideCol);
   el.append(root);
 
   function layout(phone) {
@@ -41,14 +48,17 @@ export async function mount(el, ctx) {
       phoneTabs.panels.plan.append(planEl);
       phoneTabs.panels.find.append(findEl);
       phoneTabs.panels.splits.append(splits);
-      clear(root, centre, phoneTabs.el);
-      clear(centre, mapEl, metrics, profileStrip, strips);
+      clear(lower, metrics, profileStrip, strips, phoneTabs.el);
+      clear(centre, mapEl, lower);
+      clear(root, centre);
     } else {
       side.panels.plan.append(planEl);
       side.panels.find.append(findEl);
       side.panels.info.append(infoEl);
-      clear(centre, mapEl, metrics, profileStrip, strips, splits);
-      clear(root, listPane, centre, side.el);
+      clear(lower, strips, splits);
+      clear(centre, mapEl, metrics, profileStrip, lower);
+      clear(sideCol, listPane, side.el);
+      clear(root, centre, sideCol);
     }
     root.classList.toggle('phone', phone);
   }
@@ -85,14 +95,38 @@ export async function mount(el, ctx) {
     },
     onSelect: (x0, x1) => {
       if (x0 == null || !track) {
+        range = null;
         map.setRange(null);
         return ctx.bus.emit('range-selected', null);
       }
       const i0 = idxOf(x0), i1 = idxOf(x1);
+      range = { i0, i1, x0, x1 };
       map.setRange(i0, i1);
-      ctx.bus.emit('range-selected', { i0, i1, x0, x1 });
+      ctx.bus.emit('range-selected', range);
     },
   });
+  let range = null;
+
+  // The Plan panel swaps in the planned track (its direction, smoothing and units) and an optional colouring.
+  function showTrack(t, colouring = null) {
+    const flipped = !track || t.lat.length !== track.lat.length || t.lat[0] !== track.lat[0];
+    track = t;
+    xs = t.dist_disp || t.dist_m;
+    profile.setData([xs, t.ele_disp || t.ele_m]);
+    map.setRoute(t, colouring ? { scalar: colouring.scalar, colours: colouring.stops } : {});
+    if (flipped && range) {
+      range = null;
+      profile.clearSelect();
+      ctx.bus.emit('range-selected', null);
+    } else if (range) map.setRange(range.i0, range.i1);
+  }
+
+  function cursorTo(x) {
+    profile.setCursor(x);
+    const i = x == null || !xs ? null : idxOf(x);
+    showReadout(i);
+    map.setCursor(i == null ? null : track.lat[i], i == null ? null : track.lon[i]);
+  }
   map.onHover = (i) => {
     if (!track) return;
     profile.setCursor(i == null ? null : xs[i]);
@@ -129,6 +163,7 @@ export async function mount(el, ctx) {
   }
 
   async function select(rid) {
+    range = null;
     if (rid == null) {
       current = track = xs = null;
       ctx.route = null;
@@ -168,6 +203,8 @@ export async function mount(el, ctx) {
           row('Distance', current.distance_str),
           row('Gain', current.gain_str),
           row('Waypoints', String(current.waypoints.length))))),
+      current.info?.length ? h('fieldset', {}, h('legend', {}, 'Details'),
+        h('table', { class: 'kv' }, h('tbody', {}, current.info.map((r) => row(r.label, r.value))))) : null,
       h('div', { class: 'button-row' },
         h('a', { class: 'button', href: ctx.api.url(ctx.p(`/routes/${current.id}/gpx`)), download: current.name + '.gpx' }, 'Download GPX'),
         h('button', { type: 'button', onclick: () => rename() }, 'Rename…')));
@@ -197,6 +234,9 @@ export async function mount(el, ctx) {
   ctx.profile = profile;
   ctx.chartGroup = GROUP;
   ctx.route = null;
+  ctx.slots = { metrics, strips, splits };
+  ctx.showTrack = showTrack;
+  ctx.cursorTo = cursorTo;
   ctx.selectRoute = (rid) => select(rid);
   ctx.refreshRoutes = (selectId) => refresh(selectId);
   ctx.bus.on('import-gpx', () => importGpx(ctx));

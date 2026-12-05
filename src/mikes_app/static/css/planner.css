@@ -1,1 +1,77 @@
-/* Plan panel. */
+/* Plan panel: settings form in the side tab; metrics, strips and splits in the centre. */
+
+.plan-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 6px; }
+.plan-form fieldset { margin: 0; padding: 4px 6px 6px; }
+.plan-form .field-row { margin: 0; }
+.plan-form .field-row + .field-row, .plan-form .plan-row + div, .plan-form div + .plan-row { margin-top: 4px; }
+.plan-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.plan-label { flex: none; width: 74px; }
+.plan-unit, .plan-slider-val { flex: none; white-space: nowrap; }
+.plan-slider-val { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.plan-row input[type=range] { flex: 1; min-width: 60px; }
+.plan-row select { flex: 1; min-width: 0; }
+.plan-target { width: 72px; font-variant-numeric: tabular-nums; }
+.plan-target.driver { font-weight: bold; }
+.plan-num { width: 56px; }
+.plan-ci-row { padding-left: 78px; min-height: 0; }
+.plan-ci { color: var(--navy); font-variant-numeric: tabular-nums; }
+.plan-ci:empty { display: none; }
+.plan-driver { margin-left: 6px; }
+.plan-levels label { margin-right: 6px; }
+.plan-levels .plan-label { width: 70px; }
+.plan-note { margin: 4px 0 0; color: #000; }
+.plan-note:empty { display: none; }
+.plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }
+.plan-hint { margin-top: 2px; }
+.plan-strip-checks { display: flex; gap: 4px; margin-top: 4px; }
+.plan-strip-checks > div { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
+.plan-strip-checks .field-row + .field-row { margin-top: 0; }
+.plan-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 3px 0 0 78px; }
+.plan-legend:empty { display: none; }
+.plan-swatch, .plan-key { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.plan-swatch i, .plan-key i { display: inline-block; width: 12px; height: 8px; border: 1px solid #000; }
+.plan-key i { height: 2px; border: 0; }
+.plan-key.band i { height: 8px; border: 1px solid #000; background-color: #fff; }
+.plan-key i.stipple-68 {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000080'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23000080'/%3E%3C/svg%3E");
+}
+.plan-key i.stipple-95 {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000080'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23000080'/%3E%3C/svg%3E");
+}
+.plan-keys { display: inline-flex; gap: 8px; overflow: hidden; }
+.plan-segment table.kv th { width: 96px; }
+.plan-segment .button-row { margin-top: 4px; }
+.plan-downloads { margin-top: 2px; }
+.plan-error:empty { display: none; }
+.plan-error { padding: 3px 4px; background: #ffffe1; border: 1px solid #000; }
+#route-plan.busy { cursor: progress; }
+
+/* centre */
+.plan-metrics { display: flex; flex-wrap: wrap; gap: 3px; }
+.plan-metric {
+  display: flex; flex-direction: column; padding: 2px 5px 3px; min-width: 70px;
+  background: var(--face); box-shadow: inset -1px -1px var(--hi), inset 1px 1px var(--shadow);
+}
+.plan-metric-label { color: #000; font-size: 11px; white-space: nowrap; }
+.plan-metric-value { font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-strips { display: flex; flex-direction: column; gap: 3px; }
+.plan-strip-plot { min-width: 0; }
+.plan-splits { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.plan-splits-head { padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-splits-table { overflow: auto; min-height: 0; }
+.plan-splits-table table { width: 100%; font-variant-numeric: tabular-nums; }
+.plan-splits-table td, .plan-splits-table th { white-space: nowrap; padding: 0 6px; }
+.plan-splits-table tbody tr { cursor: pointer; }
+.plan-splits-table tbody tr:hover { background: var(--navy); color: #fff; }
+.plan-splits-table tr.waypoint td { font-style: italic; background: #ffffe1; }
+.plan-splits-table tr.waypoint:hover td { background: var(--navy); }
+
+body.phone .plan-label { width: 96px; }
+body.phone .plan-ci-row, body.phone .plan-legend { padding-left: 100px; margin-left: 0; }
+body.phone .plan-target { width: 96px; }
+body.phone .plan-num { width: 72px; }
+body.phone .plan-technical { font-size: 16px; }
+
+.routes.phone .splits { max-height: none; }
+body.phone .plan-metrics { flex-wrap: nowrap; overflow-x: auto; }
+body.phone .plan-metric { flex: none; }
