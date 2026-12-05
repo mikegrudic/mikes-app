@@ -59,10 +59,10 @@ export const api = {
   patch: (path, body, opts) => call('PATCH', path, { ...opts, body }),
   put: (path, body, opts) => call('PUT', path, { ...opts, body }),
   del: (path, opts) => call('DELETE', path, opts),
-  // fields: {name: string | Blob | File}; sent as multipart/form-data
+  // fields: {name: string | Blob | File | [File, ...]}; sent as multipart/form-data
   upload: (path, fields, opts) => {
     const form = new FormData();
-    for (const [k, v] of Object.entries(fields)) if (v != null) form.append(k, v);
+    for (const [k, v] of Object.entries(fields)) for (const x of [v].flat()) if (x != null) form.append(k, x);
     return call('POST', path, { ...opts, form });
   },
   url: (path) => BASE + path,

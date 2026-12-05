@@ -181,6 +181,52 @@ def test_index_is_rebuilt_from_raw_files(root):
     assert len(A.list_activities(root, "me")) == 2
 
 
+def batch():
+    """Runs, a ride, a repeat of the first run under another name, a truncated file and junk."""
+    files = [(f"{60 + i}_ACTIVITY.fit", synth_run(i, T0 + timedelta(days=i))) for i in range(4)]
+    files += [("70_ACTIVITY.fit", synth_ride(0, T0)), ("2026-09-01.fit", files[0][1])]
+    files += [("71_ACTIVITY.fit", synth_run(9, T0)[:300]), ("x.fit", b"nope" * 10)]
+    return files
+
+
+def test_parallel_and_serial_summaries_agree(tmp_path, monkeypatch):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    paths = []
+    for name, data in batch()[:-1]:
+        paths.append(raw / f"{A._aid_from_name(name)}_ACTIVITY.fit")
+        paths[-1].write_bytes(data)
+    futures, seen = [], []
+
+    class Spy(A.ProcessPoolExecutor):
+        def submit(self, *a, **kw):
+            futures.append(super().submit(*a, **kw))
+            return futures[-1]
+
+    monkeypatch.setattr(A, "ProcessPoolExecutor", Spy)
+    parallel = A.summarize(paths, tmp_path / "c1", progress=lambda k, n: seen.append((k, n)))
+    assert len(futures) == len(paths) and all(f.exception() is None for f in futures)  # no serial fallback
+    assert seen == [(k + 1, len(paths)) for k in range(len(paths))]
+    monkeypatch.setattr(A, "PARALLEL_MIN", 10**6)
+    assert parallel == A.summarize(paths, tmp_path / "c2")
+    assert "error" in parallel[-1] and {r.get("fit_sport") for r in parallel[:-1]} == {"running", "cycling"}
+
+
+def test_parallel_and_serial_imports_agree(tmp_path, monkeypatch):
+    out = {}
+    for mode, n in (("parallel", A.PARALLEL_MIN), ("serial", 10**6)):
+        monkeypatch.setattr(A, "PARALLEL_MIN", n)
+        create_profile(tmp_path / mode, "Me", pid="me")
+        A.add_files(tmp_path / mode, "me", [("63_ACTIVITY.fit", synth_run(3, T0 + timedelta(days=3)))])
+        out[mode] = A.add_files(tmp_path / mode, "me", batch()), A.list_activities(tmp_path / mode, "me")
+    assert out["parallel"] == out["serial"]
+    added, skipped = out["parallel"][0].values()
+    assert [r["id"] for r in added] == ["60", "61", "62", "70"]
+    assert [s["reason"].split(":")[0] for s in skipped] == [
+        "already in the library", "same activity as 60", "unreadable", "not a FIT file"
+    ]  # fmt: skip
+
+
 def test_annotations_and_eligibility(root):
     ids = seed_runs(root, "me", 3)
     A.annotate(root, "me", ids[0], exclude=True, reason="strap died")

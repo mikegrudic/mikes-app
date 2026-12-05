@@ -10,9 +10,12 @@ size and mtime are unchanged).
 """
 
 import io
+import os
 import re
 import threading
 import zipfile
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,6 +28,7 @@ SPORTS = {"running": "run", "cycling": "ride"}  # FIT sport -> model sport
 SURFACES = ("road", "trail")
 MIN_MINUTES = 15.0
 INDEX_VERSION = 1
+PARALLEL_MIN = 4  # fewer files than this decode serially; starting worker processes costs about as much
 _AID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 _lock = threading.Lock()  # the server lists and uploads from several threads; the index is read-modify-write
 
@@ -94,7 +98,38 @@ def _summary_row(path: Path, cache: Path) -> dict:
     }
 
 
-def _refresh_index(root: Path, pid: str) -> dict:
+def _row_or_error(path: Path, cache: Path) -> dict:
+    try:
+        return _summary_row(path, cache)
+    except Exception as ex:  # a file fitparse cannot read stays listed, flagged
+        return {"id": S.session_id(path), "start": None, "error": f"{type(ex).__name__}: {ex}"}
+
+
+def summarize(paths: list[Path], cache: Path, progress=None) -> list[dict]:
+    """Summary rows of ``paths``, in order. The FIT decoder is slow, so several files are decoded in a process
+    pool. ``progress(done, total)`` is called after each file."""
+    rows: dict[Path, dict] = {}
+
+    def done(p, row):
+        rows[p] = row
+        if progress:
+            progress(len(rows), len(paths))
+
+    if len(paths) >= PARALLEL_MIN:
+        try:
+            with ProcessPoolExecutor(max_workers=min(len(paths), os.cpu_count() or 1)) as ex:
+                futures = {ex.submit(_row_or_error, p, cache): p for p in paths}
+                for f in as_completed(futures):
+                    done(futures[f], f.result())
+        except (OSError, BrokenProcessPool):
+            pass  # no worker processes here: the rest serially
+    for p in paths:
+        if p not in rows:
+            done(p, _row_or_error(p, cache))
+    return [rows[p] for p in paths]
+
+
+def _refresh_index(root: Path, pid: str, progress=None) -> dict:
     """{file name: row} for every raw file, decoding only files that are new or changed since the last call."""
     rd, cd = raw_dir(root, pid), cache_dir(root, pid)
     ip = cd / "activities.json"
@@ -106,20 +141,18 @@ def _refresh_index(root: Path, pid: str) -> dict:
         except (NotFound, ValueError):
             index = {}
         old = index.get("files", {})
-        files, changed = {}, False
+        files, todo = {}, []
         for p in sorted(rd.glob("*_ACTIVITY.fit")) if rd.is_dir() else []:
             st = p.stat()
             e = old.get(p.name)
             if e and e["size"] == st.st_size and e["mtime_ns"] == st.st_mtime_ns:
                 files[p.name] = e
-                continue
-            try:
-                row = _summary_row(p, cd / "sessions")
-            except Exception as ex:  # a file fitparse cannot read stays listed, flagged
-                row = {"id": S.session_id(p), "start": None, "error": f"{type(ex).__name__}: {ex}"}
-            files[p.name] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "row": row}
-            changed = True
-        if changed or set(files) != set(old):
+            else:
+                files[p.name] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+                todo.append(p)
+        for p, row in zip(todo, summarize(todo, cd / "sessions", progress), strict=True):
+            files[p.name]["row"] = row
+        if todo or set(files) != set(old):
             write_json(ip, {"version": INDEX_VERSION, "files": files})
         return {k: e["row"] for k, e in files.items()}
 
@@ -253,40 +286,47 @@ def _expand(name: str, data: bytes) -> list[tuple[str, bytes]]:
         return [(name, data)]
 
 
-def add_files(root: Path, pid: str, files: list[tuple[str, bytes]]) -> dict:
+def add_files(root: Path, pid: str, files: list[tuple[str, bytes]], progress=None) -> dict:
     """Store FIT files (or zips of them). Returns {"added": [row], "skipped": [{"name", "reason"}]}. A file whose
-    activity ID is already present, or whose start time and sport match a stored activity, is skipped."""
+    activity ID is already present, or whose start time and sport match a stored or earlier activity, is skipped.
+    ``progress(done, total)`` follows the decoding of the new files."""
     rd = raw_dir(root, pid)
     rd.mkdir(parents=True, exist_ok=True)
-    added, skipped = [], []
+    items = []  # in input order: (name, aid, None) for a file written, (name, None, reason) for one skipped
+    written = set()
     for name, data in (x for n, d in files for x in _expand(n, d)):
         aid = _aid_from_name(name) or f"upload-{new_id()}"
         target = rd / f"{aid}_ACTIVITY.fit"
         if target.exists():
-            skipped.append({"name": name, "reason": "already in the library"})
+            items.append((name, None, "already in the library"))
+        elif data[8:12] != b".FIT":
+            items.append((name, None, "not a FIT file"))
+        else:
+            write_bytes(target, data)
+            written.add(aid)
+            items.append((name, aid, None))
+    _refresh_index(root, pid, progress)  # all the new files decoded at once
+    rows = {r["id"]: r for r in list_activities(root, pid)}
+    library = [r for r in rows.values() if r["id"] not in written]
+    added, skipped = [], []
+    for name, aid, reason in items:
+        if aid is None:
+            skipped.append({"name": name, "reason": reason})
             continue
-        if data[8:12] != b".FIT":
-            skipped.append({"name": name, "reason": "not a FIT file"})
-            continue
-        write_bytes(target, data)
-        rows = {r["id"]: r for r in list_activities(root, pid)}
         row = rows[aid]
         dup = next(
-            (
-                r
-                for r in rows.values()
-                if r["id"] != aid and r["start"] and r["start"] == row["start"] and r["fit_sport"] == row["fit_sport"]
-            ),
+            (r for r in library if r["start"] and r["start"] == row["start"] and r["fit_sport"] == row["fit_sport"]),
             None,
         )
         reason = row.get("error") and f"unreadable: {row['error']}"
         if dup:
             reason = f"same activity as {dup['id']}"
         if reason:
-            target.unlink()
+            (rd / f"{aid}_ACTIVITY.fit").unlink()
             (session_cache(root, pid) / f"{aid}_ACTIVITY.npz").unlink(missing_ok=True)
             skipped.append({"name": name, "reason": reason})
             continue
+        library.append(row)
         added.append(row)
     if skipped:
         _refresh_index(root, pid)  # drop index entries of files removed again
