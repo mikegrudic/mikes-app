@@ -3,20 +3,33 @@
 Heart-rate model fitting, HR prediction, pacing plans and max-gain route finding in one browser app.
 The compute runs in a Python process on your own machine; the browser tab is its window.
 
+- **Routes**: a map and linked elevation profile shared by two panels. **Plan** paces a route (target time, GAP
+  or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when the
+  curve carries uncertainty. **Find** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for
+  the route with the most climbing, drawn live, and puts the result in the route list.
+- **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
+  error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the
+  planner and the route finder.
+- **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
+
 ## Install
 
 ```
 python -m venv .venv
 .venv/bin/pip install -e ".[test]"
 .venv/bin/pip install "vertmaxxer @ git+https://github.com/mikegrudic/vertmaxxer"   # route finder
+.venv/bin/playwright install chromium                                              # only for the browser tests
 ```
 
 The HR-model engine is the separate [hrmodel](https://github.com/mikegrudic/hrmodel) package, installed as a
 dependency. To work on it or on vertmaxxer alongside the app, install your checkout over it:
 
 ```
-.venv/bin/pip install -e ~/code/hrmodel
+.venv/bin/pip install -e ~/code/hrmodel -e ~/code/vertmaxxer
 ```
+
+If your shell exports `PYTHONPATH`, run the commands below with `env -u PYTHONPATH` so the virtual environment
+is the only source of packages.
 
 ## Run
 
@@ -24,10 +37,40 @@ dependency. To work on it or on vertmaxxer alongside the app, install your check
 .venv/bin/mikes-app serve
 ```
 
-Data lives in `~/mikes-app-data/` (override with `MIKES_APP_HOME`).
+This opens the app at `http://127.0.0.1:8765`. Data lives in `~/mikes-app-data/` (override with `--data` or
+`MIKES_APP_HOME`), as plain files under `profiles/<profile>/`.
+
+Bring in activities by any of:
+
+- **Model > Import FIT…** in the app.
+- **Model > Sync Garmin…**, using a key from Garmin Connect's Personal API settings. The key is stored in the
+  profile's `secrets/` folder and is never sent back to the browser.
+- A folder of FIT files, and optionally existing grade tables:
+
+  ```
+  .venv/bin/mikes-app import-legacy --runs DIR --rides DIR [--road-table FILE] [--trail-table FILE]
+  ```
+
+## On a phone
+
+The same pages work on a phone. To reach your machine from one, and to use **My location** in the route finder
+(browsers release location only to HTTPS pages), put both devices on a private network that provides HTTPS, such
+as Tailscale's `serve` feature pointed at port 8765. There are no logins: anyone who can reach the address can
+use the app, so do not expose it to the open internet.
+
+## Models
+
+The built-in models are hrmodel's running (speed and grade) and cycling (power and cadence) models. To try your
+own, put a `.py` file defining `MODEL` (an `hrmodel.models.HRModel`) in `~/mikes-app-data/models/`; it then
+appears in the Model tab. `hrmodel.models.check_model` reports what a model is missing.
 
 ## Test
 
 ```
-.venv/bin/pytest
+.venv/bin/pytest                             # everything that needs no private data and no internet
+.venv/bin/pytest -m "local or not local"     # also tests that read private fixtures in tests/local/, and slow ones
 ```
+
+Fixtures derived from real activities live only in `tests/local/`, which git ignores.
+`tests/tools/make_pacing_goldens.py` and `make_model_goldens.py` regenerate regression fixtures from the scripts
+this app replaced.
