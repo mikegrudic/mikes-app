@@ -1,1 +1,56 @@
-/* Find panel. */
+/* Find panel: route search options, live progress, summit side trips. */
+
+.finder { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 6px; }
+.finder fieldset { margin: 0; padding: 6px 8px 8px; min-width: 0; }
+.finder .field-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.finder .field-row + .field-row, .finder fieldset > .field-row + .field-row { margin-top: 4px; }
+.finder .field-row > label:first-child:not([for]) { flex: none; width: 100px; }
+.finder input[type=text] { flex: 1 1 auto; min-width: 0; }
+.finder select { min-width: 0; flex: 1 1 auto; }
+.finder .finder-num { width: 70px; flex: none; }
+.finder input.finder-clock { width: 56px; flex: 0 0 56px; }
+.finder .button-row { margin-top: 6px; }
+.finder-desc { margin: 4px 0 0; color: #000; }
+.finder-note { margin: 6px 0 0; padding: 3px 5px; background: #ffffe1; border: 1px solid #000; }
+.finder-start.current input { outline: 1px dotted #000; outline-offset: 1px; }
+.finder .finder-x { min-width: 0; width: 22px; padding: 0; flex: none; }
+.finder-locate { display: none; }
+.finder-end { margin-top: 6px; }
+
+/* Desktop: everything visible, Search under the options. */
+.finder > .finder-start-box { order: 1; }
+.finder > .finder-budget { order: 2; }
+.finder > .finder-more { order: 3; display: flex; flex-direction: column; gap: 6px; }
+.finder > .finder-go { order: 4; justify-content: flex-end; margin: 0; }
+.finder > .finder-progress { order: 5; }
+.finder > .finder-spur { order: 6; }
+.finder > .finder-more-toggle { display: none; }
+.finder-go .finder-search { min-width: 90px; font-weight: bold; }
+
+.finder-progress table.kv { width: auto; }
+.finder-progress table.kv td { font-variant-numeric: tabular-nums; }
+.finder-chart { margin-top: 4px; height: 110px; }
+.finder-status { margin: 4px 0 0; word-break: break-word; }
+.finder-spur button { margin-top: 6px; }
+
+/* Start and end pins: 98.css-style squares from app.css, wide enough for S1, S2... */
+.finder-pin { width: auto; min-width: 20px; padding: 0 3px; }
+
+/* Phone: My location, the budget and a big Search first; the rest one tap away. */
+body.phone .finder > .finder-start-box { order: 1; }
+body.phone .finder > .finder-budget { order: 2; }
+body.phone .finder > .finder-go { order: 3; }
+body.phone .finder > .finder-progress { order: 4; }
+body.phone .finder > .finder-more-toggle { order: 5; display: block; width: 100%; }
+body.phone .finder > .finder-more { order: 6; display: none; }
+body.phone .finder.more-open > .finder-more { display: flex; }
+body.phone .finder > .finder-spur { order: 7; }
+body.phone .finder-locate-small { display: none; }
+body.phone .finder-locate { display: block; width: 100%; min-height: 44px; margin-bottom: 6px; font-weight: bold; }
+body.phone .finder-go { margin: 0; }
+body.phone .finder-go button { flex: 1; min-height: 48px; font-size: 15px; font-weight: bold; }
+body.phone .finder .finder-num { width: 90px; }
+body.phone .finder input.finder-clock { width: 72px; flex-basis: 72px; }
+body.phone .finder .finder-x { width: 34px; }
+body.phone .finder .field-row > label:first-child:not([for]) { width: 120px; }
+body.phone .finder-chart { height: 120px; }
