@@ -1,7 +1,694 @@
-// Placeholder for the Model panel.
+// Model tab: the activity library on the left; the fit form and the results of a stored fit on the right.
+// Every number and string shown comes from the server; this module only lays out and draws.
 
-import { h } from './ui.js';
+import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
+import { chart, VGA } from './chart.js';
 
-export function mount(el, ctx) {
-  el.append(h('div', { class: 'sunken-panel placeholder' }, 'Model: not built yet.'));
+const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
+const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
+const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
+const DEFAULT_DAYS = { run: 91, ride: 120 };
+const DEFAULTS = {
+  sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', until: '', robust: false, hourly: false,
+  slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  quantity: 'HR_10', raw: false, level: '68',
+};
+const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
+const SESSION_GROUP = 'model-session';
+
+export async function mount(el, ctx) {
+  const key = 'model:' + ctx.pid;
+  const st = { ...DEFAULTS, ...load(key, {}) };
+  const keep = () => save(key, st);
+  const uid = Math.random().toString(36).slice(2, 7);
+  const charts = new Map(); // name -> chart, destroyed when redrawn
+  const checked = new Set();
+  let activities = [];
+  let fits = [];
+  let current = { run: null, ride: null };
+  let fitId = null; // the fit whose results are shown
+  let selectedAid = null;
+  let selectedSport = null;
+  let perfSort = { key: 'rms', dir: -1 };
+  let ready = false; // the result tabs fire onChange while being built
+
+  el.classList.add('model');
+  const button = (label, onclick, attrs = {}) => h('button', { type: 'button', onclick, ...attrs }, label);
+  const check = (name, label, attrs = {}) => {
+    const id = `m-${name}-${uid}`;
+    const input = h('input', { type: 'checkbox', id, checked: !!st[name], ...attrs });
+    input.addEventListener('change', () => { st[name] = input.checked; keep(); attrs.onchange?.(); });
+    return h('span', { class: 'm-check' }, input, h('label', { for: id }, label));
+  };
+  const select = (name, options, attrs = {}) => {
+    const s = h('select', { name, ...attrs }, options.map(([v, l]) => h('option', { value: v }, l)));
+    s.value = String(st[name]);
+    s.addEventListener('change', () => { st[name] = s.value; keep(); attrs.onchange?.(); });
+    return s;
+  };
+  const input = (name, attrs = {}) => {
+    const i = h('input', { type: 'text', value: st[name] ?? '', ...attrs });
+    i.addEventListener('input', () => { st[name] = i.value; keep(); });
+    return i;
+  };
+  const draw = (name, target, opts) => {
+    charts.get(name)?.destroy();
+    const c = chart(target, opts);
+    charts.set(name, c);
+    return c;
+  };
+
+  // ---- left: activity library --------------------------------------------------------------------------
+  const sportSel = select('sport', SPORTS, { onchange: () => { checked.clear(); refreshActivities(); syncForm(); pickFitForSport(st.sport); } });
+  const countEl = h('span', { class: 'm-count' });
+  const tableBox = h('div', { class: 'm-table' });
+  const checkedNote = h('span', { class: 'm-checked' });
+  const libBar = h('div', { class: 'toolbar' },
+    h('label', {}, 'Show '), sportSel,
+    check('showExcluded', 'Excluded', { onchange: () => renderActivities() }),
+    h('span', { class: 'm-grow' }),
+    button('Import FIT…', () => importDialog()),
+    button('Sync Garmin…', () => garminDialog()));
+  const rowBar = h('div', { class: 'toolbar' },
+    button('Exclude…', () => excludeSelected(), { id: `m-exclude-${uid}`, class: 'm-exclude' }),
+    button('Include', () => annotate(selectedAid, { exclude: false })),
+    button('Surface…', (ev) => surfaceMenu(ev)),
+    h('span', { class: 'm-grow' }),
+    checkedNote,
+    button('Clear ticks', () => { checked.clear(); renderActivities(); }));
+  const left = h('div', { class: 'm-left' }, libBar, tableBox, h('div', { class: 'm-libfoot' }, countEl), rowBar);
+
+  async function refreshActivities() {
+    const r = await ctx.api.get(ctx.p(`/activities?sport=${st.sport}`));
+    activities = r.activities;
+    renderActivities();
+  }
+
+  function renderActivities() {
+    const rows = activities.filter((a) => st.showExcluded || !a.exclude);
+    const box = (a) => {
+      const id = `m-cb-${a.id}-${uid}`;
+      const cb = h('input', { type: 'checkbox', id, checked: checked.has(a.id) });
+      cb.addEventListener('click', (ev) => ev.stopPropagation());
+      cb.addEventListener('change', () => { cb.checked ? checked.add(a.id) : checked.delete(a.id); noteChecked(); });
+      return h('span', { class: 'm-cb', onclick: (ev) => ev.stopPropagation() }, cb, h('label', { for: id }, ''));
+    };
+    const cols = [
+      { key: 'cb', title: '', width: '22px', render: box },
+      { key: 'date_str', title: 'Date', width: '108px' },
+      { key: 'type_str', title: 'Type', width: '84px' },
+      { key: 'distance_str', title: 'Distance', align: 'right', width: '64px' },
+      { key: 'duration_str', title: 'Time', align: 'right', width: '58px' },
+      { key: 'avg_hr_str', title: 'Avg HR', align: 'right', width: '56px' },
+      { key: 'flags_str', title: 'Flags', tip: (a) => a.flags_str },
+      { key: 'reason', title: 'Excluded', render: (a) => (a.exclude ? a.reason || 'yes' : ''), tip: (a) => a.reason || '' },
+    ];
+    const t = renderTable(cols, rows, {
+      selected: selectedAid,
+      onSelect: (a) => openSession(a.id),
+      empty: `No ${st.sport === 'run' ? 'runs' : 'rides'} yet. Import FIT files or sync Garmin.`,
+    });
+    t.el.querySelectorAll('tbody tr').forEach((tr, i) => rows[i]?.exclude && tr.classList.add('m-excluded'));
+    clear(tableBox, t.el);
+    countEl.textContent = `${rows.length} ${st.sport === 'run' ? 'runs' : 'rides'}`
+      + (activities.length > rows.length ? ` (${activities.length - rows.length} excluded hidden)` : '');
+    noteChecked();
+  }
+
+  function noteChecked() {
+    checkedNote.textContent = checked.size ? `Fit uses the ${checked.size} ticked` : 'Fit uses the selection rules';
+  }
+
+  async function annotate(aid, patch) {
+    if (!aid) return messageBox('Select an activity in the table first.');
+    await ctx.api.patch(ctx.p(`/activities/${aid}`), patch);
+    await refreshActivities();
+  }
+
+  async function excludeSelected() {
+    if (!selectedAid) return messageBox('Select an activity in the table first.');
+    const reason = await promptBox('Why is this activity left out of fits?', { title: 'Exclude', value: 'bad HR data' });
+    if (reason) annotate(selectedAid, { exclude: true, reason });
+  }
+
+  function surfaceMenu(ev) {
+    if (!selectedAid) return messageBox('Select an activity in the table first.');
+    const r = ev.currentTarget.getBoundingClientRect();
+    const a = activities.find((x) => x.id === selectedAid);
+    popupMenu(r.left, r.bottom, [
+      { label: 'From the FIT file', checked: !a?.surface_override, onClick: () => annotate(selectedAid, { surface: null }) },
+      { label: 'Road', checked: a?.surface_override === 'road', onClick: () => annotate(selectedAid, { surface: 'road' }) },
+      { label: 'Trail', checked: a?.surface_override === 'trail', onClick: () => annotate(selectedAid, { surface: 'trail' }) },
+    ]);
+  }
+
+  // ---- right: fit form -----------------------------------------------------------------------------------
+  const modelSel = h('select', { name: 'model' });
+  modelSel.addEventListener('change', () => { st.model = modelSel.value; keep(); });
+  const daysIn = input('days', { type: 'number', min: 1, step: 'any', class: 'm-num', placeholder: '91' });
+  const untilIn = input('until', { type: 'date', class: 'm-date' });
+  const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
+  const daysLabel = h('label', {}, 'days');
+  const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
+  const runOpts = h('span', { class: 'm-opts' }, h('label', {}, 'Surface '), surfaceSel);
+  const rideOpts = h('span', { class: 'm-opts' }, h('label', {}, 'Cadence term '), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
+  const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
+  const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
+  const jobLine = h('span', { class: 'm-jobline' });
+  const fitBtn = button('Fit', () => startFit('fit'), { class: 'default' });
+  const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
+  const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
+    h('div', { class: 'm-row' }, h('label', {}, 'Model '), modelSel, runOpts, rideOpts),
+    h('div', { class: 'm-row' }, h('label', {}, 'Window '), windowSel, daysIn, daysLabel, h('label', {}, ' through '), untilIn),
+    h('div', { class: 'm-row' },
+      check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage'),
+      h('label', {}, 'Bootstrap '), bootIn),
+    h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, ' every '), stepIn, h('label', {}, 'days'), jobLine));
+
+  function syncForm() {
+    runOpts.hidden = st.sport !== 'run';
+    rideOpts.hidden = st.sport !== 'ride';
+    const single = st.kind === 'single';
+    daysIn.disabled = single;
+    daysLabel.textContent = st.kind === 'exp' ? 'days (τ)' : 'days';
+    daysIn.placeholder = String(DEFAULT_DAYS[st.sport]);
+    rollBtn.disabled = single;
+    rollBtn.title = single ? 'A rolling fit needs a boxcar or exponential window' : '';
+  }
+
+  function fitParams() {
+    const num = (v) => (v === '' || v == null ? null : Number(v));
+    return {
+      sport: st.sport,
+      model: st.model,
+      ids: checked.size ? [...checked] : null,
+      surface: st.surface,
+      window: { kind: st.kind, days: num(st.days), until: st.until || null },
+      robust: st.robust, hourly: st.hourly, slow: st.slow,
+      cad_form: st.cad_form, threshold: st.threshold,
+      n_boot: num(st.n_boot) ?? 200,
+    };
+  }
+
+  async function startFit(kind, params) {
+    const p = params || fitParams();
+    if (kind === 'rolling_fit' && !params) p.grid = { step_days: Number(st.step_days) || 7 };
+    const job = await ctx.jobs.start(kind, p);
+    followJob(job);
+  }
+
+  function followJob(job) {
+    jobLine.textContent = `${job.kind}: queued`;
+    ctx.jobs.follow(job.id, {
+      onEvent: (ev) => {
+        if (ev.type === 'progress' && ev.message) jobLine.textContent = `${job.kind}: ${ev.message}`;
+        if (ev.type === 'window') jobLine.textContent = `rolling fit: window through ${ev.date}${ev.cached ? ' (cached)' : ''}`;
+      },
+      onDone: (j) => { jobLine.textContent = j.status === 'done' ? '' : `${j.kind} ${j.status}${j.error ? ': ' + j.error : ''}`; },
+    });
+  }
+
+  // ---- right: results ------------------------------------------------------------------------------------
+  const fitSel = h('select', { class: 'm-fitsel', 'aria-label': 'Result' });
+  fitSel.addEventListener('change', () => showFit(fitSel.value));
+  const currentBtn = button('Set as current', () => setCurrent());
+  const deleteBtn = button('Delete', () => deleteFit());
+  const resultBar = h('div', { class: 'toolbar' }, h('label', {}, 'Result '), fitSel, currentBtn, deleteBtn);
+  const views = tabs([
+    { id: 'params', label: 'Parameters' },
+    { id: 'sessions', label: 'Sessions' },
+    { id: 'trends', label: 'Trends' },
+    { id: 'curve', label: 'Grade curve' },
+    { id: 'calib', label: 'Calibration' },
+  ], { cls: 'm-views', onChange: (id) => { if (!ready) return; st.view = id; keep(); renderView(); } });
+  const right = h('div', { class: 'm-right' }, form, resultBar, views.el);
+  clear(el, left, right);
+
+  async function refreshFits(selectId) {
+    const r = await ctx.api.get(ctx.p('/fits'));
+    fits = r.fits;
+    current = r.current;
+    if (selectId) fitId = selectId;
+    if (!fits.some((f) => f.id === fitId)) fitId = current[st.sport] || fits.find((f) => f.sport === st.sport)?.id || fits[0]?.id || null;
+    clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id },
+      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})`))
+      : h('option', { value: '' }, 'No fits yet: press Fit'));
+    fitSel.value = fitId || '';
+    currentBtn.disabled = deleteBtn.disabled = !fitId;
+    renderView();
+  }
+
+  function pickFitForSport(sport) {
+    const f = fits.find((x) => x.id === fitId);
+    if (f?.sport === sport) return;
+    const id = current[sport] || fits.find((x) => x.sport === sport)?.id;
+    if (id) showFit(id);
+  }
+
+  function showFit(id) {
+    fitId = id;
+    fitSel.value = id;
+    renderView();
+  }
+
+  async function setCurrent() {
+    const f = fits.find((x) => x.id === fitId);
+    if (!f) return;
+    await ctx.api.put(ctx.p('/fits/current'), { sport: f.sport, fid: f.id });
+    refreshFits();
+  }
+
+  async function deleteFit() {
+    const f = fits.find((x) => x.id === fitId);
+    if (!f || !(await confirmBox(`Delete the fit “${f.name}”?`, { title: 'Delete fit', icon: 'warning' }))) return;
+    await ctx.api.del(ctx.p(`/fits/${f.id}`));
+    fitId = null;
+    refreshFits();
+  }
+
+  let viewToken = 0;
+  async function renderView() {
+    const id = views.current();
+    const panel = views.panels[id];
+    const token = ++viewToken;
+    if (!fitId && id !== 'sessions') {
+      clear(panel, h('p', { class: 'm-empty' }, 'No fit selected. Choose sessions and a window, then press Fit.'));
+      return;
+    }
+    try {
+      if (id === 'params') await renderParams(panel, token);
+      else if (id === 'sessions') await renderSessions(panel, token);
+      else if (id === 'trends') await renderTrends(panel, token);
+      else if (id === 'curve') await renderCurve(panel, token);
+      else if (id === 'calib') await renderCalibration(panel, token);
+    } catch (e) {
+      if (token === viewToken) clear(panel, h('p', { class: 'error-text' }, e.message));
+    }
+  }
+
+  const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', {}, h('th', {}, r.label), h('td', {}, r.value)))));
+  const simpleTable = (cols, rows, cls = '') => h('div', { class: 'sunken-panel m-tbl ' + cls },
+    h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null }, r[c.key] ?? '')))))));
+  const plotBox = (cls) => h('div', { class: 'm-plot ' + (cls || '') });
+  // A one-line legend: [[label, colour, 'line' | 'dash' | 'dot' | 'band68' | 'band95'], ...]
+  const legend = (items) => h('div', { class: 'm-legend' }, items.map(([label, color, kind = 'line']) =>
+    h('span', { class: 'm-key' }, h('i', { class: `m-swatch ${kind}`, style: `--c: ${color}` }), label)));
+
+  // Series and bands for a line with optional 68 / 95 % bands; returns {series, data, bands}.
+  function banded(x, mid, b, color, label, lineColor = VGA.black) {
+    const series = [{ label, color: lineColor, width: 2 }];
+    const data = [x, mid];
+    const bands = [];
+    for (const level of ['95', '68']) {
+      const lo = b[`lo${level}`], hi = b[`hi${level}`];
+      if (!lo || !hi || lo.every((v) => v == null)) continue;
+      series.push({ label: `${level} % low`, color, line: false }, { label: `${level} % high`, color, line: false });
+      data.push(lo, hi);
+      bands.push({ lower: data.length - 2, upper: data.length - 1, level: Number(level), color });
+    }
+    return { series, data, bands };
+  }
+
+  // ---- Parameters ----
+  async function renderParams(panel, token) {
+    const s = await ctx.api.get(ctx.p(`/fits/${fitId}`));
+    if (token !== viewToken) return;
+    const resp = plotBox('m-resp');
+    clear(panel,
+      h('div', { class: 'm-cols' },
+        h('div', {}, h('h4', {}, 'Fit'), kv(s.info)),
+        h('div', {}, h('h4', {}, 'Held-out error against fixed curves'),
+          s.comparison.length ? simpleTable([{ key: 'label', title: 'Grade curve' }, { key: 'rms_str', title: 'RMS', num: 1 },
+            { key: 'median_str', title: 'Median |err|', num: 1 }, { key: 'delta_str', title: 'vs fitted', num: 1 }], s.comparison)
+            : h('p', { class: 'muted' }, 'Not cross-validated.'))),
+      h('h4', {}, 'Parameters'),
+      simpleTable([{ key: 'name', title: 'Name' }, { key: 'label', title: 'Meaning' }, { key: 'value_str', title: 'Value', num: 1 },
+        { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params),
+      s.derived.length ? [h('h4', {}, 'Derived quantities (at the typical baseline)'),
+        simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },
+          { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived)] : null,
+      s.response ? [h('h4', {}, 'Steady-state heart rate at the typical baseline'), resp,
+        legend([['best fit', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])] : null,
+      h('p', { class: 'm-note' }, s.band_note));
+    if (s.response) {
+      const r = s.response;
+      const b = banded(r.x, r.mid, r, VGA.navy, 'Steady HR');
+      draw('resp', resp, { ...b, height: 200, x: { label: r.x_label }, y: { label: 'bpm' } });
+    }
+  }
+
+  // ---- Sessions: performance table and one session's plot ----
+  const sessHead = h('div', { class: 'm-sesshead' });
+  const sessNums = h('div', { class: 'm-sessnums' });
+  const hrBox = plotBox('m-hr');
+  const resBox = plotBox('m-res');
+  const inBox = h('div', { class: 'm-inputs' });
+  const perfBox = h('div', { class: 'm-perf' });
+  const sessPane = h('div', { class: 'm-session' }, sessHead, h('div', { class: 'm-sessbody' },
+    h('div', { class: 'm-sessplots' }, hrBox, resBox, inBox), sessNums));
+  let perfRows = [];
+  let perfFor = null;
+
+  async function renderSessions(panel, token) {
+    if (!panel.contains(perfBox)) clear(panel, perfBox, sessPane);
+    if (!fitId) {
+      clear(perfBox, h('p', { class: 'm-empty' }, 'No fit yet. Fit one to see how well it models each session.'));
+      return;
+    }
+    if (perfFor !== fitId) {
+      clear(perfBox, h('p', { class: 'muted' }, 'Computing errors for every session under this fit…'));
+      const r = await ctx.api.get(ctx.p(`/fits/${fitId}/sessions`));
+      if (token !== viewToken) return;
+      perfRows = r.sessions;
+      perfFor = fitId;
+    }
+    drawPerf();
+    const f = fits.find((x) => x.id === fitId);
+    if (selectedAid && f && f.sport === selectedSport) await drawSession(selectedAid, fitId);
+    else clear(sessHead, h('p', { class: 'muted' }, 'Select a session in either table to plot it under this fit.'));
+  }
+
+  function drawPerf() {
+    const cols = [
+      { key: 'start', title: 'Date', render: (r) => r.date_str, width: '108px' },
+      { key: 'type_str', title: 'Type', width: '84px' },
+      { key: 'timer_s', title: 'Time', render: (r) => r.duration_str, align: 'right', width: '58px' },
+      { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px' },
+      { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
+      { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px' },
+      { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px' },
+      { key: 'status', title: 'Sample' },
+    ];
+    const k = perfSort.key;
+    const rows = [...perfRows].sort((a, b) => {
+      const x = a[k], y = b[k];
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * perfSort.dir;
+    });
+    const t = renderTable(cols, rows, { selected: selectedAid, onSelect: (r) => openSession(r.id), empty: 'No sessions.' });
+    t.el.querySelectorAll('thead th').forEach((th, i) => {
+      const c = cols[i];
+      th.classList.add('m-sortable');
+      if (c.key === k) th.textContent += perfSort.dir > 0 ? ' ▲' : ' ▼';
+      th.addEventListener('click', () => {
+        perfSort = { key: c.key, dir: c.key === k ? -perfSort.dir : (['rms', 'rms_heldout', 'start', 'timer_s'].includes(c.key) ? -1 : 1) };
+        drawPerf();
+      });
+    });
+    clear(perfBox, h('div', { class: 'm-perfhead' },
+      h('b', {}, 'Errors of every session under this fit'), h('span', { class: 'muted' }, ' — click a column to sort, a row to plot it.')), t.el);
+  }
+
+  // Show a session under the chosen fit, or under the current fit of its sport when the chosen one is of the
+  // other sport.
+  function openSession(aid) {
+    const a = activities.find((x) => x.id === aid);
+    const f = fits.find((x) => x.id === fitId);
+    selectedAid = aid;
+    selectedSport = a?.sport || f?.sport || st.sport;
+    if (!f || f.sport !== selectedSport) {
+      const fid = current[selectedSport] || fits.find((x) => x.sport === selectedSport)?.id;
+      if (fid) {
+        fitId = fid;
+        fitSel.value = fid;
+      }
+    }
+    if (views.current() !== 'sessions') views.select('sessions');
+    else renderView();
+  }
+
+  let sessToken = 0;
+  async function drawSession(aid, fid) {
+    const token = ++sessToken;
+    clear(sessHead, h('span', { class: 'muted' }, 'Loading session…'));
+    let s;
+    try {
+      s = await ctx.api.get(ctx.p(`/fits/${fid}/sessions/${aid}`), { quiet: true });
+    } catch (e) {
+      if (token === sessToken) clear(sessHead, h('p', { class: 'error-text' }, e.message));
+      return;
+    }
+    if (token !== sessToken) return;
+    clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('div', { class: 'm-statusline' }, s.status_str));
+    clear(sessNums, h('fieldset', {}, h('legend', {}, 'This session'), kv(s.numbers)));
+    const series = [{ label: 'Measured', color: VGA.black }, { label: s.status === 'in-sample' ? 'Model (in-sample)' : 'Model (out-of-sample)', color: VGA.navy, width: 2 }];
+    const data = [s.t_min, s.hr, s.model];
+    if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
+    if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
+    draw('hr', hrBox, { series, data, height: ctx.phone ? 200 : 230, group: SESSION_GROUP, legend: true, x: { label: 'minutes' }, y: { label: 'HR, bpm' } });
+    const rs = [{ label: 'Model − measured', color: VGA.navy }];
+    const rd = [s.t_min, s.residual];
+    if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }
+    rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2] });
+    rd.push(s.t_min.map(() => 0));
+    draw('res', resBox, { series: rs, data: rd, height: 100, group: SESSION_GROUP, x: { label: 'minutes' }, y: { label: 'bpm' } });
+    const want = s.inputs.filter((i) => i.key !== 'grade');
+    const grade = s.inputs.find((i) => i.key === 'grade');
+    clear(inBox);
+    const b1 = plotBox('m-in');
+    inBox.append(b1);
+    draw('in1', b1, {
+      series: want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1 })),
+      data: [s.t_min, ...want.map((i) => i.values)], height: 110, group: SESSION_GROUP, legend: true, x: { label: 'minutes' },
+    });
+    if (grade) {
+      const b2 = plotBox('m-in');
+      inBox.append(b2);
+      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive }], data: [s.t_min, grade.values], height: 80, group: SESSION_GROUP, x: { label: 'minutes' } });
+    }
+  }
+
+  // ---- Trends ----
+  async function renderTrends(panel, token) {
+    const tauIn = h('input', { type: 'text', value: st.tau, class: 'm-num', 'aria-label': 'Trend bandwidth' });
+    const apply = () => { st.tau = tauIn.value.trim() || 'auto'; keep(); renderView(); };
+    tauIn.addEventListener('change', apply);
+    const t = await ctx.api.get(ctx.p(`/fits/${fitId}/trends?tau=${encodeURIComponent(st.tau)}`));
+    if (token !== viewToken) return;
+    const parts = [];
+    const r = t.rolling;
+    if (r) {
+      const list = st.raw ? r.params : r.derived;
+      if (!list.some((q) => q.key === st.quantity)) st.quantity = list[0]?.key;
+      const qSel = h('select', {}, list.map((q) => h('option', { value: q.key }, q.label + (st.raw ? ` (${q.key})` : ''))));
+      qSel.value = st.quantity;
+      qSel.addEventListener('change', () => { st.quantity = qSel.value; keep(); renderView(); });
+      const lvl = h('select', {}, h('option', { value: '68' }, '68 % band'), h('option', { value: '95' }, '95 % band'), h('option', { value: 'both' }, 'Both bands'));
+      lvl.value = st.level;
+      lvl.addEventListener('change', () => { st.level = lvl.value; keep(); renderView(); });
+      const box = plotBox('m-roll');
+      parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Rolling '), qSel, lvl,
+        check('raw', 'Raw parameters', { onchange: () => renderView() })), box,
+      legend([['window estimate', VGA.black], ['68 % band', VGA.navy, 'band68'], ['95 % band', VGA.navy, 'band95']]),
+      h('p', { class: 'm-note' }, r.note));
+      const q = list.find((x) => x.key === st.quantity);
+      if (q) {
+        const b = { ...q };
+        if (st.level === '68') b.lo95 = b.hi95 = null;
+        if (st.level === '95') b.lo68 = b.hi68 = null;
+        const ch = banded(r.x, q.mid, b, VGA.navy, q.label);
+        ch.series[0].label = q.label;
+        ch.whiskers = [{ mid: 1 }];
+        setTimeout(() => draw('roll', box, { ...ch, height: 200, x: { time: true }, y: { label: q.unit || q.key } }));
+      }
+    }
+    const bbox = plotBox('m-base');
+    parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Baselines and trend; bandwidth '), tauIn,
+      h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); })),
+    bbox, legend([['session baseline', VGA.black, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']]),
+    h('p', { class: 'm-note' }, t.trend ? `Timescale ${t.trend.tau_str}; scatter ${t.trend.scatter_str}; forecast for today ${t.trend.forecast_str}. ` : '', t.trend_note));
+    clear(panel, parts);
+    // baselines as points at session times, the smoothed level at the same times
+    const x = t.baselines.x;
+    const series = [{ label: 'Session baseline', color: VGA.black, line: false }];
+    const data = [x, t.baselines.h];
+    const bands = [];
+    if (t.trend) {
+      const b = banded(t.trend.x, t.trend.mid, t.trend, VGA.navy, 'Trend');
+      series.push(...b.series);
+      data.push(...b.data.slice(1));
+      for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1 });
+    }
+    setTimeout(() => draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], height: 200, x: { time: true }, y: { label: 'bpm' } }));
+  }
+
+  // ---- Grade curve ----
+  async function renderCurve(panel, token) {
+    const c = await ctx.api.get(ctx.p(`/fits/${fitId}/curve`)).catch((e) => ({ error: e.message }));
+    if (token !== viewToken) return;
+    if (c.error) {
+      clear(panel, h('p', { class: 'm-empty' }, c.error));
+      return;
+    }
+    const fBox = plotBox('m-curve');
+    const mBox = plotBox('m-minutes');
+    const pub = c.published.map((p) => h('div', { class: 'm-row' }, `Published as “${p.name}”`,
+      button('Set current road', () => setCurve('road', p.id), { disabled: c.current.road === p.id }),
+      button('Set current trail', () => setCurve('trail', p.id), { disabled: c.current.trail === p.id }),
+      c.current.road === p.id ? h('b', {}, ' current road') : null, c.current.trail === p.id ? h('b', {}, ' current trail') : null));
+    clear(panel, h('div', { class: 'toolbar' }, button('Publish…', () => publishDialog(c)), h('span', { class: 'muted' }, ` Data cover ${c.support_str}.`)),
+      pub, fBox, legend([['fitted', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95'],
+        ['Strava', VGA.gray, 'dash'], ['Garmin', VGA.teal, 'dash'], ['Minetti', VGA.olive, 'dash']]),
+      h('h4', {}, 'Minutes of moving data per grade'), mBox, h('p', { class: 'm-note' }, c.estimator_str));
+    const gg = c.comparators.grade;
+    const at = (arr) => gg.map((g) => { const i = c.grade.indexOf(g); return i < 0 || arr == null ? null : arr[i]; });
+    const b = banded(gg, at(c.f), { lo68: at(c.lo68), hi68: at(c.hi68), lo95: at(c.lo95), hi95: at(c.hi95) }, VGA.navy, 'Fitted');
+    b.series.push({ label: 'Strava', color: VGA.gray, dash: [4, 3] }, { label: 'Garmin', color: VGA.teal, dash: [2, 2] }, { label: 'Minetti', color: VGA.olive, dash: [6, 2] });
+    b.data.push(c.comparators.strava, c.comparators.garmin, c.comparators.minetti);
+    setTimeout(() => {
+      draw('curve', fBox, { ...b, height: 240, x: { label: 'grade, %' }, y: { label: 'factor' } });
+      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], height: 110, x: { label: 'grade, %' }, y: { label: 'min' } });
+    });
+  }
+
+  async function setCurve(surface, cid) {
+    await ctx.api.put(ctx.p('/curves/current'), { [surface]: cid });
+    renderView();
+  }
+
+  async function publishDialog(c) {
+    const f = fits.find((x) => x.id === fitId);
+    const name = h('input', { type: 'text', value: f ? `${f.name}` : 'Fitted curve', class: 'wide' });
+    const surface = h('select', {}, h('option', { value: '' }, '(none)'), h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
+    surface.value = c.surface || '';
+    const id = `m-cur-${uid}`;
+    const cur = h('input', { type: 'checkbox', id, checked: true });
+    const v = await dialog({
+      title: 'Publish grade curve',
+      body: h('div', {},
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name'), name),
+        h('div', { class: 'field-row' }, h('label', {}, 'Surface '), surface),
+        h('div', { class: 'field-row' }, cur, h('label', { for: id }, 'Make it the current curve for that surface'))),
+      buttons: [{ label: 'Publish', value: true, default: true }, { label: 'Cancel', value: false }],
+    }).result;
+    if (v !== true) return;
+    const r = await ctx.api.post(ctx.p(`/fits/${fitId}/publish`), { name: name.value, surface: surface.value || null, make_current: cur.checked });
+    ctx.status(`Published “${r.curve.name}”`);
+    renderView();
+  }
+
+  // ---- Calibration ----
+  async function renderCalibration(panel, token) {
+    const c = await ctx.api.get(ctx.p(`/fits/${fitId}/calibration?tau=${encodeURIComponent(st.tau)}`));
+    if (token !== viewToken) return;
+    const zBox = plotBox('m-z');
+    const fc = c.forecasts;
+    clear(panel,
+      h('h4', {}, 'Baseline trend: one-step-ahead forecasts of each session'),
+      c.trend ? [kv([{ label: 'z-score spread', value: c.trend.z_sd_str }, { label: 'Coverage', value: c.trend.coverage_str },
+        { label: 'Timescale', value: c.trend.tau_str }]), zBox] : h('p', { class: 'muted' }, c.note),
+      h('h4', {}, 'Recorded forecast errors of new sessions (out-of-sample)'),
+      fc.length ? simpleTable([{ key: 'date_str', title: 'Date' }, { key: 'baseline_str', title: 'Baseline', num: 1 },
+        { key: 'baseline_forecast_str', title: 'Forecast', num: 1 }, { key: 'z_str', title: 'z', num: 1 },
+        { key: 'rms_forecast_str', title: 'HR RMS (forecast)', num: 1 }, { key: 'mean_forecast_str', title: 'Mean', num: 1 },
+        { key: 'rms_fitted_str', title: 'HR RMS (own baseline)', num: 1 }], fc)
+        : h('p', { class: 'muted' }, 'None yet. Each run or ride imported or synced while a fit is current gets one, before any fit uses it.'));
+    if (c.trend) {
+      const x = c.trend.x;
+      setTimeout(() => draw('z', zBox, {
+        series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2] }, { label: '−1', color: VGA.gray, dash: [2, 2] }],
+        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], height: 180, x: { time: true }, y: { label: 'z' },
+      }));
+    }
+  }
+
+  // ---- importing and syncing ---------------------------------------------------------------------------
+  async function importDialog() {
+    const file = h('input', { type: 'file', multiple: true, accept: '.fit,.FIT,.zip' });
+    const v = await dialog({
+      title: 'Import FIT files',
+      body: h('div', { class: 'field-row-stacked' }, h('label', {}, 'FIT files, or zips of them as Garmin Connect exports them:'), file),
+      buttons: [{ label: 'Import', value: true, default: true }, { label: 'Cancel', value: false }],
+    }).result;
+    if (v !== true || !file.files.length) return;
+    const files = [...file.files];
+    const out = { added: [], skipped: [], forecasts: [], refit: null };
+    for (const [i, f] of files.entries()) {
+      ctx.status(`Importing ${i + 1} of ${files.length}: ${f.name}`);
+      const r = await ctx.api.upload(ctx.p('/activities'), { files: f });
+      out.added.push(...r.added);
+      out.skipped.push(...r.skipped);
+      out.forecasts.push(...r.forecasts);
+      if (r.refit) out.refit = { ...(out.refit || {}), ...r.refit };
+    }
+    ctx.status(`Imported ${out.added.length} of ${files.length}`);
+    await refreshActivities();
+    await arrived(out);
+  }
+
+  // Report what arrived and offer, never force, a refit of the current fit's newest window.
+  async function arrived(out) {
+    const n = out.count ?? out.added.length;
+    const lines = [`${n} new ${n === 1 ? 'activity' : 'activities'}.`];
+    for (const s of out.skipped.slice(0, 8)) lines.push(`Skipped ${s.name}: ${s.reason}`);
+    if (out.skipped.length > 8) lines.push(`… and ${out.skipped.length - 8} more skipped.`);
+    for (const f of out.forecasts) lines.push(`${f.date_str}: forecast HR error ${f.rms_forecast_str} RMS (baseline ${f.baseline_str}, forecast ${f.baseline_forecast_str})`);
+    if (out.forecasts.length) refreshPerfLater();
+    if (!out.refit) return messageBox(lines.join('\n'), { title: 'Import' });
+    for (const [sport, params] of Object.entries(out.refit)) {
+      const ok = await confirmBox(`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
+        '(Warm start; the band comes from the jackknife.)', { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
+      if (ok) await startFit('fit', params);
+    }
+  }
+
+  const refreshPerfLater = () => { perfFor = null; };
+
+  async function garminDialog() {
+    const g = await ctx.api.get(ctx.p('/garmin'));
+    const keyIn = h('input', { type: 'password', class: 'wide', autocomplete: 'off', placeholder: g.has_key ? 'stored (hidden); type to replace' : 'paste the Personal API key' });
+    const id = `m-gdef-${uid}`;
+    const def = h('input', { type: 'checkbox', id, checked: g.use_default_key });
+    const v = await dialog({
+      title: 'Sync Garmin',
+      width: 420,
+      body: h('div', {},
+        h('p', {}, 'Downloads new runs and virtual rides with Garmin Connect’s Personal API.'),
+        h('div', { class: 'field-row-stacked' }, h('label', {}, `Personal API key for this profile (${g.has_key ? 'one is stored' : 'none stored'})`), keyIn),
+        h('div', { class: 'field-row' }, def, h('label', { for: id }, 'Without a stored key, let the Garmin library find one itself'))),
+      buttons: [{ label: 'Sync', value: 'sync', default: true }, { label: 'Save', value: 'save' }, { label: 'Cancel', value: false }],
+    }).result;
+    if (!v) return;
+    if (keyIn.value.trim()) await ctx.api.put(ctx.p('/garmin/key'), { key: keyIn.value.trim() });
+    if (def.checked !== g.use_default_key) await ctx.api.put(ctx.p('/garmin'), { use_default_key: def.checked });
+    keyIn.value = '';
+    if (v === 'sync') {
+      const job = await ctx.jobs.start('garmin_sync', {});
+      followJob(job);
+    }
+  }
+
+  ctx.bus.on('job-finished', async (job) => {
+    if (!JOB_KINDS.has(job.kind)) return;
+    if (job.status !== 'done' && job.status !== 'stopped') return;
+    let res = null;
+    try {
+      res = await ctx.jobs.result(job.id);
+    } catch {
+      /* no result */
+    }
+    if (job.kind === 'garmin_sync') {
+      await refreshActivities();
+      if (res?.refit) await arrived({ count: res.n_new, added: [], skipped: [], forecasts: [], refit: res.refit });
+      if (res?.forecasts?.length) perfFor = null;
+    } else if (res?.fit_id) {
+      perfFor = null;
+      await refreshFits(res.fit_id);
+    }
+  });
+  ctx.bus.on('layout', () => renderView());
+
+  // ---- start -----------------------------------------------------------------------------------------
+  syncForm();
+  noteChecked();
+  const models = (await ctx.api.get('/models')).models;
+  clear(modelSel, models.map((m) => h('option', { value: m.id, disabled: m.problems.length > 0, title: m.problems.join('\n') }, m.name)));
+  modelSel.value = models.some((m) => m.id === st.model && !m.problems.length) ? st.model : 'builtin';
+  await refreshActivities();
+  ready = true;
+  await refreshFits();
+  if (st.view && st.view !== views.current()) views.select(st.view);
+  for (const j of ctx.jobs.active()) if (JOB_KINDS.has(j.kind)) followJob(j);
 }
