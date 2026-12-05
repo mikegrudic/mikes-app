@@ -3,6 +3,9 @@
 A session's records are put on a 1 s grid, each record's value held until the next record. The grid is cut into
 pieces wherever the recording pauses, has a gap, or has a stretch removed, and every window lies inside one
 piece: an effort never splices across a pause. Window sums come from cumulative sums.
+
+The monotone curve takes, at each duration, the best effort at that duration or any longer one: an effort held
+for longer was also held for every shorter time, so the bumps of the observed curve are not real.
 """
 
 from dataclasses import dataclass
@@ -11,7 +14,7 @@ import numpy as np
 
 MAX_S = 48 * 3600  # the longest duration on the grid
 GRID_POINTS = 360  # log-spaced points from 1 s to MAX_S, about 70 per decade, before rounding to whole seconds
-KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200)  # always on the grid
+KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 14400, 28800)  # always on the grid
 TICKS = {1: "1 s", 5: "5 s", 15: "15 s", 60: "1 min", 300: "5 min", 1200: "20 min", 3600: "1 h", 7200: "2 h",
          14400: "4 h", 28800: "8 h", 86400: "24 h"}  # fmt: skip
 GAP_EXTRA_S = 4.0  # a step this much longer than the recording's usual step is a gap
@@ -99,11 +102,13 @@ def window_means(c: np.ndarray, start: np.ndarray, d: np.ndarray) -> np.ndarray:
 @dataclass
 class Envelope:
     """The best over several sessions per duration: the value, which session set it (index into the list given,
-    -1 where none) and where its window starts (as the sessions' starts were given; NaN where none)."""
+    -1 where none) and where its window starts (as the sessions' starts were given; NaN where none). On a
+    monotone envelope ``held`` is the duration (s) that window actually lasts, which may be longer."""
 
     best: np.ndarray
     which: np.ndarray
     start: np.ndarray
+    held: np.ndarray | None = None
 
 
 def envelope(best: np.ndarray, start: np.ndarray) -> Envelope:
@@ -144,3 +149,52 @@ def constant_work(best: np.ndarray, durations: np.ndarray = DURATIONS) -> float 
     if not ok.any():
         return None
     return float(np.exp(np.mean(np.log(best[ok] * durations[ok]))))
+
+
+def monotone(best: np.ndarray) -> np.ndarray:
+    """Running maximum from the long end along the last axis: the best at each duration or any longer one. NaN (no
+    session that long) stays NaN."""
+    best = np.asarray(best, float)
+    filled = np.where(np.isnan(best), -np.inf, best)
+    m = np.maximum.accumulate(filled[..., ::-1], axis=-1)[..., ::-1]
+    return np.where(np.isnan(best), np.nan, m)
+
+
+def monotone_envelope(env: Envelope, durations: np.ndarray = DURATIONS) -> Envelope:
+    """``env`` made monotone. Each point keeps the session and window of the duration whose effort it takes (its
+    own where that is the best), and ``held`` is the duration that effort was held for."""
+    best = np.asarray(env.best, float)
+    src = np.full(len(best), -1)
+    top, k = -np.inf, -1
+    for j in range(len(best) - 1, -1, -1):
+        if not np.isnan(best[j]):
+            if best[j] >= top:
+                top, k = best[j], j
+            src[j] = k
+    ok = src >= 0
+    at = np.maximum(src, 0)
+    return Envelope(
+        best=np.where(ok, best[at], np.nan),
+        which=np.where(ok, np.asarray(env.which)[at], -1),
+        start=np.where(ok, np.asarray(env.start, float)[at], np.nan),
+        held=np.where(ok, np.asarray(durations, float)[at], np.nan),
+    )
+
+
+def cover_times(speed: np.ndarray, distance: float, durations: np.ndarray = DURATIONS) -> tuple[np.ndarray, np.ndarray]:
+    """(t, j): the first duration at which speed x duration reaches ``distance``, along the last axis of ``speed``
+    (on ``durations``), interpolated linearly between the grid points either side, and the grid index at or
+    after it. NaN and -1 where no grid point reaches the distance, or the first one already does (no shorter
+    duration to interpolate from)."""
+    speed = np.asarray(speed, float)
+    d = np.asarray(durations, float)
+    c = speed * d
+    reach = np.nan_to_num(c, nan=-np.inf) >= distance
+    j = np.argmax(reach, axis=-1)
+    ok = reach.any(axis=-1) & (j > 0)
+    j = np.where(ok, j, 1)
+    c1 = np.take_along_axis(c, j[..., None], -1)[..., 0]
+    c0 = np.take_along_axis(c, (j - 1)[..., None], -1)[..., 0]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = d[j - 1] + (distance - c0) * (d[j] - d[j - 1]) / (c1 - c0)
+    return np.where(ok, t, np.nan), np.where(ok, j, -1)

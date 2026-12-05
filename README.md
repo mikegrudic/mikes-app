@@ -19,7 +19,10 @@ The compute runs in a Python process on your own machine; the browser tab is its
   runs the best grade-adjusted pace, under the selected fit's grade factor and with bands from its parameter
   draws. It covers every session of the sport that is not excluded, between dates you set, with an optional second
   range to compare. No window spans a pause, a recording gap or a flagged stretch, and a click on a point opens
-  the session that set it, zoomed to that stretch, so a bogus record can be flagged.
+  the session that set it, zoomed to that stretch, so a bogus record can be flagged. Each curve is drawn monotone
+  (at each duration, the best effort held that long or longer) over the observed one. From the monotone curve a
+  table, saved as CSV, gives the time and pace in which runs covered standard race distances, grade-adjusted
+  (flat-equivalent, not race results), or the best power at standard durations for rides.
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
 
 Under the map, **Plots** and **Splits** are tabs. Each plot has a checkbox that shows or hides it and a button that

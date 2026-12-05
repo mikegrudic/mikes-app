@@ -127,3 +127,66 @@ def test_window_means_and_constant_work():
     d = D[D <= 3600]
     assert E.constant_work(20000.0 / d, d) == pytest.approx(20000.0)
     assert E.constant_work(np.full(3, np.nan), D[:3]) is None
+
+
+# --- the monotone curve and race-distance times ---------------------------------------------------------------
+
+
+def test_monotone_is_non_increasing_and_keeps_a_curve_that_already_is():
+    rng = np.random.default_rng(0)
+    raw = np.r_[np.sort(rng.uniform(2, 6, 40))[::-1] + rng.normal(0, 0.3, 40), np.full(5, np.nan)]
+    m = E.monotone(raw)
+    assert np.all(np.diff(m[:40]) <= 0) and np.all(m[:40] >= raw[:40]) and np.isnan(m[40:]).all()
+    already = np.r_[np.linspace(6, 2, 30), np.nan]
+    assert np.array_equal(E.monotone(already), already, equal_nan=True)
+    # along the last axis, draw by draw
+    assert np.array_equal(E.monotone(np.stack([raw, raw])), np.stack([m, m]), equal_nan=True)
+
+
+def test_a_dip_is_filled_from_the_longer_effort_that_reports_where_it_was_held():
+    durations = np.array([5, 10, 20, 40, 80])
+    env = E.Envelope(
+        best=np.array([6.0, 4.0, 4.5, 3.0, np.nan]),  # 10 s dips below the 20 s best
+        which=np.array([0, 1, 2, 1, -1]),
+        start=np.array([100.0, 200.0, 300.0, 400.0, np.nan]),
+    )
+    m = E.monotone_envelope(env, durations)
+    assert m.best[:4].tolist() == [6.0, 4.5, 4.5, 3.0] and np.isnan(m.best[4])
+    assert m.which.tolist() == [0, 2, 2, 1, -1]  # 10 s inherits session 2's 20 s effort
+    assert m.start[1] == 300.0 and m.held[1] == 20 and m.held[2] == 20 and m.held[0] == 5
+    assert np.isnan(m.held[4]) and np.isnan(m.start[4])
+
+
+def test_cover_time_of_a_constant_speed_is_distance_over_speed():
+    speed = np.where(D <= 7200, 4.0, np.nan)
+    for dist in (1609.344, 5000.0, 21097.5):
+        t, j = E.cover_times(speed, dist)
+        assert t == pytest.approx(dist / 4.0, rel=1e-12) and D[j - 1] < dist / 4.0 <= D[j]
+    # longer than anything the data reach: no value; nor when the first duration already covers it
+    t, j = E.cover_times(speed, 4.0 * 7200 + 1)
+    assert np.isnan(t) and j == -1
+    t, j = E.cover_times(speed, 2.0)
+    assert np.isnan(t) and j == -1
+
+
+def test_cover_time_from_a_planted_fast_interval():
+    t = np.arange(3600.0)
+    v = np.full(3600, 3.0)
+    v[1000:1300] = 5.0  # 300 s at 5 m/s
+    best, start = curve(t, v)
+    env = E.monotone_envelope(E.envelope(best[None], start[None]))
+    tc, _ = E.cover_times(env.best, 1000.0)  # 200 s at 5 m/s, inside the interval
+    assert tc == pytest.approx(200.0, rel=1e-9)
+    # past the interval the best is diluted: 2000 m in t s with 300 s at 5 and the rest at 3
+    tc, _ = E.cover_times(env.best, 2000.0)
+    assert tc == pytest.approx((2000.0 - 300.0 * 5.0) / 3.0 + 300.0, rel=1e-9)
+
+
+def test_cover_time_takes_the_first_crossing():
+    durations = np.array([10.0, 20.0, 30.0, 40.0])
+    speed = np.array([9.0, 5.5, 3.0, 3.0])  # distance 90, 110, 90, 120: crosses 100 m first between 10 and 20 s
+    tc, j = E.cover_times(speed, 100.0, durations)
+    assert tc == pytest.approx(15.0) and j == 1
+    draws = np.stack([speed, speed, np.array([5.0, 5.0, 4.0, 3.2])])  # third: 50, 100: exactly at 20 s
+    tc, j = E.cover_times(draws, 100.0, durations)
+    assert tc.tolist() == pytest.approx([15.0, 15.0, 20.0]) and j.tolist() == [1, 1, 1]

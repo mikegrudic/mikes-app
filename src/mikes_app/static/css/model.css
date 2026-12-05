@@ -57,6 +57,23 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-swatch.hatch, .m-badmark { border: 1px solid var(--shadow); background: repeating-linear-gradient(135deg, var(--shadow) 0 1px, #fff 1px 4px); }
 .m-badmark { display: inline-block; width: 8px; height: 8px; vertical-align: -1px; }
 
+/* Best efforts: the table from the monotone curve under the plots, scrolling past about eight rows */
+.m-efftablehead button { min-width: 0; min-height: 19px; padding: 0 8px; font-weight: normal; }
+.m-fold { min-width: 0 !important; min-height: 0 !important; width: 16px; height: 16px; padding: 0 !important; font-size: 8px; }
+.m-views .m-efftable { max-height: min(168px, 21vh); margin-top: 2px; }
+.m-efftable tr.m-pickable { cursor: pointer; }
+.m-efftable tr.m-pickable:hover td { background: var(--navy, #000080); color: #fff; }
+.m-efftable tr.m-uncovered td { color: var(--shadow); }
+.m-views .m-effpane { flex: 1 1 0; min-height: 300px; display: grid; grid-template-columns: minmax(0, 1fr) 11px 330px;
+  grid-template-rows: minmax(0, 1fr); gap: 4px; }
+.m-views .m-effpane.m-side-folded { grid-template-columns: minmax(0, 1fr) 11px; }
+.m-effplots { min-height: 0; display: flex; flex-direction: column; }
+.m-effplots > * { flex: none; }
+.m-effside { min-width: 0; min-height: 0; overflow-y: auto; }
+.m-views .m-effside .m-efftable { max-height: none; }
+.m-effside .m-efftablehead { margin-top: 0; }
+.m-views .m-effside .m-efftable th { white-space: normal; } /* long comparison headings wrap in the narrow column */
+
 /* Sessions: a short scrolling error table above one session's plots, the HR plot the largest */
 .m-perf { display: flex; flex-direction: column; }
 .m-perfhead { padding: 0 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -112,6 +129,7 @@ body.phone .m-res { height: 90px; }
 body.phone .m-in { height: 100px; }
 body.phone .m-s-grade .m-in { height: 120px; }
 body.phone .m-sidehandle { display: none; }
+body.phone .m-views .m-effpane { display: flex; flex-direction: column; }
 body.phone .m-side-folded .m-sessside { display: flex; }
 body.phone .m-perf .table-scroll { height: 260px; }
 body.phone .m-sessside { order: -1; }

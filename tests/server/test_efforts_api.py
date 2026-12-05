@@ -214,3 +214,86 @@ def test_curves_are_cached_per_session_and_flags_invalidate(root, monkeypatch):
     A.annotate(root, "me", ids[0], bad=[{"from": 100, "to": 200}])
     SE.best_efforts(root, "me", fid, [(None, None)])
     assert loaded == [ids[0]]
+
+
+# --- the monotone curve and the tables ------------------------------------------------------------------------
+
+
+def test_runs_monotone_line_and_race_table(root, client):
+    ids, fid = model_ui.seed(root)
+    out = efforts(client, fid)
+    (line,) = out["lines"]
+    mono, obs = np.array(line["y"], float), np.array(line["observed"]["y"], float)
+    assert np.all(np.diff(mono) >= -1e-12) and np.all(mono <= obs + 1e-12)  # pace: never faster for longer
+    assert np.any(mono < obs - 1e-6)  # the synthetic hills leave bumps to fill
+    # an inherited point says how long its effort was held, and opens that stretch
+    k = int(np.argmax(obs - mono))
+    assert line["notes"][k].startswith("held ") and line["to_min"][k] - line["from_min"][k] > out["x"][k] / 60
+
+    t = out["table"]
+    assert t["title"] == "Grade-adjusted distance covered, from the monotone curve" and "not race results" in t["note"]
+    assert [c["title"] for c in t["columns"]] == ["Distance", "Time", "Pace (/mi)", "Time, 68 %", "Set by"]
+    rows = {r["name"]: r for r in t["rows"]}
+    assert list(rows)[:4] == ["400 m", "800 m", "1500 m", "1 mile"] and list(rows)[-1] == "100 miles"
+    # the 20 min runs cover a mile but not 5 km
+    mile, five = rows["1 mile"], rows["5 km"]
+    assert mile["aid"] in ids and mile["time_s"] < 1199
+    assert five["time_s"] is None and five["set"] == "not yet covered" and five["time"] == "—" and five["aid"] is None
+    # time from the monotone curve: speed x time reaches the distance there; pace is time over distance
+    d = np.array(out["x"], float)
+    v = 1609.344 / (mono * 60)  # m/s
+    tc, _ = E.cover_times(v, 1609.344, d)
+    assert mile["time_s"] == pytest.approx(float(tc), rel=1e-9)
+    assert mile["pace"] == mile["time"]  # a mile's pace per mile is its time
+    lo, hi = (int(x) * 60 + int(y) for x, y in (p.split(":") for p in mile["interval"].split("–")))
+    assert lo <= round(mile["time_s"]) <= hi + 1
+
+
+def test_identical_draws_give_a_zero_width_time_interval(root, client):
+    _, fid = model_ui.seed(root)
+    d = F.fit_dir(root, "me", fid)
+    fit = Fit.load(d)
+    fit.ensemble.draws = np.tile(fit.theta, (len(fit.ensemble.draws), 1))
+    fit.save(d)
+    rows = [r for r in efforts(client, fid)["table"]["rows"] if r["time_s"]]
+    assert rows and all(r["lo_s"] == pytest.approx(r["time_s"], rel=1e-12) for r in rows)
+    assert all(r["hi_s"] == pytest.approx(r["time_s"], rel=1e-12) for r in rows)
+
+
+def test_comparison_columns_and_csv(root, client):
+    ids, fid = model_ui.seed(root)
+    days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]
+    q = {"compare": "dates", "cmp_from": days[4]}
+    t = efforts(client, fid, **q)["table"]
+    assert [c["title"] for c in t["columns"]][-2:] == [f"Time, From {days[4]}", f"Pace, From {days[4]}"]
+    mile = next(r for r in t["rows"] if r["name"] == "1 mile")
+    assert mile["cmp_s"] >= mile["time_s"] - 1e-9  # two of six runs: no faster than all of them
+    r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params=q)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "best%20efforts%20runs.csv" in r.headers["content-disposition"]
+    lines = r.text.splitlines()
+    assert lines[0] == ("Distance,Distance (m),Time,Pace (/mi),Time 68 % low,Time 68 % high,Set on,From,To,Held for,"
+                        f'"Time, From {days[4]}","Pace, From {days[4]}"')  # fmt: skip
+    cells = next(x for x in lines if x.startswith("1 mile,")).split(",")
+    assert cells[1] == "1609.34" and cells[2] == mile["time"] and cells[3] == mile["pace"]
+    assert cells[-2:] == [mile["cmp_time"], mile["cmp_pace"]]
+    assert lines[-1].startswith("100 miles,160934") and lines[-1].count(",,") >= 3  # not covered: empty cells
+    assert client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"from": "2030-01-01"}).status_code == 400
+
+
+def test_rides_table_and_csv(root, client):
+    _, fid = seed_rides(root)
+    out = efforts(client, fid, compare="dates", cmp_from=fx.T0.date().isoformat())
+    t = out["table"]
+    assert t["title"] == "Best power at standard durations, from the monotone curve"
+    names = [r["name"] for r in t["rows"]]
+    assert names == ["5 s", "15 s", "1 min", "5 min", "20 min", "1 h"]  # none longer: the rides last under 20 min
+    for r in t["rows"]:
+        if r["duration_s"] >= 1200:
+            assert r["power_w"] is None and r["set"] == "not yet covered" and r["cmp_power"] == "—"
+            continue
+        assert r["power_w"] == pytest.approx(at(out, 0, r["duration_s"])) and r["aid"]
+        assert r["cmp_power"] == r["power"]  # the comparison range holds every ride
+    csv = client.get(f"/api/p/me/fits/{fid}/efforts.csv").text.splitlines()
+    assert csv[0] == "Duration,Duration (s),Power (W),Set on,From,To,Held for"
+    assert csv[3].startswith("1 min,60,") and len(csv) == 7

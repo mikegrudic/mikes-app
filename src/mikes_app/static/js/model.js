@@ -760,30 +760,31 @@ export async function mount(el, ctx) {
       button('All', () => { st.effFrom = st.effThrough = ''; keep(); renderView(); }),
       h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates);
   };
+  // per range: the monotone curve (with bands; its points name their sessions) and the observed one (thin, dotted)
   const LINE_STYLE = [{ color: VGA.black, band: VGA.navy, width: 3 }, { color: VGA.maroon, band: VGA.maroon, width: 1 }];
 
   async function renderEfforts(panel, token) {
     const bar = effortsBar();
     if (!panel.querySelector('.m-eff')) clear(panel, bar, h('p', { class: 'muted' }, 'Finding the best efforts…'));
     else panel.replaceChild(bar, panel.firstChild);
-    const q = new URLSearchParams({ from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+    const q = effortsQuery();
     const e = await ctx.api.get(ctx.p(`/fits/${fitId}/efforts?${q}`), { quiet: true }).catch((err) => ({ error: err.message }));
     if (token !== viewToken) return;
     if (e.error || !e.x.length) {
       clear(panel, bar, h('p', { class: e.error ? 'error-text' : 'm-empty' }, e.error || `No ${st.sport === 'ride' ? 'rides' : 'runs'} in this range.`));
       return;
     }
-    // each line with its bands; a click on a line opens the session that set the point
-    const build = (ys, ref) => {
+    // a click on a line opens the session that set the point
+    const build = (mono, observed, banded) => {
       const series = [], data = [e.x], bands = [], items = [], lineOf = {};
       e.lines.forEach((ln, li) => {
         const sty = LINE_STYLE[li];
         series.push({ label: ln.label, color: sty.color, width: sty.width, notes: ln.notes });
-        data.push(ys[li]);
+        data.push(mono[li]);
         const at = data.length - 1;
         lineOf[at] = ln;
         items.push([ln.label, sty.color]);
-        if (ref) return;
+        if (!banded) return;
         for (const level of ['95', '68']) {
           if (!ln[`lo${level}`]) continue;
           series.push({ label: `${level} % low`, color: sty.band, line: false }, { label: `${level} % high`, color: sty.band, line: false });
@@ -792,6 +793,12 @@ export async function mount(el, ctx) {
         }
         if (ln.bands) items.push(['68 %', sty.band, 'band68'], ['95 %', sty.band, 'band95']);
       });
+      e.lines.forEach((ln, li) => {
+        const sty = LINE_STYLE[li];
+        series.push({ label: ln.observed.label, color: sty.color, width: 1, dash: [1, 2] });
+        data.push(observed[li]);
+        items.push([ln.observed.label, sty.color, 'dash']);
+      });
       return { series, data, bands, items, lineOf };
     };
     const pick = (lineOf) => (i, k) => {
@@ -799,30 +806,77 @@ export async function mount(el, ctx) {
       if (ln?.aid[i]) openSessionAt(ln.aid[i], ln.from_min[i], ln.to_min[i]);
     };
     const x = { label: 'duration', log: true, ticks: e.x_ticks, range: e.x_range, format: e.x_format };
-    const main = build(e.lines.map((ln) => ln.y));
+    const main = build(e.lines.map((ln) => ln.y), e.lines.map((ln) => ln.observed.y), true);
     if (e.reference) {
       main.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
       main.data.push(e.reference.y);
       main.items.push([e.reference.label, VGA.gray, 'dash']);
     }
     const box = plotBox('m-eff m-fill');
-    const parts = [bar, plotHead(e.title, main.items, 'm-plothead m-h4'), box];
+    const plots = [plotHead(e.title, main.items, 'm-plothead m-h4'), box];
     let work = null, wbox = null;
     if (e.work) {
-      work = build(e.work.lines, true);
+      work = build(e.work.lines, e.work.observed, false);
       work.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
       work.data.push(e.x.map(() => e.reference?.work_kj ?? null));
       if (e.reference) work.items.push([e.reference.work_label, VGA.gray, 'dash']);
       wbox = plotBox('m-effwork m-fill');
-      parts.push(plotHead(e.work.title, work.items, 'm-plothead m-h4'), wbox);
+      plots.push(plotHead(e.work.title, work.items, 'm-plothead m-h4'), wbox);
     }
-    parts.push(h('p', { class: 'm-note' }, e.note));
-    clear(panel, parts);
+    // the runs' wide table goes under the plot; the rides' narrow one beside their two plots, in a folding column
+    if (!e.table) clear(panel, bar, plots, h('p', { class: 'm-note' }, e.note));
+    else if (!e.work) clear(panel, bar, plots, effortsTable(e.table, q, false), h('p', { class: 'm-note' }, e.note));
+    else {
+      const open = st.effTable !== false;
+      const handle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', title: open ? 'Hide the table' : 'Show the table',
+        onclick: () => { st.effTable = !open; keep(); renderView(); } }, open ? '▶' : '◀');
+      clear(panel, bar, h('div', { class: 'm-effpane' + (open ? '' : ' m-side-folded') }, h('div', { class: 'm-effplots' }, plots), handle,
+        open ? h('div', { class: 'm-effside' }, effortsTable(e.table, q, true)) : null), h('p', { class: 'm-note' }, e.note));
+    }
     setTimeout(() => {
       draw('efforts', box, { ...main, group: EFFORT_GROUP, onPick: pick(main.lineOf), x,
         y: { label: e.y_label, format: e.y_format, invert: e.y_invert, ticks: e.y_ticks || undefined, range: e.y_range || undefined } });
       if (work) draw('effwork', wbox, { ...work, group: EFFORT_GROUP, onPick: pick(work.lineOf), x, y: { label: e.work.y_label, format: e.work.y_format, log: true } });
     });
+  }
+
+  const effortsQuery = () => new URLSearchParams({ from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+
+  // The table from the monotone curve; a row opens the session that set it. Under a plot it folds under its
+  // heading; in a side column the column folds instead.
+  function effortsTable(t, q, side) {
+    const open = side || st.effTable !== false;
+    const fold = side ? null : h('button', { type: 'button', class: 'm-fold', title: open ? 'Hide the table' : 'Show the table',
+      onclick: () => { st.effTable = !open; keep(); renderView(); } }, open ? '▼' : '▶');
+    const head = h('div', { class: 'm-plothead m-h4 m-efftablehead' }, h('span', { class: 'm-plottitle' }, fold, fold ? ' ' : null, t.title),
+      button('Save CSV…', () => saveEffortsCsv(q)));
+    if (!open) return head;
+    const rows = t.rows.map((r) => h('tr', { class: r.aid ? 'm-pickable' : 'm-uncovered', title: r.aid ? 'Open the session that set it' : null,
+      onclick: () => r.aid && openSessionAt(r.aid, r.from_min, r.to_min) },
+    t.columns.map((c) => h('td', { class: c.num ? 'num' : null }, r[c.key] ?? ''))));
+    return h('div', { class: 'm-efftablebox' }, head,
+      h('div', { class: 'sunken-panel m-tbl m-efftable' }, h('table', {},
+        h('thead', {}, h('tr', {}, t.columns.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))), h('tbody', {}, rows))),
+      h('p', { class: 'm-note' }, t.note));
+  }
+
+  async function saveEffortsCsv(q) {
+    let r;
+    try {
+      r = await fetch(ctx.api.url(ctx.p(`/fits/${fitId}/efforts.csv?${q}`)));
+    } catch {
+      return messageBox("Cannot reach the Mike's App server.", { title: 'Save CSV', icon: 'error' });
+    }
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      return messageBox(j.error || `${r.status} ${r.statusText}`, { title: 'Save CSV', icon: 'error' });
+    }
+    const m = /filename\*=utf-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '');
+    const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : 'best efforts.csv' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
   // ---- Calibration ----

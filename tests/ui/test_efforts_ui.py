@@ -34,7 +34,7 @@ def test_runs_tooltip_and_click_through_to_the_session(model):
     expect(head).to_contain_text("Best grade-adjusted pace by duration")
     expect(head).to_contain_text("All (6 runs)")
     expect(head).to_contain_text("68 %")
-    assert "parameter draws" in model.locator("[data-tab=efforts] .m-note").inner_text()
+    assert "parameter draws" in model.locator("[data-tab=efforts] .m-note").last.inner_text()
 
     over = model.locator(".m-eff .u-over").bounding_box()
     p = model.locator(".m-eff").evaluate(POINT)
@@ -68,7 +68,8 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     cmp_from.dispatch_event("change")
     head = model.locator("[data-tab=efforts] .m-plothead").first
     expect(head).to_contain_text("From 2026-09-05 (4 runs)")
-    model.wait_for_function("document.querySelector('.m-eff').chart.u.series.length === 11")  # x, 2 lines, 8 band edges
+    # x, 2 monotone lines, 8 band edges, 2 observed lines
+    model.wait_for_function("document.querySelector('.m-eff').chart.u.series.length === 13")
 
     efforts_api.seed_rides(tmp_path / "data")
     model.reload()
@@ -86,3 +87,51 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     model.mouse.move(over["x"] + p["x"], over["y"] + p["y"])
     expect(model.locator(".m-eff .chart-tip")).to_contain_text(re.compile(r"rides\) \d+ W\n .*into it"))
     expect(model.locator(".m-effwork .chart-tip")).to_contain_text(re.compile(r"\d kJ"))
+    # the rides' table sits in a side column that folds, and saves as CSV
+    side = model.locator(".m-effside .m-efftable")
+    expect(side).to_contain_text("5 min")
+    expect(model.locator(".m-effside")).to_contain_text("Best power at standard durations, from the monotone curve")
+    with model.expect_download() as dl:
+        model.locator(".m-effside").get_by_role("button", name="Save CSV…").click()
+    assert dl.value.suggested_filename == "best efforts rides.csv"
+    assert Path(dl.value.path()).read_text().startswith("Duration,Duration (s),Power (W),Set on,From,To,Held for")
+    model.locator(".m-effpane .m-sidehandle").click()
+    expect(model.locator(".m-effside")).to_have_count(0)
+
+
+def test_race_table_monotone_line_and_row_click(model):
+    open_view(model)
+    head = model.locator("[data-tab=efforts] .m-plothead").first
+    expect(head).to_contain_text("All, observed")
+    # the thick line is monotone: pace never faster at a longer duration, and never slower than observed
+    mono, obs = model.locator(".m-eff").evaluate("el => [el.chart.u.data[1], el.chart.u.data[6]]")
+    pairs = [(a, b) for a, b in zip(mono, obs) if a is not None and b is not None]
+    assert all(a <= b + 1e-9 for a, b in pairs)
+    assert all(b >= a - 1e-9 for a, b in zip([p[0] for p in pairs], [p[0] for p in pairs][1:]))
+
+    table = model.locator("[data-tab=efforts] .m-efftable")
+    expect(model.locator("[data-tab=efforts] .m-efftablehead")).to_contain_text(
+        "Grade-adjusted distance covered, from the monotone curve"
+    )
+    expect(table.locator("thead")).to_contain_text("Time, 68 %")
+    mile = table.locator("tbody tr", has_text="1 mile")
+    expect(mile).to_have_class(re.compile("m-pickable"))
+    expect(mile.locator("td").nth(1)).to_have_text(re.compile(r"^\d+:\d\d$"))
+    expect(table.locator("tbody tr", has_text="Marathon").first).to_contain_text("not yet covered")
+
+    row = httpx.get(f"{model.base}/api/p/me/fits/{model.fid}/efforts").json()["table"]["rows"][3]
+    assert row["name"] == "1 mile"
+    mile.click()
+    expect(model.locator(".m-views > menu > li", has_text="Sessions")).to_have_attribute("aria-selected", "true")
+    model.locator(".m-hr canvas").first.wait_for()
+    expect(model.locator(".m-sesshead")).to_contain_text(row["set"].split(",")[0])
+    model.wait_for_function(
+        f"(() => {{ const r = document.querySelector('.m-hr').chart.xRange(); "
+        f"return Math.abs(r[0] - {row['from_min']}) < 1e-6 && Math.abs(r[1] - {row['to_min']}) < 1e-6; }})()"
+    )
+
+    # the table folds away and stays folded
+    model.get_by_role("tab", name="Best efforts").click()
+    model.locator("[data-tab=efforts] .m-fold").click()
+    expect(model.locator("[data-tab=efforts] .m-efftable")).to_have_count(0)
+    expect(model.locator("[data-tab=efforts] .m-efftablehead")).to_be_visible()

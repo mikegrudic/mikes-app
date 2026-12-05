@@ -35,13 +35,15 @@ CACHE_VERSION = 1
 class Line:
     """The best efforts of the sessions in one date range. ``env.start`` is the start of each record's window in
     seconds on its session's clock; ``env.which`` indexes ``rows``. ``draws`` (K, D) is the envelope under each
-    parameter draw, for runs under a fit with draws."""
+    parameter draw, for runs under a fit with draws. ``mono`` and ``mono_draws`` are the same made monotone."""
 
     lo: date | None
     hi: date | None
     rows: list[dict]
     env: E.Envelope
     draws: np.ndarray | None = None
+    mono: E.Envelope | None = None
+    mono_draws: np.ndarray | None = None
 
 
 def candidates(root: Path, pid: str, sport: str) -> list[dict]:
@@ -206,4 +208,7 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple[date | None,
     ens = src.fit.ensemble
     if src.sport == "run" and ens is not None and len(ens.draws):
         draw_envelopes(src, lines, by_id)
+    for line in lines:
+        line.mono = E.monotone_envelope(line.env)
+        line.mono_draws = None if line.draws is None else E.monotone(line.draws)
     return src, lines, skipped
