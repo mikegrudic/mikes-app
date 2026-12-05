@@ -15,6 +15,7 @@ from mikes_app.server import (
     routes_curves,
     routes_finder,
     routes_fits,
+    routes_geocode,
     routes_jobs,
     routes_meta,
     routes_plan,
@@ -86,6 +87,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_curves,
         routes_workouts,
         routes_predict,
+        routes_geocode,
     ):
         app.include_router(module.router)
 
