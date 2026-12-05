@@ -76,8 +76,9 @@ def arr(x):
 @pytest.mark.parametrize("pid,units,unit,unit_m", [("me", "imperial", "mi", MI), ("alex", "metric", "km", KM)])
 def test_matches_core(client, pid, units, unit, unit_m):
     rid = add(client, pid=pid)
+    client.put(f"/api/p/{pid}/settings", json={"route_smooth_m": 50})  # smoothing is the profile's
     j = plan_of(client, rid, pid, target={"field": "time", "text": "6:00:00"}, fatigue_pct=4, bias=0.01,
-                technical="3-4 20", split_mode="distance-waypoints", smoothing_m=50)  # fmt: skip
+                technical="3-4 20", split_mode="distance-waypoints")  # fmt: skip
     p = core(target=("time", 21600.0), fatigue_per_h=0.04, bias=0.01, split_unit=unit, smoothing_m=50.0,
              technical=((3 * unit_m, 4 * unit_m, 0.2),), split_mode="distance-waypoints")  # fmt: skip
     assert (j["units"], j["dist_unit"], j["ele_unit"]) == (units, unit, "ft" if units == "imperial" else "m")

@@ -171,7 +171,7 @@ def test_imperial_search_submits_a_route_search_job(client):
     assert kw["trailhead_roads_m"] == pytest.approx(304.8) and kw["turn_penalty_ft"] == 50 and kw["min_loop_mi"] == 2
     assert kw["ways"] == {"include": [123, 456], "exclude": []}
     assert kw["both_sides"] == ["Main Street", "NY 9D"]
-    assert "smooth_m" not in kw and "seg_max_m" not in kw  # vertmaxxer's defaults
+    assert kw["smooth_m"] == 50 and "seg_max_m" not in kw  # the profile's search smoothing; vertmaxxer's default
     settings = {r["label"]: r["value"] for r in p["settings"]}
     assert settings["Budget"] == "5:00 at 13:00 /mi GAP" and settings["Time limit"] == "30 s"
     assert settings["Turn penalty"] == "50 ft"

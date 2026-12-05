@@ -3,7 +3,7 @@
 Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file
 in the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road |
 trail | both, runs), window {kind: single | boxcar | exp, days, until: "YYYY-MM-DD" (inclusive, default
-today)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
+today), from: "YYYY-MM-DD" (no session before it is eligible; default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
 n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava, Garmin and flat
 curves too; runs), workers, start_from (a fit id to warm-start from, single start), name.
 
@@ -20,6 +20,7 @@ from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
 from mikes_app.store import fits as F
+from mikes_app.store.profiles import get_settings
 
 MIN_DRAWS = 10  # a stopped bootstrap with fewer replicates falls back to the jackknife
 COMPARE = (("strava", "Strava"), ("garmin", "Garmin"), ("flat", "Flat (no GAP)"))
@@ -43,7 +44,7 @@ def select(ctx, p):
     model = F.build_model(root, p)
     kw = F.fit_kwargs(model, p)
     at = F.window_end(p["window"]["until"])
-    rows = F.candidate_rows(root, pid, p, F.window_span(p["window"], at), at)
+    rows = F.candidate_rows(root, pid, p, F.eligible_since(p["window"], at), at)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
     sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log)
     w = F.window_weights([s.start for s in sessions], p["window"], at) if sessions else np.zeros(0)
@@ -65,7 +66,7 @@ def fixed_curve_model(name):
 
 
 def run(ctx):
-    p = F.normalize(ctx.params)
+    p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid)["grade_half_m"])
     root, pid = ctx.data_root, ctx.pid
     model, kw, sessions, w, at, skipped = select(ctx, p)
     n = len(sessions)

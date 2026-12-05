@@ -222,13 +222,18 @@ def get_activity(root: Path, pid: str, aid: str) -> dict:
     raise NotFound(f"no activity {aid!r}")
 
 
-def load_session(root: Path, pid: str, aid: str) -> S.Session:
-    """The parsed, cached session, cleaned for the model of its sport."""
+def load_session(root: Path, pid: str, aid: str, grade_half_m: float | None = None) -> S.Session:
+    """The parsed, cached session, cleaned for the model of its sport. A run's grade uses the window
+    ``grade_half_m``, by default the profile's setting."""
     p = raw_path(root, pid, aid)
     summary, _ = S.decode_cached(p, session_cache(root, pid))
     sport = SPORTS.get(summary["sport"])
     if sport == "run":
-        return S.load_run(p, session_cache(root, pid))
+        if grade_half_m is None:
+            from mikes_app.store.profiles import get_settings
+
+            grade_half_m = get_settings(root, pid)["grade_half_m"]
+        return S.load_run(p, session_cache(root, pid), grade_half_m=grade_half_m)
     if sport == "ride":
         return S.load_ride(p, session_cache(root, pid))
     raise ValueError(f"activity {aid} is a {summary['sport']} activity, not a run or ride")

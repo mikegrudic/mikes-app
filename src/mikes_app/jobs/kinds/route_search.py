@@ -2,7 +2,11 @@
 route, then storing the result in the route library.
 
 Params (written by ``server/routes_finder.py``): ``kwargs`` for find_route in vertmaxxer's units, ``curves``
-{"road": cid, "trail": cid}, ``units`` and ``settings`` (Info rows describing the request).
+{"road": cid, "trail": cid}, ``units``, ``settings`` (Info rows describing the request) and ``plan_target`` (the
+planner's target for the route: the GAP or pace of a time budget, or null).
+
+The stored route keeps the search's own elevation and road flags (``searched.npz``), and its saved plan settings
+start as the search scored it, so the pacing plan's time is the time the search budgeted.
 
 Events besides ``progress``:
 
@@ -24,7 +28,7 @@ import numpy as np
 from mikes_app.jobs import JobError
 from mikes_app.server import fmt
 from mikes_app.store.fs import write_json
-from mikes_app.store.routes import add_route
+from mikes_app.store.routes import LAST_PLAN, add_route, save_plan, save_searched
 
 EVERY = 0.5  # s between route events; improvements in between still reach the chart through ``trace``
 
@@ -225,5 +229,9 @@ def run(ctx):
             "search": {"kwargs": kwargs, "curves": p["curves"]},
         },
     )
+    save_searched(ctx.data_root, ctx.pid, meta["id"], r.lat, r.lon, r.z,
+                  np.ones(len(r.lat), bool) if r.street is None else r.street)  # fmt: skip
+    save_plan(ctx.data_root, ctx.pid, meta["id"], LAST_PLAN,
+              {"as_searched": True, "target": p.get("plan_target"), "units": units})  # fmt: skip
     ctx.log(f"stored route {meta['id']}: {name}")
     return {"route_id": meta["id"], "name": name, "stopped": stopped}

@@ -71,8 +71,10 @@ def intensity(t, channels: dict, sport: str, units: str) -> dict:
         y = np.where(y <= SLOWEST_MIN, y, np.nan)
         ok = y[np.isfinite(y)]
         ticks = pace_ticks(float(ok.min()), float(ok.max())) if len(ok) else None
-        return {"label": f"Pace (/{unit})", "t": x, "y": y, "invert": True, "ticks": ticks}
-    return {"label": "Power (W)", "t": x, "y": np.asarray(channels["w"])[idx], "invert": False, "ticks": None}
+        return {"label": f"Pace (/{unit})", "t": x, "y": y, "invert": True, "ticks": ticks,
+                "x_format": fmt.hint("clock", scale=60.0), "y_format": fmt.hint("pace", f"/{unit}")}  # fmt: skip
+    return {"label": "Power (W)", "t": x, "y": np.asarray(channels["w"])[idx], "invert": False, "ticks": None,
+            "x_format": fmt.hint("clock", scale=60.0), "y_format": fmt.hint("num", "W", 0)}  # fmt: skip
 
 
 def level_str(v: float, sport: str, units: str) -> str:

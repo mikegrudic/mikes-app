@@ -65,3 +65,9 @@ def pace_interval(mid: float, lo: float, hi: float, units: str) -> str:
     if _bad(lo) or _bad(hi) or _bad(mid):
         return pace(mid, units)
     return f"{pace(mid, units)} ({_pace_value(lo, units)}–{_pace_value(hi, units)})"
+
+
+def hint(kind: str = "num", unit: str = "", digits: int = 0, scale: float = 1.0) -> dict:
+    """How a chart prints a value at its cursor. kind: "num" (``digits`` decimals, then ``unit``), "pace" (minutes
+    per unit as m:ss, then ``unit``), "clock" (value × ``scale`` seconds as h:mm:ss) or "date" (unix seconds)."""
+    return {"kind": kind, "unit": unit, "digits": digits, "scale": scale}

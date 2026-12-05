@@ -75,15 +75,16 @@ def network(offset=0.0):
 
 def search_params(root, units="imperial", **opts):
     """Job params exactly as the search endpoint builds them."""
-    from mikes_app.server.routes_finder import _curves
+    from mikes_app.server.routes_finder import _curves, plan_target
 
-    o = SearchOptions.model_validate({"start": [list(START)], "distance": 5, "topology": "loop", **opts})
+    o = SearchOptions.model_validate({"start": [list(START)], "topology": "loop", **({"distance": 5} | opts)})
     curves = _curves(root, "me", o)
     return {
         "kwargs": o.to_kwargs(units),
         "curves": {k: c["id"] for k, c in curves.items()},
         "units": units,
         "settings": o.settings(units, curves),
+        "plan_target": plan_target(o),
     }
 
 
@@ -267,6 +268,93 @@ def test_through_the_worker_error_and_stop_statuses(root, fake_find):
     assert worker.main(str(d)) == 0
     job = read_json(d / "job.json")
     assert job["status"] == "stopped" and job["progress"]["message"] == core.STOPPED and job.get("error") is None
+
+
+# ---- the found route's pacing plan ----
+
+
+def rough_route(gap_model):
+    """A real Route whose elevation is rough and whose surfaces are mixed, scored with the search's tables."""
+    rng = np.random.default_rng(5)
+    n = 800
+    th = np.linspace(0, 2 * np.pi, n)
+    lat = START[0] + 0.01 * np.sin(th)
+    lon = START[1] + 0.013 * (np.cos(th) - 1)
+    z = 450 + 120 * np.sin(2 * th) + np.cumsum(rng.normal(0, 1.2, n))
+    street = (th > 1.0) & (th < 2.6)
+    dist = np.r_[0, np.cumsum(core._haversine(lat[:-1], lon[:-1], lat[1:], lon[1:]))]
+    tables = tuple(core.gap_table(p) for p in gap_model)
+    return vm.Route(lat=lat, lon=lon, z=z, z_raw=z + rng.normal(0, 3, n), dist=dist, legs=[("Ridge Trail", dist[-1])],
+                    shape="loop", details="one loop", proven=True, z_std=z, street=street, gap_tables=tables)  # fmt: skip
+
+
+@pytest.fixture
+def rough_find(monkeypatch):
+    found = []
+
+    def find_route(start, **kw):
+        found.append(rough_route(kw["gap_model"]))
+        kw["on_route"](network(), np.array([1, 1, 1]), 240.0, None, 1.0, 0, final=True)
+        return found[-1]
+
+    monkeypatch.setattr(vm, "find_route", find_route)
+    return found
+
+
+def saved_plan(root, rid):
+    from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
+
+    s = PlanSettingsIn(**route_store.load_plan(root, "me", rid, SAVED))
+    return s, Ctx(root, "me", rid, s)
+
+
+def wobbly(k):
+    from mikes_app.core.curves import GradeCurve
+
+    g = np.arange(-20.0, 21.0)
+    f = 1.0 + 0.035 * g + 0.0015 * g**2
+    draws = f * (1.0 + np.outer(np.random.default_rng(3).normal(0, 0.03, k), g / 20.0))
+    return GradeCurve(grade=g, f=f, draws=draws)
+
+
+def test_time_and_gap_search_plans_at_that_gap_with_its_curves(root, rough_find):
+    trail = curve_store.add_curve(root, "me", wobbly(50), "Mine", "fitted", "trail")["id"]
+    ctx = FakeCtx(root, search_params(root, distance=None, time="3:00", gap="12:30", road_curve="minetti",
+                                      trail_curve=trail))  # fmt: skip
+    rid = route_search.run(ctx)["route_id"]
+    r = rough_find[-1]
+    s, c = saved_plan(root, rid)
+    assert s.as_searched and s.target.field == "gap" and s.target.text == "12:30"
+    assert c.curve_ids == {"road": "minetti", "trail": trail}
+    p = c.plan
+    flat_mi, want_s = r.flat_mi(), r.flat_mi() * 12.5 * 60
+    assert abs(p.flat_m / core.MI_TO_M / flat_mi - 1) < 1e-3 and abs(p.time_s / want_s - 1) < 1e-3
+    assert abs(p.time_s / want_s - 1) < 1e-9  # in fact to rounding
+    assert p.n_draws == 50  # the trail curve's draws; minetti has none
+    # the Info row the search reports is the plan's time
+    info = {x["label"]: x["value"] for x in route_store.get_route(root, "me", rid)["metadata"]["info"]}
+    assert info["Grade-adjusted time"] == route_search.fmt.duration(p.time_s, seconds=False)
+
+    # reversed, it agrees with flat_mi(reverse=True)
+    c2 = type(c)(root, "me", rid, s.model_copy(update={"reverse": True}))
+    assert abs(c2.plan.flat_m / core.MI_TO_M / r.flat_mi(True) - 1) < 1e-9
+
+
+def test_time_and_pace_search_plans_at_that_pace(root, rough_find):
+    ctx = FakeCtx(root, search_params(root, distance=None, time="2:00", pace="10:05"))
+    rid = route_search.run(ctx)["route_id"]
+    s, c = saved_plan(root, rid)
+    assert s.as_searched and (s.target.field, s.target.text) == ("pace", "10:05")
+    assert abs(c.plan.time_s / (rough_find[-1].distance_mi * (10 + 5 / 60) * 60) - 1) < 1e-9
+
+
+def test_distance_search_seeds_no_target(root, rough_find):
+    rid = route_search.run(FakeCtx(root, search_params(root)))["route_id"]
+    s, c = saved_plan(root, rid)
+    assert s.as_searched and s.target is None
+    assert c.curve_ids == {"road": "strava", "trail": "strava"}
+    stored = route_store.load_searched(root, "me", rid)
+    assert np.array_equal(stored["ele_m"], rough_find[-1].z) and np.array_equal(stored["road"], rough_find[-1].street)
 
 
 # ---- spurify ----

@@ -3,8 +3,9 @@
 One directory per fit, ``fits/<fid>/``:
 
 - ``result.json``, ``samples.npz``  written by ``hrmodel.fit.Fit.save``
-- ``meta.json``       id, sport, created, name, window, surface, heldout_rms, model, params (the job's request),
-                      n_sessions, estimator, comparison; written last, so a directory without it is incomplete
+- ``meta.json``       id, sport, created, name, window, surface, heldout_rms, model, params (the job's request,
+                      with the grade window ``grade_half_m`` its runs were loaded with), n_sessions, estimator,
+                      comparison; written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
@@ -28,7 +29,7 @@ from pathlib import Path
 import numpy as np
 from hrmodel.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
 from hrmodel.models import CAD_FORMS, HRModel, RidePowerModel, RunGapModel, check_model, load_model
-from hrmodel.sessions import split_segments
+from hrmodel.sessions import GRADE_HALF_M, split_segments
 
 from mikes_app.store import activities as A
 from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
@@ -195,10 +196,10 @@ def model_for(fit: Fit) -> HRModel:
 # --- fit requests -------------------------------------------------------------------------------------------
 
 
-def normalize(params: dict) -> dict:
+def normalize(params: dict, grade_half_m: float = GRADE_HALF_M) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
-    {kind, days, until}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
-    name."""
+    {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
+    name, grade_half_m (runs; the request's, else ``grade_half_m``)."""
     p = dict(params or {})
     sport = p.get("sport", "run")
     if sport not in SPORTS:
@@ -211,8 +212,12 @@ def normalize(params: dict) -> dict:
     if not float(days) > 0:
         raise ValueError("window days must be positive")
     until = win.get("until") or None
-    if until is not None:
-        date.fromisoformat(until)
+    start = win.get("from") or None
+    for d in (until, start):
+        if d is not None:
+            date.fromisoformat(d)
+    if until and start and start > until:
+        raise ValueError("the From date is after the Through date")
     cad = p.get("cad_form", "linear")
     if cad not in (*CAD_FORMS, None, "none"):
         raise ValueError(f"cad_form must be one of {CAD_FORMS} or none")
@@ -230,7 +235,7 @@ def normalize(params: dict) -> dict:
         "model": p.get("model") or "builtin",
         "ids": [A.check_aid(str(i)) for i in ids] if ids else None,
         "surface": surface if sport == "run" else None,
-        "window": {"kind": kind, "days": float(days), "until": until},
+        "window": {"kind": kind, "days": float(days), "until": until, "from": start},
         "robust": bool(p.get("robust", False)),
         "hourly": bool(p.get("hourly", False)),
         "slow": bool(p.get("slow", True)),
@@ -242,6 +247,7 @@ def normalize(params: dict) -> dict:
         "workers": p.get("workers"),
         "start_from": p.get("start_from"),
         "name": (p.get("name") or "").strip() or None,
+        "grade_half_m": float(p.get("grade_half_m") or grade_half_m) if sport == "run" else None,
     }
 
 
@@ -258,6 +264,16 @@ def window_span(window: dict, at: datetime) -> datetime | None:
     if window["kind"] == "exp":
         return at - timedelta(days=EXP_CUT * window["days"])
     return None
+
+
+def eligible_since(window: dict, at: datetime) -> datetime | None:
+    """Oldest start time a single fit admits: the window's span, cut at the From date (local midnight)."""
+    span = window_span(window, at)
+    if not window.get("from"):
+        return span
+    d = date.fromisoformat(window["from"])
+    lo = datetime(d.year, d.month, d.day).astimezone()
+    return lo if span is None else max(span, lo)
 
 
 def window_weights(dates, window: dict, at: datetime) -> np.ndarray:
@@ -299,6 +315,11 @@ def candidate_rows(root: Path, pid: str, params: dict, since: datetime | None, a
     return [r for r in out if lo <= datetime.fromisoformat(r["start"]).timestamp() < at.timestamp()]
 
 
+def grade_window(params: dict) -> float | None:
+    """The grade window a fit's runs are loaded with; fits from before it was recorded used hrmodel's default."""
+    return (params.get("grade_half_m") or GRADE_HALF_M) if params.get("sport", "run") == "run" else None
+
+
 def prepare(session, params: dict):
     """Session as fitted: split into hour-long baseline segments when the request asks for them."""
     return split_segments(session, 3600.0) if params.get("hourly") else session
@@ -309,7 +330,7 @@ def load_sessions(root: Path, pid: str, rows: list[dict], params: dict, log=prin
     out, skipped = [], []
     for r in rows:
         try:
-            out.append(prepare(A.load_session(root, pid, r["id"]), params))
+            out.append(prepare(A.load_session(root, pid, r["id"], grade_window(params)), params))
         except ValueError as e:
             skipped.append((r["id"], str(e)))
             log(f"skipping {r['id']}: {e}")
@@ -371,7 +392,7 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     d = fit_dir(root, pid, fid)
     fit, meta = Fit.load(d), read_json(d / "meta.json")
     model = model_for(fit)
-    s = prepare(A.load_session(root, pid, aid), meta["params"])
+    s = prepare(A.load_session(root, pid, aid, grade_window(meta["params"])), meta["params"])
     i = _status(fit, aid)
     o = fit.options
     if i is not None:
@@ -500,7 +521,7 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
                 if aid in fit.session_ids:
                     continue
                 model = model_for(fit)
-                s = prepare(A.load_session(root, pid, aid), meta["params"])
+                s = prepare(A.load_session(root, pid, aid, grade_window(meta["params"])), meta["params"])
                 o = fit.options
                 (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
                 when = datetime.fromisoformat(r["start"])
@@ -540,5 +561,6 @@ def refit_request(meta: dict) -> dict:
     jackknife band instead of the bootstrap."""
     p = json.loads(json.dumps(meta["params"]))
     p["window"]["until"] = None
-    p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None)
+    # a refit is a new fit, so it takes the profile's grade window of the day
+    p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None)
     return p

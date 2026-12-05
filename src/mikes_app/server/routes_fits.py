@@ -17,7 +17,7 @@ from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
 from mikes_app.store import fits as F
 from mikes_app.store.fs import read_json, write_json
-from mikes_app.store.profiles import get_profile
+from mikes_app.store.profiles import get_profile, get_settings
 
 router = APIRouter()
 
@@ -79,14 +79,27 @@ def bpm(v, spec=".1f") -> str:
     return num(v, spec, "bpm")
 
 
-def window_str(w: dict) -> str:
+def window_str(w: dict, kind_of_fit: str = "fit") -> str:
     days = f"{w['days']:g}"
     kind = {"single": "every session", "boxcar": f"{days}-day boxcar", "exp": f"exponential, τ = {days} d"}
-    return f"{kind[w['kind']]} through {w['until']}"
+    if kind_of_fit == "rolling":
+        return f"{kind[w['kind']]}, windows ending {w.get('from') or '?'} through {w['until']}"
+    return f"{kind[w['kind']]} through {w['until']}" + (f", sessions from {w['from']}" if w.get("from") else "")
 
 
-def fit_row(m: dict, current: dict) -> dict:
+def grade_window_out(m: dict, setting: float) -> dict:
+    """The grade window a run fit was made with, and whether the profile's setting has moved since."""
+    g = F.grade_window(m.get("params") or {})
+    if g is None:
+        return {"grade_half_m": None, "grade_str": "", "grade_differs": False, "grade_note": None}
+    differs = abs(g - setting) > 1e-9
+    note = f"made with a ±{g:g} m grade window; the setting is now ±{setting:g} m" if differs else None
+    return {"grade_half_m": g, "grade_str": f"±{g:g} m", "grade_differs": differs, "grade_note": note}
+
+
+def fit_row(m: dict, current: dict, setting: float) -> dict:
     return {
+        **grade_window_out(m, setting),
         "id": m["id"],
         "name": m["name"],
         "sport": m["sport"],
@@ -96,7 +109,7 @@ def fit_row(m: dict, current: dict) -> dict:
         "n_sessions": m["n_sessions"],
         "heldout_rms": m["heldout_rms"],
         "heldout_str": bpm(m["heldout_rms"], ".2f"),
-        "window_str": window_str(m["window"]),
+        "window_str": window_str(m["window"], m.get("kind", "fit")),
         "estimator": m.get("estimator"),
         "current": current.get(m["sport"]) == m["id"],
     }
@@ -115,7 +128,8 @@ def models(request: Request):
 def list_fits(pid: str, request: Request, sport: str | None = None):
     root = _root(request)
     cur = _current(root, pid)
-    return {"fits": [fit_row(m, cur) for m in F.list_fits(root, pid, sport)], "current": cur}
+    g = get_settings(root, pid)["grade_half_m"]
+    return {"fits": [fit_row(m, cur, g) for m in F.list_fits(root, pid, sport)], "current": cur}
 
 
 @router.put("/api/p/{pid}/fits/current")
@@ -170,10 +184,13 @@ def response_curve(model, fit: Fit, units: str):
 
     out = {"mid": ss(fit.theta, fit.h_typ)}
     if run:
-        out["x"], out["x_label"] = speed_disp(P, units)
-        out["x_label"] = f"Flat-ground (GAP) speed, {out['x_label']}"
+        out["x"], unit = speed_disp(P, units)
+        out["x_label"] = f"Flat-ground (GAP) speed, {unit}"
+        out["x_format"] = fmt.hint("num", unit, 2)
     else:
         out["x"], out["x_label"] = P * 100, "Power, W (cadence 80 rpm)"
+        out["x_format"] = fmt.hint("num", "W", 0)
+    out["y_format"] = fmt.hint("num", "bpm", 1)
     if ens is not None:
         draws = np.array([ss(th, h) for th, h in zip(ens.draws, ens.h_typ)])
         for level in (68, 95):
@@ -220,6 +237,7 @@ def summary(pid: str, fid: str, request: Request):
             })  # fmt: skip
     comp = meta.get("comparison") or []
     base = comp[0]["rms"] if comp else None
+    gw = grade_window_out(meta, get_settings(_root(request), pid)["grade_half_m"])
     comparison = [
         {
             "label": c["label"],
@@ -233,7 +251,9 @@ def summary(pid: str, fid: str, request: Request):
         {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
         {"label": "Sport", "value": "Runs" + (f" ({meta['surface']})" if meta.get("surface") else "")
          if meta["sport"] == "run" else "Rides"},
-        {"label": "Window", "value": window_str(meta["window"])},
+        {"label": "Window", "value": window_str(meta["window"], meta.get("kind", "fit"))},
+        *([{"label": "Grade window", "value": gw["grade_str"] + (f" ({gw['grade_note']})" if gw["grade_note"] else "")}]
+          if gw["grade_half_m"] else []),
         {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"},
         {"label": "Effective sessions", "value": f"{fit.ess:.1f}"},
         {"label": "Loss", "value": "soft-L1 (robust)" if fit.options.get("robust") else "least squares"},
@@ -299,12 +319,13 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
 
         derived = [
             {"key": k, "label": LABELS.get(k, (k, ""))[0], "unit": LABELS.get(k, (k, ""))[1],
+             "format": fmt.hint("num", LABELS.get(k, (k, ""))[1], 1 if LABELS.get(k, (k, ""))[1] == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
             for k in (wins[0]["derived"] if wins else {})
         ]  # fmt: skip
         names = wins[0]["names"] if wins else []
         params = [
-            {"key": n, "label": PARAM_LABELS.get(n, n), "unit": "",
+            {"key": n, "label": PARAM_LABELS.get(n, n), "unit": "", "format": fmt.hint("num", "", 4),
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
             for j, n in enumerate(names)
         ]  # fmt: skip
@@ -321,10 +342,32 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
     return NumpyJSONResponse({
         "rolling": rolling,
         "baselines": {"x": [t.timestamp() for t in dates], "h": b["h"], "ids": b["ids"]},
+        "x_format": fmt.hint("date"),
+        "y_format": fmt.hint("num", "bpm", 1),
         "trend": tr[0] if tr else None,
         "trend_note": note or "Smoothed level of the per-session baselines (local-level model); "
         "band from the smoother, approximate.",
     })  # fmt: skip
+
+
+CURVE_Y_HAIR = 0.005  # of the y span, so the extreme lines are not clipped by the frame
+
+
+def curve_limits(out: dict, g) -> tuple[list | None, list | None]:
+    """The grade curve chart's axes: x exactly the grades with data; y from the lowest to the highest value drawn
+    there (the fit, its widest band, and the reference curves over that range)."""
+    if len(g) < 2:
+        return None, None
+    lo_g, hi_g = float(g[0]), float(g[-1])
+    vals = [out["f"]] + [out[k] for k in ("lo95", "hi95", "lo68", "hi68") if out.get(k) is not None]
+    cg = out["comparators"]["grade"]
+    inside = (cg >= lo_g) & (cg <= hi_g)
+    vals += [out["comparators"][c][inside] for c in ("strava", "garmin", "minetti")]
+    v = np.concatenate([np.asarray(x, float) for x in vals])
+    v = v[np.isfinite(v)]
+    ymin, ymax = float(v.min()), float(v.max())
+    hair = CURVE_Y_HAIR * (ymax - ymin)
+    return [lo_g, hi_g], [ymin - hair, ymax + hair]
 
 
 @router.get("/api/p/{pid}/fits/{fid}/curve")
@@ -345,6 +388,9 @@ def curve(pid: str, fid: str, request: Request):
     # the published curves for comparison, a few grades past the fitted range
     gg = np.arange(max(-30.0, (g[0] if len(g) else 0) - 8), min(30.0, (g[-1] if len(g) else 0) + 8) + 1, 1.0)
     out["comparators"] = {"grade": gg, **{c: GradeCurve.load(c)(gg) for c in ("strava", "garmin", "minetti")}}
+    out["x_range"], out["y_range"] = curve_limits(out, g)
+    out["x_format"], out["y_format"] = fmt.hint("num", "%", 0), fmt.hint("num", "× flat", 3)
+    out["minutes_format"] = fmt.hint("num", "min", 1)
     out["support_str"] = f"{g[0]:+.0f}% to {g[-1]:+.0f}%" if len(g) else "no grade with enough data"
     out["estimator_str"] = f"{meta.get('estimator')}, {meta.get('n_draws')} draws. {APPROX}"
     out["published"] = meta.get("published", [])
@@ -449,6 +495,9 @@ def session(pid: str, fid: str, aid: str, request: Request):
         "residual": v["pred"] - s.hr,
         "residual_heldout": v["heldout"] - s.hr if v["heldout"] is not None else None,
         "no_slow": None,
+        "t_format": fmt.hint("clock", scale=60.0),
+        "hr_format": fmt.hint("num", "bpm", 0),
+        "residual_format": fmt.hint("num", "bpm", 1),
     }  # fmt: skip
     if fit.model_name in F.BUILTIN_NAMES and fit.theta[2] > 0:
         th = fit.theta.copy()
@@ -457,14 +506,20 @@ def session(pid: str, fid: str, aid: str, request: Request):
     inputs = []
     if "v" in s.channels:
         sp, unit = speed_disp(s.channels["v"], units)
-        inputs.append({"key": "speed", "label": f"Speed, {unit}", "values": sp})
+        inputs.append({"key": "speed", "label": f"Speed, {unit}", "values": sp, "format": fmt.hint("num", unit, 2)})
         if hasattr(model, "grade_factor"):
             gap, _ = speed_disp(s.channels["v"] * model.grade_factor(fit.theta, s.channels["g"]), units)
-            inputs.append({"key": "gap", "label": f"Grade-adjusted speed, {unit}", "values": gap})
-        inputs.append({"key": "grade", "label": "Grade, %", "values": s.channels["g"]})
+            inputs.append({"key": "gap", "label": f"Grade-adjusted speed, {unit}", "values": gap,
+                           "format": fmt.hint("num", unit, 2)})  # fmt: skip
+        inputs.append(
+            {"key": "grade", "label": "Grade, %", "values": s.channels["g"], "format": fmt.hint("num", "%", 1)}
+        )
     if "w" in s.channels:
-        inputs.append({"key": "power", "label": "Power, W", "values": s.channels["w"]})
-        inputs.append({"key": "cadence", "label": "Cadence, rpm", "values": s.channels["cad"]})
+        inputs.append(
+            {"key": "power", "label": "Power, W", "values": s.channels["w"], "format": fmt.hint("num", "W", 0)}
+        )
+        inputs.append({"key": "cadence", "label": "Cadence, rpm", "values": s.channels["cad"],
+                       "format": fmt.hint("num", "rpm", 0)})  # fmt: skip
     out["inputs"] = inputs
     rms, mean = v["errors"]
     h = v["h"]
@@ -507,5 +562,6 @@ def calibration(pid: str, fid: str, request: Request, tau: str = "auto"):
             "coverage_str": f"{100 * t.coverage68:.0f} % of {len(z)} sessions inside their 68 % interval",
             "tau_str": tr[0]["tau_str"],
         }
+    out["x_format"], out["y_format"] = fmt.hint("date"), fmt.hint("num", "", 2)
     out["forecasts"] = [forecast_out(r) for r in F.list_forecasts(_root(request), pid, meta["sport"])]
     return NumpyJSONResponse(out)

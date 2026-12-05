@@ -307,7 +307,7 @@ def predict(pid: str, body: PredictIn, request: Request):
         "baseline": {"mode": body.baseline.mode, **base},
         "levels": lv,
         "chart": {"t": pred.t[idx] / 60.0, "median": band["mid"], "bands": {str(k): list(band[k]) for k in lv},
-                  "outer": outer},
+                  "outer": outer, "x_format": fmt.hint("clock", scale=60.0), "y_format": fmt.hint("num", "bpm", 0)},
         "intensity": intensity(session.t, session.channels, sport, units),
         "steps": rows,
         "whole": {"mean_str": _hr(whole["mean"]), "peak_str": _hr(whole["peak"])},

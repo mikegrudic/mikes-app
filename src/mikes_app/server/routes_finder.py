@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from mikes_app.server import fmt
 from mikes_app.store import routes as route_store
 from mikes_app.store.fs import NotFound, check_id, jobs_dir
-from mikes_app.store.profiles import get_profile
+from mikes_app.store.profiles import SETTINGS, get_profile, get_settings
 
 router = APIRouter()
 
@@ -180,7 +180,7 @@ class SearchOptions(BaseModel):
     dem: Literal["auto", "3dep", "terrarium"] = Field(
         "auto", title="Elevation", description="auto: USGS 3DEP in the US, AWS terrain tiles elsewhere"
     )
-    smooth: float | None = Field(None, ge=0, title="Smoothing", description="Elevation smoothing length")
+    smooth: float | None = Field(None, ge=0, le=5000, title="Smoothing (m)", description="Elevation smoothing length")
     seg_max: float | None = Field(None, gt=0, title="Turnaround spacing", description="Where routes may turn back")
     time_limit_s: float | None = Field(None, gt=0, title="Time limit (s)", description="Seconds to search")
     workers: int | None = Field(None, ge=1, le=64, title="Solver threads", description="Threads for the solver")
@@ -283,9 +283,11 @@ class SearchOptions(BaseModel):
             kw["repeat_min_mi"] = u.to_mi(self.repeat_min)
         if self.turn_penalty is not None:
             kw["turn_penalty_ft"] = u.to_ft(self.turn_penalty)
-        for f, p in (("trailhead_roads", "trailhead_roads_m"), ("smooth", "smooth_m"), ("seg_max", "seg_max_m")):
+        for f, p in (("trailhead_roads", "trailhead_roads_m"), ("seg_max", "seg_max_m")):
             if getattr(self, f) is not None:
                 kw[p] = u.to_m(getattr(self, f))
+        if self.smooth is not None:
+            kw["smooth_m"] = self.smooth  # always metres, as in the profile's settings
         if self.sicko:
             for p in ("turn_penalty_ft", "smooth_m", "seg_max_m"):
                 kw.setdefault(p, SICKO[p])
@@ -346,6 +348,8 @@ class SearchOptions(BaseModel):
                 continue
             kind = UNIT_KIND.get(name)
             value = "yes" if v is True else u.show(kind, _to_meters(u, kind, v)) if kind else str(v)
+            if name == "smooth":
+                value = f"{v:g} m"
             add(f.title, value)
         return rows
 
@@ -363,7 +367,6 @@ UNIT_KIND = {
     "gain_target": "climb",
     "turn_penalty": "climb",
     "trailhead_roads": "short",
-    "smooth": "short",
     "seg_max": "short",
 }
 
@@ -426,7 +429,7 @@ def _default_text(name: str, u: Units) -> str | None:
         "trailhead_roads": u.show("short", d["trailhead_roads_m"]),
         "min_loop": u.show("dist", d["min_loop_mi"] * MI),
         "min_loop_frac": "0.25; 0.75 for loop-spurs",
-        "smooth": f"{u.show('short', d['smooth_m'])}; 0 with sicko",
+        "smooth": "the profile's search smoothing (Settings…); 0 with sicko",
         "turn_penalty": f"{u.show('climb', d['turn_penalty_ft'] * FT)}; 0 with sicko",
         "repeat_min": u.show("dist", d["repeat_min_mi"] * MI),
         "seg_max": f"{u.show('short', 500)}; {u.show('short', 100)} for a climb target; "
@@ -562,24 +565,45 @@ def finder_schema(units: Literal["imperial", "metric"] = "imperial"):
             for k, v in TOPOLOGIES.items()
         ],
         "units": {"dist": u.dist, "climb": u.elev, "short": u.elev, "pace": f"/{u.dist}"},
+        "chart": {"x_format": fmt.hint("num", "s", 1), "y_format": fmt.hint("num", u.elev, 0)},
         "max_road_fraction": VM_DEFAULTS["max_road_fraction"],
+        "search_smooth_default": SETTINGS["search_smooth_m"],
         "spurify": SpurifyOptions.model_json_schema(),
+    }
+
+
+def plan_target(opts: SearchOptions) -> dict | None:
+    """The pacing planner's target for a route the search finds: the GAP or the pace the time budget used, as
+    M:SS in the profile's units."""
+    for field in ("gap", "pace"):
+        text = getattr(opts, field)
+        if opts.time is not None and text is not None:
+            if not re.fullmatch(r"\s*\d+:[0-5]\d\s*", text):
+                s = round(_clock(text, "pace") * 60)
+                text = f"{s // 60}:{s % 60:02d}"
+            return {"field": field, "text": text.strip()}
+    return None
+
+
+def search_params(root, pid: str, opts: SearchOptions) -> dict:
+    """The route_search job's params. Without a smoothing of its own (or sicko's), a search uses the profile's."""
+    units = get_profile(root, pid)["units"]
+    if opts.smooth is None and not opts.sicko:
+        opts = opts.model_copy(update={"smooth": get_settings(root, pid)["search_smooth_m"]})
+    curves = _curves(root, pid, opts)
+    return {
+        "kwargs": opts.to_kwargs(units),
+        "curves": {k: c["id"] for k, c in curves.items()},
+        "units": units,
+        "settings": opts.settings(units, curves),
+        "plan_target": plan_target(opts),
     }
 
 
 @router.post("/api/p/{pid}/finder/search", status_code=202)
 def search(pid: str, request: Request, body: dict = Body(...)):
-    root = request.app.state.root
-    units = get_profile(root, pid)["units"]
     opts = _validate(SearchOptions, body)
-    curves = _curves(root, pid, opts)
-    params = {
-        "kwargs": opts.to_kwargs(units),
-        "curves": {k: c["id"] for k, c in curves.items()},
-        "units": units,
-        "settings": opts.settings(units, curves),
-    }
-    return _submit(request, pid, "route_search", params)
+    return _submit(request, pid, "route_search", search_params(request.app.state.root, pid, opts))
 
 
 @router.post("/api/p/{pid}/routes/{rid}/spurify", status_code=202)

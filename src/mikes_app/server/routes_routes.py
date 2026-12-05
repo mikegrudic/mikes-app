@@ -11,7 +11,7 @@ from mikes_app.core.pacing import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.store import routes as store
-from mikes_app.store.profiles import get_profile
+from mikes_app.store.profiles import get_profile, get_settings
 
 router = APIRouter()
 
@@ -32,10 +32,15 @@ def _units(request: Request, pid: str) -> str:
     return get_profile(request.app.state.root, pid)["units"]
 
 
+def _smoothing(request: Request, pid: str) -> float:
+    return get_settings(request.app.state.root, pid)["route_smooth_m"]
+
+
 @router.get("/api/p/{pid}/routes")
 def list_routes(pid: str, request: Request):
     units = _units(request, pid)
-    return {"routes": [summary(r, units) for r in store.list_routes(request.app.state.root, pid)]}
+    routes = store.list_routes(request.app.state.root, pid, _smoothing(request, pid))
+    return {"routes": [summary(r, units) for r in routes]}
 
 
 @router.post("/api/p/{pid}/routes")
@@ -64,16 +69,19 @@ def display_track(track: dict, units: str) -> dict:
         "ele_disp": track["ele_m"] / fmt.M_PER_FT if imperial else track["ele_m"],
         "dist_unit": unit,
         "ele_unit": "ft" if imperial else "m",
+        "x_format": fmt.hint("num", unit, 2),
+        "y_format": fmt.hint("num", "ft" if imperial else "m", 0),
     }
 
 
 @router.get("/api/p/{pid}/routes/{rid}")
 def route_detail(pid: str, rid: str, request: Request):
     root, units = request.app.state.root, _units(request, pid)
-    route = store.get_route(root, pid, rid)
+    smoothing = _smoothing(request, pid)
+    route = store.get_route(root, pid, rid, smoothing)
     return NumpyJSONResponse({
         **summary(route, units),
-        "track": display_track(store.get_track(root, pid, rid), units),
+        "track": display_track(store.get_track(root, pid, rid, smoothing), units),
         "waypoints": route["waypoints"],
         "info": route.get("metadata", {}).get("info", []),
     })  # fmt: skip

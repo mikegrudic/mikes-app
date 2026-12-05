@@ -5,6 +5,10 @@ The browser sends the target as typed plus which of the three linked fields was 
 and the other two are derived from it. Technical sections are text in the display unit, along the direction of
 travel; ``technical_unit`` and ``technical_reversed`` say what the text was written for, so a change of units or
 direction rewrites it (``settings.technical`` in the response) instead of silently moving the sections.
+
+Elevation smoothing is the profile's route setting, not a plan setting. A route a search found can be planned
+``as_searched``: on the search's own elevation with its road and trail curves, so the plan's time is the time the
+search budgeted.
 """
 
 import re
@@ -18,12 +22,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from mikes_app.core import pacing
+from mikes_app.core.curves import GradeCurve
 from mikes_app.core.fit_course import course_fit
 from mikes_app.core.gpx import Track, read_gpx, write_gpx
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_curves import curve_out, support_str
 from mikes_app.store import curves as curve_store
+from mikes_app.store import profiles as profile_store
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import get_profile
 
@@ -31,7 +37,7 @@ router = APIRouter()
 
 LEVELS = (68, 95)
 MIN_TAIL_DRAWS = 5  # a band level needs at least this many draws beyond each of its edges
-SAVED = "last"  # plans/<name>.json holding the settings last used for a route
+SAVED = route_store.LAST_PLAN
 INTERVAL_LABEL = "grade-model uncertainty only"
 
 # Pace axes: the original web calculator's ticks (min per unit); pace slower than an hour per unit is off the chart.
@@ -63,7 +69,7 @@ class PlanSettingsIn(BaseModel):
     technical: str = ""
     technical_unit: Literal["mi", "km"] | None = None
     technical_reversed: bool | None = None
-    smoothing_m: float = Field(30.0, ge=0.0, le=5000.0)
+    as_searched: bool = False  # the search's elevation and road/trail curves; ``curve`` is then not used
     reverse: bool = False
     split_mode: Literal["distance", "distance-waypoints", "waypoints"] = "distance"
     level: Literal[68, 95] = 68
@@ -148,17 +154,35 @@ class Ctx:
         self.ele_unit = "ft" if self.units == "imperial" else "m"
         self.ele_k = 1.0 / fmt.M_PER_FT if self.units == "imperial" else 1.0
         self.route = route_store.get_route(root, pid, rid)
+        self.smoothing_m = profile_store.get_settings(root, pid)["route_smooth_m"]
         track, waypoints = read_gpx(route_store.gpx_path(root, pid, rid))
-
-        self.curve_id = s.curve or curve_store.get_current(root, pid)["road"]
-        self.curve = curve_store.load_curve(root, pid, self.curve_id)
-        self.curve_info = curve_store.describe(self.curve_id, self.curve)
-        n = self.curve_info["n_draws"]
+        self.searchable = route_store.load_searched(root, pid, rid)
+        self.searched = None
+        if s.as_searched:
+            sr, used = self.searchable, self.route.get("metadata", {}).get("search", {}).get("curves")
+            if sr is None or not used:
+                raise ValueError("This route was not found by a search, so it cannot be planned as searched.")
+            track = Track(lat=sr["lat"], lon=sr["lon"], ele=sr["ele_m"], time=np.full(len(sr["lat"]), np.nan))
+            self.searched = pacing.Searched(elevation=sr["ele_m"], road=sr["road"])
+            self.curve_ids = {k: used[k] for k in ("road", "trail")}
+            # As table files, which is how the search read them (a built-in's formula can differ slightly).
+            self.curves = {k: as_table(curve_store.load_curve(root, pid, c)) for k, c in self.curve_ids.items()}
+            self.infos = {k: curve_store.describe(c, self.curves[k]) for k, c in self.curve_ids.items()}
+            self.curve_id, self.curve, self.curve_info = self.curve_ids["road"], self.curves["road"], self.infos["road"]
+            with_draws = [i for i in self.infos.values() if i["n_draws"]]
+            n = min(i["n_draws"] for i in with_draws) if with_draws else 0  # paired by index
+            what = "the pair" if len(with_draws) > 1 else with_draws[0]["name"] if with_draws else ""
+        else:
+            self.curve_id = s.curve or curve_store.get_current(root, pid)["road"]
+            self.curve = curve_store.load_curve(root, pid, self.curve_id)
+            self.curve_info = curve_store.describe(self.curve_id, self.curve)
+            n, what = self.curve_info["n_draws"], self.curve_info["name"]
+        self.n_draws = n
         self.levels = levels_for(n)
         if n and s.level not in self.levels:
             raise ValueError(
                 f"{s.level} % intervals need at least {round(MIN_TAIL_DRAWS / ((1 - s.level / 100) / 2))} curve draws "
-                f"({MIN_TAIL_DRAWS} in each tail); {self.curve_info['name']} has {n}. Choose 68 %."
+                f"({MIN_TAIL_DRAWS} in each tail); {what} has {n}. Choose 68 %."
             )
 
         # Technical sections: as written (unit, direction) -> metres along the recorded route.
@@ -177,11 +201,12 @@ class Ctx:
             split_mode=s.split_mode,
             bias=s.bias,
             technical=recorded,
-            smoothing_m=s.smoothing_m,
+            smoothing_m=self.smoothing_m,
             reverse=s.reverse,
             level=s.level / 100.0,
         )
-        self.plan = pacing.plan(track, self.curve, self.settings, waypoints)
+        curve = (self.curves["road"], self.curves["trail"]) if self.searched else self.curve
+        self.plan = pacing.plan(track, curve, self.settings, waypoints, searched=self.searched)
         self.waypoints = waypoints
 
         technical = s.technical
@@ -190,7 +215,7 @@ class Ctx:
         self.echo = {
             **s.model_dump(exclude={"range"}),
             "units": s.units,
-            "curve": self.curve_id,
+            "curve": s.curve if self.searched else self.curve_id,
             "technical": technical,
             "technical_unit": self.unit,
             "technical_reversed": s.reverse,
@@ -198,6 +223,11 @@ class Ctx:
 
     def x(self, m):
         return np.asarray(m, dtype=float) / self.unit_m
+
+
+def as_table(curve: GradeCurve) -> GradeCurve:
+    """The curve as its (grade, factor) table with draws, evaluated the way vertmaxxer reads a table file."""
+    return GradeCurve(grade=curve.grade, f=curve.f, draws=curve.draws, meta=curve.meta, name=curve.name)
 
 
 def _range_str(lo, hi, fmt_one) -> str | None:
@@ -332,7 +362,7 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
     def stepped(v):
         return np.r_[v, v[-1:]]  # a stepped line needs a value at the last edge too
 
-    def strip(key, label, model, steps=None, actual=None, actual_steps=None, y=None, band=None):
+    def strip(key, label, model, steps=None, actual=None, actual_steps=None, y=None, band=None, fmt_y=None):
         is_step = bool(step and steps is not None)
         if is_step:
             xs, ys = edges, [stepped(steps)] + ([stepped(actual_steps)] if actual_steps is not None else [])
@@ -342,7 +372,8 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
         series = [{"label": "Plan", "y": ys[0], "step": is_step}]
         if actual is not None or (is_step and actual_steps is not None):
             series.append({"label": "Actual (GPX)", "y": ys[1], "step": is_step})
-        out = {"key": key, "label": label, "x": xs, "series": series, "band": None, "y": y or {}}
+        out = {"key": key, "label": label, "x": xs, "series": series, "band": None, "y": y or {},
+               "x_format": fmt.hint("num", c.unit, 2), "y_format": fmt_y}  # fmt: skip
         if band is not None and not is_step:
             out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {INTERVAL_LABEL}"}
         return out
@@ -356,34 +387,36 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
         return {"log": True, "invert": True, "range": [lo, hi], "ticks": ticks if len(ticks) >= 2 else None}
 
     out = []
-    out.append(strip("grade", "Grade (%)", prof.grade))
-    out.append(strip("effort", "Effort (× flat)", p.factor, steps=p.steps.factor))
+    out.append(strip("grade", "Grade (%)", prof.grade, fmt_y=fmt.hint("num", "%", 1)))
+    out.append(strip("effort", "Effort (× flat)", p.factor, steps=p.steps.factor, fmt_y=fmt.hint("num", "× flat", 2)))
 
     pace = p.pace_s_per_m * pace_k
     a_pace = (c.x(ov.grid_distance_m), ov.pace_s_per_m * pace_k) if ov else None
     out.append(strip("pace", f"Pace (min/{c.unit})", pace, p.steps.pace_s_per_m * pace_k, a_pace,
                      ov.step_pace_s_per_m * pace_k if ov else None,
-                     y=pace_axis([pace] + ([a_pace[1]] if ov else []))))  # fmt: skip
+                     y=pace_axis([pace] + ([a_pace[1]] if ov else [])), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
 
     band = (p.elapsed_lo / 3600.0, p.elapsed_hi / 3600.0) if p.elapsed_lo is not None else None
     a_el = (c.x(ov.distance_m), ov.time_s / 3600.0) if ov else None
     top = _finite_range([p.elapsed_s / 3600.0] + ([band[1]] if band else []) + ([a_el[1]] if ov else []))[1]
     hstep = next((st for st in (0.25, 0.5, 1, 2, 3, 4, 6, 12, 24, 48) if top / st <= 5), 96)
     ticks = [[k * hstep, fmt.duration(k * hstep * 3600, seconds=False)] for k in range(int(top / hstep) + 1)]
-    out.append(strip("elapsed", "Elapsed (h:mm)", p.elapsed_s / 3600.0, actual=a_el, band=band, y={"ticks": ticks}))
+    out.append(strip("elapsed", "Elapsed (h:mm)", p.elapsed_s / 3600.0, actual=a_el, band=band, y={"ticks": ticks},
+                     fmt_y=fmt.hint("clock", scale=3600.0)))  # fmt: skip
 
     vs = p.vspeed_m_per_s * vs_k
     a_vs = (c.x(ov.grid_distance_m), ov.vspeed_m_per_s * vs_k) if ov else None
     cap = VSPEED_CAP[c.ele_unit]
     vs_range = _finite_range([vs] + ([a_vs[1]] if ov else []), -cap, cap)
     out.append(strip("vspeed", f"Vert. speed ({c.ele_unit}/h)", vs, p.steps.vspeed_m_per_s * vs_k, a_vs,
-                     ov.step_vspeed_m_per_s * vs_k if ov else None, y={"range": vs_range}))  # fmt: skip
+                     ov.step_vspeed_m_per_s * vs_k if ov else None, y={"range": vs_range},
+                     fmt_y=fmt.hint("num", f"{c.ele_unit}/h", 0)))  # fmt: skip
 
     gap = p.gap_pace_s_per_m * pace_k
     a_gap = (c.x(ov.grid_distance_m), ov.gap_pace_s_per_m * pace_k) if ov else None
     out.append(strip("gap", f"GAP (min/{c.unit})", gap, p.steps.gap_pace_s_per_m * pace_k, a_gap,
                      ov.step_gap_pace_s_per_m * pace_k if ov else None,
-                     y=pace_axis([gap] + ([a_gap[1]] if ov else []))))  # fmt: skip
+                     y=pace_axis([gap] + ([a_gap[1]] if ov else [])), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
     return out
 
 
@@ -456,7 +489,28 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
 
 
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
-    p, info = c.plan, c.curve_info
+    p = c.plan
+    pct = p.outside_support * 100.0
+    share = "<0.1" if pct < 0.05 else f"{pct:.1f}"
+    if c.searched:
+        if pct == 0:
+            support = "The whole route lies within the grades its road and trail curves cover."
+        else:
+            support = (
+                f"{share} % of the route lies at grades outside its curve's support; there the curve follows "
+                "Strava's, scaled to meet it, as in the search."
+            )
+        if not c.n_draws:
+            unc = "Neither curve has uncertainty information, so the plan has no intervals."
+        else:
+            none = [i["name"] for i in c.infos.values() if not i["n_draws"]]
+            unc = (
+                f"Intervals: {s.level} % over {c.n_draws} draws of the road and trail curves, paired, {INTERVAL_LABEL}."
+            )
+            if none:
+                unc += f" {none[0]} has no draws and adds no spread."
+        return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
+    info = c.curve_info
     sup = support_str(*c.curve.support)
     beyond = (
         "it is extended linearly"
@@ -467,11 +521,9 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
             else "it follows Strava's curve, scaled to meet it"
         )
     )
-    pct = p.outside_support * 100.0
     if pct == 0:
         support = f"The whole route lies within the grades {info['name']} covers ({sup})."
     else:
-        share = "<0.1" if pct < 0.05 else f"{pct:.1f}"
         support = f"{share} % of the route lies at grades outside {info['name']}'s support ({sup}); there {beyond}."
     if not info["n_draws"]:
         unc = f"{info['name']} has no uncertainty information, so the plan has no intervals."
@@ -480,6 +532,20 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
         if 95 not in c.levels:
             unc += f" 95 % needs at least {round(MIN_TAIL_DRAWS / 0.025)} draws."
     return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
+
+
+def as_searched_out(c: Ctx) -> dict | None:
+    """What the panel says about an as-searched plan; None for an ordinary one."""
+    if not c.searched:
+        return None
+    road, trail = c.infos["road"]["name"], c.infos["trail"]["name"]
+    curves = f"road curve {road}, trail curve {trail}" if road != trail else f"{road} on roads and trails"
+    return {
+        "road": road,
+        "trail": trail,
+        "note": f"Planned as searched: the elevation and grade curves the search used ({curves}), so the time "
+        "matches the search's budget.",
+    }
 
 
 def _plan(request: Request, pid: str, rid: str, s: PlanSettingsIn) -> Ctx:
@@ -500,6 +566,10 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "levels": c.levels,
         "level": body.level,
         "interval_label": INTERVAL_LABEL if p.n_draws else None,
+        "smoothing_m": c.smoothing_m,
+        "smoothing_str": f"{c.smoothing_m:g} m",
+        "as_searched": as_searched_out(c),
+        "searchable": c.searchable is not None and bool(c.route.get("metadata", {}).get("search")),
         "has_times": bool(np.any(np.isfinite(prof.time_s))),
         "targets": targets(c, body),
         "default_target": {"field": "time", "text": hms(p.default_time_s)},
@@ -512,6 +582,8 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
             "ele_disp": prof.elevation * c.ele_k,
             "dist_unit": c.unit,
             "ele_unit": c.ele_unit,
+            "x_format": fmt.hint("num", c.unit, 2),
+            "y_format": fmt.hint("num", c.ele_unit, 0),
         },
         "technical_bands": [[a / c.unit_m, b / c.unit_m] for a, b, _ in p.technical_m],
         "strips": strips(c, body),

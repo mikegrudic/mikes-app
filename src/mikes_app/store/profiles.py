@@ -72,3 +72,36 @@ def update_profile(root: Path, pid: str, name: str | None = None, units: str | N
         p["units"] = _check_units(units)
     write_json(d / "profile.json", p)
     return _load(d)
+
+
+# Lengths (m) a profile sets once for everything that uses them.
+SETTINGS = {
+    "route_smooth_m": 30.0,  # route elevation smoothing: the planner and the route list's gain
+    "search_smooth_m": 50.0,  # vertmaxxer's smooth_m
+    "grade_half_m": 20.0,  # half-width of the window turning recorded altitude into grade for the running model
+}
+SETTING_LIMITS = {"route_smooth_m": (0.0, 5000.0), "search_smooth_m": (0.0, 5000.0), "grade_half_m": (1.0, 1000.0)}
+
+
+def get_settings(root: Path, pid: str) -> dict:
+    saved = read_json(profile_dir(root, pid) / "profile.json").get("settings", {})
+    return {k: float(saved.get(k, v)) for k, v in SETTINGS.items()}
+
+
+def update_settings(root: Path, pid: str, **values) -> dict:
+    """Set some of SETTINGS; None leaves a value as it is."""
+    d = profile_dir(root, pid)
+    p = read_json(d / "profile.json")
+    cur = {**SETTINGS, **p.get("settings", {})}
+    for k, v in values.items():
+        if k not in SETTINGS:
+            raise ValueError(f"unknown setting {k!r}")
+        if v is None:
+            continue
+        lo, hi = SETTING_LIMITS[k]
+        if not lo <= float(v) <= hi:
+            raise ValueError(f"{k} must be between {lo:g} and {hi:g} m, not {v!r}")
+        cur[k] = float(v)
+    p["settings"] = cur
+    write_json(d / "profile.json", p)
+    return get_settings(root, pid)
