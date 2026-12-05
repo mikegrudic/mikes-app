@@ -127,6 +127,8 @@ class GradeCurve:
         path = Path(name_or_path)
         lines = path.read_text().splitlines()
         data = np.loadtxt(path, ndmin=2)
+        if data.shape[1] < 2:
+            raise ValueError(f"{path}: a grade curve needs two columns, grade (%) and factor")
         meta, columns = {}, None
         if lines and lines[0].startswith("# gapcurve"):
             for line in lines:
