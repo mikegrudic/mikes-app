@@ -1,5 +1,6 @@
 """The plan endpoint against core.pacing.plan on Escarpment_Race.gpx, intervals, saved settings, exports."""
 
+import csv
 import datetime
 import io
 import re
@@ -394,3 +395,63 @@ def test_route_detail_display_units_and_info(client):
     d = client.get(f"/api/p/me/routes/{r['id']}").json()
     assert d["info"] == info and d["track"]["dist_unit"] == "mi"
     np.testing.assert_array_equal(d["track"]["ele_disp"], np.array(d["track"]["ele_m"]) / fmt.M_PER_FT)
+
+
+def test_split_gap_sort_values_and_csv(client):
+    rid = add(client)
+    target = {"field": "time", "text": "6:00:00"}
+    j = plan_of(client, rid, target=target)
+    p = core(target=("time", 21600.0))
+    rows = j["splits"]["rows"]
+    assert [c["key"] for c in j["splits"]["columns"]] == ["label", "gain", "split", "pace", "gap", "cumulative"]
+    np.testing.assert_allclose([r["num"]["split"] for r in rows], [s.duration_s for s in p.splits])
+    np.testing.assert_allclose([r["num"]["cumulative"] for r in rows], [s.elapsed_s for s in p.splits])
+    np.testing.assert_allclose([r["num"]["label"] for r in rows], [s.distance_m / MI for s in p.splits])
+    # An even effort: every split at the plan's average GAP, their flat-equivalent lengths adding up to the route's.
+    np.testing.assert_allclose([r["num"]["gap"] for r in rows], p.avg_gap_s_per_m, rtol=1e-9)
+    assert sum(s.flat_m for s in p.splits) == pytest.approx(p.flat_m)
+    assert {r["gap"] for r in rows} == {by_key(j["metrics"])["gap"]["str"].split(" ")[0]}
+
+    r = client.post(f"/api/p/me/routes/{rid}/splits.csv", json={"target": target})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "Escarpment%20Race%20Route%20splits.csv" in r.headers["content-disposition"]
+    table = list(csv.reader(io.StringIO(r.text)))
+    assert table[0] == ["Mile", "Distance (mi)", "Gain (ft)", "Split", "Pace (/mi)", "GAP (/mi)", "Cumulative"]
+    assert len(table) == len(p.splits) + 1
+    assert table[1][:2] == ["1", "1.00"] and table[-1][-1] == "6:00:00"
+    seconds = lambda t: sum(int(x) * k for x, k in zip(t.split(":"), (3600, 60, 1), strict=True))
+    assert sum(seconds(row[3]) for row in table[1:]) == pytest.approx(21600, abs=len(p.splits) / 2)  # whole seconds
+
+    banded = client.post(
+        f"/api/p/me/routes/{rid}/splits.csv", json={"target": target, "curve": stored(client, 200), "level": 95}
+    )
+    head = next(csv.reader(io.StringIO(banded.text)))
+    assert head[4:6] == ["Split low (95 %)", "Split high (95 %)"]
+    assert head[-2:] == ["Cumulative low (95 %)", "Cumulative high (95 %)"]
+
+
+def test_recorded_times_join_the_splits_and_metrics(client):
+    rid = add(client, TIMED)
+    plain = plan_of(client, rid)
+    assert "actual" not in plain["splits"]["rows"][0] and "actual_gap" not in by_key(plain["metrics"])
+    j = plan_of(client, rid, overlay=True)
+    p = core(TIMED)
+    ov = p.overlay
+    assert [c["key"] for c in j["splits"]["columns"]][-4:] == ["actual", "diff", "actual_gap", "actual_cumulative"]
+    num = [r["num"] for r in j["splits"]["rows"]]
+    np.testing.assert_allclose(
+        [n["actual_cumulative"] for n in num], np.interp([s.distance_m for s in p.splits], ov.distance_m, ov.time_s)
+    )
+    assert sum(n["actual"] for n in num) == pytest.approx(ov.time_s[-1])
+    np.testing.assert_allclose([n["diff"] for n in num], [n["actual"] - n["split"] for n in num])
+    np.testing.assert_allclose(
+        [n["actual_gap"] for n in num], [n["actual"] / s.flat_m for n, s in zip(num, p.splits, strict=True)]
+    )
+    # The default target is the recorded time, so the recording's average GAP is the plan's.
+    m = by_key(j["metrics"])
+    assert m["actual_time"]["str"] == m["time"]["str"] and m["actual_gap"]["str"] == m["gap"]["str"]
+    head = next(csv.reader(io.StringIO(client.post(f"/api/p/me/routes/{rid}/splits.csv", json={"overlay": True}).text)))
+    assert head[-4:] == ["Actual split", "Actual - plan", "Actual GAP (/mi)", "Actual cumulative"]
+    # A route without times has nothing to compare.
+    untimed = plan_of(client, add(client), overlay=True)
+    assert "actual" not in untimed["splits"]["rows"][0] and "actual_gap" not in by_key(untimed["metrics"])

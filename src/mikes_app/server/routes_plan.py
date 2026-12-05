@@ -11,6 +11,8 @@ Elevation smoothing is the profile's route setting, not a plan setting. A route 
 search budgeted.
 """
 
+import csv
+import io
 import re
 import time
 from typing import Literal
@@ -255,7 +257,7 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     return out
 
 
-def metrics(c: Ctx) -> list[dict]:
+def metrics(c: Ctx, actual: bool = False) -> list[dict]:
     p, u = c.plan, c.units
     rows = []
 
@@ -280,53 +282,125 @@ def metrics(c: Ctx) -> list[dict]:
     add("gap", "Average GAP", p.avg_gap_s_per_m, with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))
     add("initial_gap", "Initial GAP", p.initial_gap_s_per_m, fmt.pace(p.initial_gap_s_per_m, u))
     add("final_gap", "Final GAP", p.final_gap_s_per_m, fmt.pace(p.final_gap_s_per_m, u))
+    if actual and p.overlay is not None:
+        recorded = float(p.overlay.time_s[-1] - p.overlay.time_s[0])
+        add("actual_time", "Recorded time", recorded, fmt.duration(recorded))
+        add("actual_gap", "Recorded GAP", recorded / p.flat_m, fmt.pace(recorded / p.flat_m, u))
     return rows
 
 
-def splits(c: Ctx) -> dict:
-    p, u = c.plan, c.units
-    rows = []
-    for sp in p.splits:
+def split_rows(c: Ctx, actual: bool) -> list[dict]:
+    """The split table as numbers (seconds, display units), None where a row has no value. With ``actual`` and a
+    recorded route, also the recorded time at each mark."""
+    ov = c.plan.overlay if actual else None
+    rows, prev = [], 0.0
+    for sp in c.plan.splits:
         x = sp.distance_m / c.unit_m
-        if sp.kind == "distance":
-            label = f"{round(x)}" if abs(x - round(x)) < 1e-6 else f"{x:.2f}"
-        elif sp.kind == "finish":
-            label = "Finish"
-        else:
-            label = f"{sp.name} ({x:.2f} {c.unit})"
-        cum = with_range(
-            fmt.duration(sp.elapsed_s), dur_range(sp.elapsed_lo, sp.elapsed_hi) if sp.elapsed_lo is not None else None
-        )
-        if sp.kind == "passing":
-            rows.append({"kind": sp.kind, "x": x, "label": label, "gain": fmt.MISSING, "split": fmt.MISSING,
-                         "pace": fmt.MISSING, "cumulative": cum})  # fmt: skip
-            continue
-        split = with_range(
-            fmt.duration(sp.duration_s),
-            dur_range(sp.duration_lo, sp.duration_hi) if sp.duration_lo is not None else None,
-        )
-        rows.append({
-            "kind": sp.kind,
+        whole_unit = f"{round(x)}" if abs(x - round(x)) < 1e-6 else f"{x:.2f}"
+        mark = whole_unit if sp.kind == "distance" else "Finish" if sp.kind == "finish" else sp.name
+        r = {"kind": sp.kind, "mark": mark, "x": x, "gain": None, "split": None, "split_lo": None, "split_hi": None,
+             "pace": None, "gap": None, "cum": sp.elapsed_s, "cum_lo": sp.elapsed_lo, "cum_hi": sp.elapsed_hi,
+             "actual": None, "diff": None, "actual_gap": None, "actual_cum": None}  # fmt: skip
+        if ov is not None:
+            r["actual_cum"] = float(np.interp(sp.distance_m, ov.distance_m, ov.time_s))
+        if sp.kind != "passing":
+            flat = sp.flat_m if sp.flat_m else None  # a zero-length split has no pace
+            r.update(gain=sp.gain_m * c.ele_k, split=sp.duration_s, split_lo=sp.duration_lo, split_hi=sp.duration_hi,
+                     pace=sp.pace_s_per_m, gap=sp.duration_s / flat if flat else None)  # fmt: skip
+            if ov is not None:
+                r["actual"] = r["actual_cum"] - prev
+                r["diff"] = r["actual"] - sp.duration_s
+                r["actual_gap"] = r["actual"] / flat if flat else None
+                prev = r["actual_cum"]
+        rows.append(r)
+    return rows
+
+
+def _split_heading(c: Ctx) -> str:
+    return "Waypoint" if c.settings.split_mode == "waypoints" else "Km" if c.unit == "km" else "Mile"
+
+
+def splits(c: Ctx, actual: bool = False) -> dict:
+    """The split table as display strings, with each cell's number under ``num`` for sorting."""
+    u = c.units
+    data = split_rows(c, actual)
+    compared = any(r["actual_cum"] is not None for r in data)
+
+    def timed(mid, lo, hi):
+        return with_range(fmt.duration(mid), dur_range(lo, hi) if lo is not None else None)
+
+    rows = []
+    for r in data:
+        x, whole = r["x"], r["split"] is not None
+        label = r["mark"] if r["kind"] in ("distance", "finish") else f"{r['mark']} ({x:.2f} {c.unit})"
+        row = {
+            "kind": r["kind"],
             "x": x,
             "label": label,
-            "gain": f"{round(sp.gain_m * c.ele_k):,}",
-            "split": split,
-            "pace": mmss(sp.pace_s_per_m, u) if sp.pace_s_per_m is not None else fmt.MISSING,
-            "cumulative": cum,
-        })  # fmt: skip
+            "gain": f"{round(r['gain']):,}" if whole else fmt.MISSING,
+            "split": timed(r["split"], r["split_lo"], r["split_hi"]) if whole else fmt.MISSING,
+            "pace": mmss(r["pace"], u) if r["pace"] is not None else fmt.MISSING,
+            "gap": mmss(r["gap"], u) if r["gap"] is not None else fmt.MISSING,
+            "cumulative": timed(r["cum"], r["cum_lo"], r["cum_hi"]),
+            "num": {k: r[k] for k in ("gain", "split", "pace", "gap")} | {"label": x, "cumulative": r["cum"]},
+        }
+        if compared:
+            d = r["diff"]
+            row["actual"] = fmt.duration(r["actual"]) if whole else fmt.MISSING
+            row["diff"] = fmt.MISSING if d is None else ("+" if d >= 0 else "−") + fmt.duration(abs(d))
+            row["actual_gap"] = mmss(r["actual_gap"], u) if r["actual_gap"] is not None else fmt.MISSING
+            row["actual_cumulative"] = fmt.duration(r["actual_cum"])
+            row["num"].update(actual=r["actual"], diff=d, actual_gap=r["actual_gap"], actual_cumulative=r["actual_cum"])
+        rows.append(row)
     mode = c.settings.split_mode
     title = "Waypoint splits" if mode == "waypoints" else "Mile splits" if c.unit == "mi" else "Kilometer splits"
     columns = [
-        {
-            "key": "label",
-            "title": "Waypoint" if mode == "waypoints" else c.unit.capitalize() if c.unit == "km" else "Mile",
-        },
+        {"key": "label", "title": _split_heading(c)},
         {"key": "gain", "title": f"Gain ({c.ele_unit})", "align": "right"},
         {"key": "split", "title": "Split", "align": "right"},
         {"key": "pace", "title": f"Pace (/{c.unit})", "align": "right"},
+        {"key": "gap", "title": f"GAP (/{c.unit})", "align": "right"},
         {"key": "cumulative", "title": "Cumulative", "align": "right"},
     ]
+    if compared:
+        columns += [
+            {"key": "actual", "title": "Actual split", "align": "right"},
+            {"key": "diff", "title": "vs plan", "align": "right"},
+            {"key": "actual_gap", "title": "Actual GAP", "align": "right"},
+            {"key": "actual_cumulative", "title": "Actual cumulative", "align": "right"},
+        ]
     return {"title": title, "columns": columns, "rows": rows}
+
+
+def splits_csv(c: Ctx, actual: bool, level: int) -> str:
+    """The split table for a spreadsheet: times as h:mm:ss, interval bounds in columns of their own."""
+    data = split_rows(c, actual)
+    banded = any(r["cum_lo"] is not None for r in data)
+    compared = any(r["actual_cum"] is not None for r in data)
+
+    def t(s):
+        return "" if s is None else ("-" if s < 0 else "") + hms(abs(s))
+
+    def per_unit(s_per_m):
+        return t(None if s_per_m is None else s_per_m * c.unit_m)
+
+    def bounds(name):
+        return [f"{name} low ({level} %)", f"{name} high ({level} %)"] if banded else []
+
+    head = [_split_heading(c), f"Distance ({c.unit})", f"Gain ({c.ele_unit})", "Split", *bounds("Split")]
+    head += [f"Pace (/{c.unit})", f"GAP (/{c.unit})", "Cumulative", *bounds("Cumulative")]
+    head += ["Actual split", "Actual - plan", f"Actual GAP (/{c.unit})", "Actual cumulative"] if compared else []
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(head)
+    for r in data:
+        row = [r["mark"], f"{r['x']:.2f}", "" if r["gain"] is None else round(r["gain"]), t(r["split"])]
+        row += [t(r["split_lo"]), t(r["split_hi"])] if banded else []
+        row += [per_unit(r["pace"]), per_unit(r["gap"]), t(r["cum"])]
+        row += [t(r["cum_lo"]), t(r["cum_hi"])] if banded else []
+        row += [t(r["actual"]), t(r["diff"]), per_unit(r["actual_gap"]), t(r["actual_cum"])] if compared else []
+        w.writerow(row)
+    return out.getvalue()
 
 
 def _join(parts):
@@ -582,7 +656,7 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "has_times": p.timed,
         "targets": targets(c, body),
         "default_target": {"field": "time", "text": hms(p.default_time_s)},
-        "metrics": metrics(c),
+        "metrics": metrics(c, body.overlay),
         "notes": notes(c, body),
         "track": thin({
             "lat": prof.lat,
@@ -596,7 +670,7 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         }, len(prof.distance)),
         "technical_bands": [[a / c.unit_m, b / c.unit_m] for a, b, _ in p.technical_m],
         "strips": strips(c, body),
-        "splits": splits(c),
+        "splits": splits(c, body.overlay),
         "map_colour": _thin_colour(map_colour(c, body.colour)),
         "segment": segment(c, *body.range) if body.range else None,
     })  # fmt: skip
@@ -633,6 +707,13 @@ def course_file(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     name = c.route["name"]
     data = course_fit(name, prof.lat, prof.lon, prof.elevation, prof.distance, c.plan.elapsed_s)
     return _download(data, "application/vnd.ant.fit", _filename(name, ".fit"))
+
+
+@router.post("/api/p/{pid}/routes/{rid}/splits.csv")
+def splits_file(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    c = _plan(request, pid, rid, body)
+    data = splits_csv(c, body.overlay, body.level).encode()
+    return _download(data, "text/csv; charset=utf-8", _filename(c.route["name"] + " splits", ".csv"))
 
 
 @router.post("/api/p/{pid}/routes/{rid}/plan.gpx")

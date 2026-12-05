@@ -183,6 +183,7 @@ class Split:
     elapsed_hi: float | None = None
     duration_lo: float | None = None
     duration_hi: float | None = None
+    flat_m: float | None = None  # the split's flat-equivalent length; its GAP is duration_s / flat_m
 
 
 @dataclass(eq=False)
@@ -236,7 +237,9 @@ class Plan:
     initial_gap_s_per_m: float
     final_gap_s_per_m: float
     fatigue_per_h: float  # effective, after converting split_pct
-    default_time_s: float  # the recording's elapsed time, else twice world-record pace over the flat-equivalent distance
+    default_time_s: (
+        float  # the recording's elapsed time, else twice world-record pace over the flat-equivalent distance
+    )
     timed: bool  # the track's timestamps are a plausible recording of someone covering it
     outside_support: float  # fraction of the distance at grades the curve has no data for
     technical_m: list  # (start_m, end_m, fraction) as applied along this direction of travel
@@ -613,9 +616,11 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
     pass_d = np.array([d for d, _ in passing])
 
     cum, dur = _mark_times(dist, elapsed, ends)
+    flat_at = np.interp(ends, dist, np.concatenate(([0.0], np.cumsum(seg_factor * np.diff(dist)))))
+    flat_len = np.diff(flat_at, prepend=0.0)
     splits = []
     prev = 0.0
-    for (row_kind, end, name), c, du in zip(rows, cum, dur):
+    for (row_kind, end, name), c, du, fl in zip(rows, cum, dur, flat_len):
         seg_len = end - prev
         splits.append(
             Split(
@@ -626,6 +631,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
                 gain_m=_segment_gain(dist, profile.elevation, prev, end),
                 duration_s=float(du),
                 pace_s_per_m=float(du / seg_len) if seg_len > 0 else None,
+                flat_m=float(fl),
             )
         )
         prev = end
