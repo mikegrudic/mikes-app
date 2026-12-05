@@ -345,6 +345,11 @@ export class RouteMap {
 
   // Device position as {lat, lon, accuracy_m}; also marks it and centres the map there.
   locate() {
+    // The desktop window (pywebview) never answers a location request: the system gives it no location.
+    if ('pywebview' in window) {
+      return Promise.reject(new Error('The desktop window cannot get this device\'s location. Use Go to… with a ' +
+        'place name or coordinates, or open the app in a phone\'s browser.'));
+    }
     if (!window.isSecureContext) {
       return Promise.reject(new Error('This browser only shares your location with pages opened over HTTPS or ' +
         'from localhost. Open the app through its HTTPS address to use My location.'));

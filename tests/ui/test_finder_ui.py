@@ -149,6 +149,21 @@ def test_my_location_fills_the_start(app):
     assert find.locator("input[name=start]").first.input_value() == "42.31273, -74.18982"
 
 
+def test_my_location_in_the_desktop_window_says_why_not(app):
+    # the desktop window's web view never answers a location request; pywebview marks its pages with this object
+    app.context.grant_permissions(["geolocation"])
+    app.context.set_geolocation({"latitude": 42.31273, "longitude": -74.18982})
+    app.add_init_script("window.pywebview = {}")
+    app.reload()
+    app.wait_for_selector("#route-list")
+    find = open_find(app)
+    find.locator(".finder-locate-small").click()
+    box = app.locator(".modal-layer")
+    box.wait_for()
+    assert "desktop window cannot get this device's location" in box.inner_text()
+    assert find.locator("input[name=start]").first.input_value() == ""
+
+
 def test_advanced_options_reach_the_request(app):
     fake = FakeSearch(app)
     find = open_find(app)
