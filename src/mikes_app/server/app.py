@@ -19,6 +19,7 @@ from mikes_app.server import (
     routes_geocode,
     routes_jobs,
     routes_meta,
+    routes_places,
     routes_plan,
     routes_predict,
     routes_routes,
@@ -91,6 +92,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_workouts,
         routes_predict,
         routes_geocode,
+        routes_places,
     ):
         app.include_router(module.router)
 

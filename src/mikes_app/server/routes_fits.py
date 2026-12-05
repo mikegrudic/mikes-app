@@ -22,6 +22,7 @@ from mikes_app.server.routes_activities import (
     forecast_out,
     hr_source_tip,
     hr_str,
+    place_tip,
     speed_disp,
 )
 from mikes_app.server.routes_meta import SPEED_STR
@@ -552,6 +553,8 @@ def sessions(pid: str, fid: str, request: Request):
             "start": a["start"],
             "date_str": a["date_str"],
             "type_str": a["type_str"],
+            "place_str": a["place_str"],
+            "place_tip": a["place_tip"],
             "timer_s": a["timer_s"],
             "duration_str": a["duration_str"],
             "rms": p["rms"],
@@ -688,6 +691,8 @@ def stats_rows(st: dict, units: str) -> list[dict]:
     moving = (f"Recording time without pauses (a gap of more than {GAP_S:.0f} s between records, as the model "
               "takes one) and without the stretches flagged as bad data or found automatically.")  # fmt: skip
     rows = []
+    if st["place_state"] not in (None, "none"):  # an activity with no GPS start has no row, as without distance
+        rows.append({"label": "Place", "value": st["place"] or fmt.MISSING, "tip": place_tip(st)})
     if st["sport"] == "run" or st["distance_m"] is not None:
         rows.append({"label": "Distance", "value": fmt.distance(st["distance_m"], units),
                      "tip": "Recorded distance over the moving time."})  # fmt: skip

@@ -7,6 +7,17 @@
 .m-table .table-scroll td { white-space: nowrap; }
 /* half 98.css's cell padding, so eight columns fit the narrow column beside a scrollbar */
 .m-table table > thead > tr > *, .m-table table > tbody > tr > * { padding: 0 3px; }
+/* Place: cut with an ellipsis. The library's narrow column has no room for it, so there it shows only once the
+   window is wide enough to widen the column (still under 30 % of the window); the Date tooltip names it always. */
+.m-place { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-table .m-place { max-width: 96px; }
+.m-perf .m-place { max-width: 104px; }
+.m-table .m-placecol { display: none; }
+@media (min-width: 1440px) {
+  .model { grid-template-columns: 430px minmax(0, 1fr); }
+  .m-table .m-placecol { display: table-cell; }
+}
+body.phone .m-table .m-placecol { display: table-cell; }
 .m-libfoot { display: flex; gap: 8px; padding: 0 2px; }
 .m-libfoot .m-count { color: var(--shadow); }
 .m-checked { color: var(--navy); }
@@ -143,8 +154,8 @@ body.phone .m-sessside { order: -1; }
 .m-views > menu[role=tablist] > li > a { white-space: nowrap; }
 body.phone .m-perf .table-scroll table { min-width: 600px; }
 /* the phone's larger font: wider fixed columns (renderTable sets their widths inline), sideways scroll if needed */
-body.phone .m-table .table-scroll table { min-width: 410px; }
+body.phone .m-table .table-scroll table { min-width: 510px; }
 body.phone .m-table th:nth-child(1) { width: 30px !important; }
 body.phone .m-table th:nth-child(3) { width: 90px !important; }
 body.phone .m-table th:nth-child(4), body.phone .m-table th:nth-child(5) { width: 66px !important; }
-body.phone .m-table th:nth-child(6), body.phone .m-table th:nth-child(7) { width: 22px !important; }
+body.phone .m-table th:nth-child(6), body.phone .m-table th:nth-child(8) { width: 22px !important; } /* 7: Place */

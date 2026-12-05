@@ -1,12 +1,22 @@
-"""Go to a place: coordinates are parsed here, place names are looked up with OpenStreetMap Nominatim."""
+"""OpenStreetMap Nominatim: place search for Go to (coordinates are parsed here), and the reverse lookups that name
+where activities start (``reverse``, used by the place_lookup job).
 
+Every request, from the server or a job's process, waits its turn in ``_turn``, so together they keep Nominatim's
+usage policy of at most one request per second.
+"""
+
+import fcntl
 import json
+import os
 import re
 import ssl
+import tempfile
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from importlib.metadata import version
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -15,11 +25,19 @@ from fastapi import APIRouter, HTTPException
 
 router = APIRouter()
 
-NOMINATIM = "https://nominatim.openstreetmap.org/search"
+# MIKES_APP_NOMINATIM points the app at another Nominatim server, such as a self-hosted one or a test's fake.
+BASE = os.environ.get("MIKES_APP_NOMINATIM", "https://nominatim.openstreetmap.org").rstrip("/")
+NOMINATIM = BASE + "/search"
+REVERSE = BASE + "/reverse"
 LIMIT = 8
 TIMEOUT_S = 8
 MIN_INTERVAL_S = 1.0  # Nominatim's usage policy: at most one request per second
 CACHE_SIZE = 64
+# Address detail of a reverse lookup: 14 (neighbourhood) is the coarsest level whose answer still names a hamlet;
+# coarser ones answer with the village, town, city or county around it.
+REVERSE_ZOOM = 14
+# The time of the latest request by any of this user's processes; None keeps the turn within this process.
+STAMP: Path | None = Path(tempfile.gettempdir()) / "mikes-app-nominatim.stamp"
 
 # One coordinate: optional sign, degrees, optional minutes and seconds, and a hemisphere letter before or after.
 _NUM = r"\d+(?:\.\d+)?"
@@ -91,17 +109,71 @@ def _ssl_context():
     return ssl.create_default_context(cafile=certifi.where())
 
 
-def _fetch(query: str) -> list[dict]:
-    """Nominatim's raw jsonv2 results for ``query``. The only outbound request this module makes."""
-    url = NOMINATIM + "?" + urlencode({"q": query, "format": "jsonv2", "limit": LIMIT})
+def _get(url: str):
     req = Request(url, headers={"User-Agent": f"mikes-app/{version('mikes-app')}"})
     with urlopen(req, timeout=TIMEOUT_S, context=_ssl_context()) as r:
         return json.load(r)
 
 
-_lock = threading.Lock()
-_last = 0.0  # time.monotonic() when the last request finished
+def _fetch(query: str) -> list[dict]:
+    """Nominatim's raw jsonv2 results for ``query``."""
+    return _get(NOMINATIM + "?" + urlencode({"q": query, "format": "jsonv2", "limit": LIMIT}))
+
+
+def reverse_url(cell: str) -> str:
+    """The reverse lookup of a start cell, ``"41.420,-73.955"`` (``store.places.cell``)."""
+    lat, lon = cell.split(",")
+    # What leaves the machine: the start rounded to 3 decimals (about 100 m) and fixed parameters, nothing else (no
+    # activity id, name, time or profile detail).
+    params = {"lat": f"{float(lat):.3f}", "lon": f"{float(lon):.3f}", "format": "jsonv2", "zoom": REVERSE_ZOOM,
+              "accept-language": "en"}  # fmt: skip
+    return REVERSE + "?" + urlencode(params)
+
+
+def _fetch_reverse(cell: str) -> dict:
+    """Nominatim's raw jsonv2 answer for a start cell."""
+    return _get(reverse_url(cell))
+
+
+_lock = threading.RLock()
+_last = 0.0  # time.monotonic() when this process's last request finished
 _cache: OrderedDict[str, list[dict]] = OrderedDict()
+
+
+def _stamp_file():
+    try:
+        return open(STAMP, "a+") if STAMP else nullcontext()
+    except OSError:
+        return nullcontext()  # an unwritable temp folder: this process keeps its own turn
+
+
+@contextmanager
+def _turn():
+    """Hold the one request a second: wait until MIN_INTERVAL_S after the last request by this process or, through
+    STAMP, another of the app's (a job's), and stamp the time once this one is done."""
+    global _last
+    with _lock, _stamp_file() as f:
+        other = 0.0
+        if f:
+            fcntl.flock(f, fcntl.LOCK_EX)  # released when the file closes
+            f.seek(0)
+            try:
+                other = float(f.read().strip() or 0)  # time.monotonic(), which is machine-wide
+            except ValueError:
+                pass
+        # never more than one interval: a stamp from before a reboot is ahead of the clock
+        wait = min(MIN_INTERVAL_S, max(_last, other) + MIN_INTERVAL_S - time.monotonic())
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            yield
+        finally:
+            _last = time.monotonic()
+            if f:
+                f.seek(0)
+                f.truncate()
+                f.write(repr(_last))
+                f.flush()
 
 
 def _place(r: dict) -> dict:
@@ -118,16 +190,13 @@ def _place(r: dict) -> dict:
 
 def search_places(query: str) -> list[dict]:
     key = " ".join(query.split()).casefold()
-    global _last
     with _lock:
         if key in _cache:
             _cache.move_to_end(key)
             return _cache[key]
-        wait = _last + MIN_INTERVAL_S - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
         try:
-            raw = _fetch(query)
+            with _turn():
+                raw = _fetch(query)
             places = [_place(r) for r in raw]
         except HTTPError as e:
             why = "it is limiting requests; try again in a minute" if e.code == 429 else f"it answered {e.code}"
@@ -141,12 +210,47 @@ def search_places(query: str) -> list[dict]:
             ) from None
         except (ValueError, KeyError, TypeError):
             raise HTTPException(502, "Place search failed: Nominatim sent an answer this app could not read.") from None
-        finally:
-            _last = time.monotonic()
         _cache[key] = places
         if len(_cache) > CACHE_SIZE:
             _cache.popitem(last=False)
         return places
+
+
+# --- naming where activities start -----------------------------------------------------------------------------
+
+SETTLEMENTS = ("hamlet", "village", "town", "city", "municipality")  # smallest first
+LOCALITIES = ("suburb", "neighbourhood")  # only where no settlement is named
+_US_PREFIX = re.compile(r"^(?:Town|Village|City|Township|Borough) of ")  # "Town of Shandaken"
+
+
+def place_label(address: dict) -> str | None:
+    """A town-level label from a Nominatim address: the smallest settlement named, else a suburb or neighbourhood,
+    else the county; then the state's code in the US ("Cold Spring, NY"), the country elsewhere ("Chamonix-Mont-Blanc,
+    France"). None when the address names none of these."""
+    name = next((address[k] for k in (*SETTLEMENTS, *LOCALITIES, "county") if address.get(k)), None)
+    if not name:
+        return None
+    if address.get("country_code") == "us":
+        name = _US_PREFIX.sub("", name)
+        code = address.get("ISO3166-2-lvl4") or ""
+        region = code[3:] if code.startswith("US-") else None
+    else:
+        region = address.get("country")
+    return f"{name}, {region}" if region and region != name else name
+
+
+def reverse(cell: str) -> dict | None:
+    """{"label", "name"} (short label, Nominatim's full name) for a start cell, None when there is no place there.
+    Waits its turn. Raises HTTPError or another OSError when the request fails, ValueError, KeyError or TypeError when
+    the answer cannot be read."""
+    with _turn():
+        raw = _fetch_reverse(cell)
+    if not isinstance(raw, dict):
+        raise TypeError("the answer is not an object")
+    if raw.get("error"):  # "Unable to geocode": nothing there, such as open sea
+        return None
+    label = place_label(raw.get("address") or {})
+    return {"label": label, "name": raw.get("display_name") or label} if label else None
 
 
 @router.get("/api/geocode")

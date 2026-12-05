@@ -109,6 +109,26 @@ Bring in activities by any of:
   .venv/bin/mikes-app import-legacy --runs DIR --rides DIR [--road-table FILE] [--trail-table FILE]
   ```
 
+**Places.** The Model tab names the town each activity starts in (a **Place** column in the library, shown when the
+window is at least 1440 pixels wide and otherwise in the Date tooltip; in the Sessions table; and in a session's
+Activity box), with the full address in the tooltip. A FIT file holds positions, not place names, so the app asks
+[OpenStreetMap Nominatim](https://nominatim.org/release-docs/latest/api/Reverse/) (nominatim.openstreetmap.org):
+
+- **What is sent**: the activity's first GPS position, rounded to 3 decimals (about 100 m), with fixed parameters
+  (format, zoom level, language) and the app's name and version as User-Agent. Nothing else: no activity id, name,
+  time or profile detail. Indoor and virtual activities have no start position and send nothing.
+- **When**: only after you agree once, in the box that **Garmin > Look up places…** shows the first time. That runs
+  a lookup job (Stop keeps what has arrived; running it again carries on), and from then on the starts of new
+  activities are looked up after each Garmin sync or FIT import. Requests go one per second at most, together with
+  the map's **Go to** search. Listing activities never sends anything.
+- **Kept**: `profiles/<profile>/places.json`, one entry per rounded start with its short label, full name and the
+  date looked up, so no start is asked about twice. A start with no place there is asked again after 90 days, a
+  failed one after 7. If Nominatim refuses (HTTP 429 or 403), errs or cannot be reached, the job stops with a message
+  and places stay blank until the next run.
+- **Leaving it off**: never agree, and nothing is sent; untick **Garmin > Look up places after imports** to stop the
+  automatic lookups (the next **Look up places…** asks again). `MIKES_APP_NOMINATIM` points the app at another
+  Nominatim server, such as a self-hosted one, for both lookups and **Go to**.
+
 ## On a phone
 
 The same pages work on a phone. To reach your machine from one, and to use **My location** in the route finder

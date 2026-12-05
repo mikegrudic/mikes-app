@@ -24,16 +24,21 @@ from pathlib import Path
 import numpy as np
 from hrmodel import sessions as S
 
+from mikes_app.store import places as P
 from mikes_app.store.fs import NotFound, new_id, profile_dir, read_json, write_bytes, write_json
 
 SPORTS = {"running": "run", "cycling": "ride"}  # FIT sport -> model sport
 SURFACES = ("road", "trail")
 MIN_MINUTES = 15.0
-INDEX_VERSION = 2  # 2: strap_frac. A new version rebuilds every row, from the decode caches where they exist
+# 2: strap_frac; 3: start_lat, start_lon. A new version rebuilds every row, from the decode caches where they exist.
+INDEX_VERSION = 3
 # Heart-rate source of a run, from the share of its HR records with a chest-strap reading (``S.strap_fraction``).
 # Runs cluster near 0 and near 1, few in between; the bounds are symmetric, so a class means 80 % from one sensor.
 STRAP_MIN = 0.8  # at or above: strap. The strap-only fit rule keeps these (hrmodel's select(min_strap_frac=))
 WRIST_MAX = 0.2  # at or below: wrist; between the two: mixed
+DEG_PER_SEMICIRCLE = 180 / 2**31  # FIT positions are in semicircles
+# Sub-sports recorded indoors or in a virtual world: any position in the file is not where the activity took place.
+INDOOR = frozenset({"treadmill", "indoor_running", "indoor_cycling", "spin", "virtual_activity", "indoor_walking"})
 PARALLEL_MIN = 4  # fewer files than this decode serially; starting worker processes costs about as much
 _AID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 _lock = threading.Lock()  # the server lists and uploads from several threads; the index is read-modify-write
@@ -71,6 +76,19 @@ def raw_path(root: Path, pid: str, aid: str) -> Path:
 # --- summaries ----------------------------------------------------------------------------------------------
 
 
+def start_position(summary: dict, cols: dict) -> tuple[float, float] | None:
+    """(lat, lon) in degrees of the first record with a GPS fix; None for a file without one, and for indoor and
+    virtual activities."""
+    lat, lon = cols.get("position_lat"), cols.get("position_long")
+    if lat is None or lon is None or summary.get("sub_sport") in INDOOR:
+        return None
+    lat, lon = lat * DEG_PER_SEMICIRCLE, lon * DEG_PER_SEMICIRCLE
+    with np.errstate(invalid="ignore"):
+        ok = (np.abs(lat) <= 90) & (np.abs(lon) <= 180) & ((lat != 0) | (lon != 0))  # NaN fails; 0, 0 is no fix
+    i = np.flatnonzero(ok)
+    return (round(float(lat[i[0]]), 6), round(float(lon[i[0]]), 6)) if len(i) else None
+
+
 def _summary_row(path: Path, cache: Path) -> dict:
     """What the library shows of one file, from its decoded records."""
     summary, cols = S.decode_cached(path, cache)
@@ -90,6 +108,7 @@ def _summary_row(path: Path, cache: Path) -> dict:
     start = summary["start_time"]
     if start is None and len(t):
         start = datetime.fromtimestamp(t[0], UTC)
+    ll = start_position(summary, cols)
     return {
         "id": S.session_id(path),
         "start": start.isoformat() if start else None,
@@ -102,6 +121,8 @@ def _summary_row(path: Path, cache: Path) -> dict:
         "has_altitude": finite("enhanced_altitude"),
         "has_power": finite("power") and bool(np.nanmax(cols["power"]) > 0),
         "strap_frac": S.strap_fraction(cols),
+        "start_lat": ll[0] if ll else None,
+        "start_lon": ll[1] if ll else None,
     }
 
 
@@ -210,9 +231,10 @@ def flags(row: dict) -> list[str]:
 
 def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict]:
     """One row per activity, newest first: id, start (ISO), sport ("run" | "ride" | None), fit_sport, sub_sport,
-    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, strap_frac, hr_source, surface, flags, exclude,
-    reason, bad."""
+    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, strap_frac, hr_source, start_lat, start_lon, place,
+    place_name, place_state (see ``places.fields``), surface, flags, exclude, reason, bad."""
     notes = read_annotations(root, pid)
+    places = P.read(root, pid)
     out = []
     for row in _refresh_index(root, pid).values():
         note = notes.get(row["id"], {})
@@ -221,6 +243,7 @@ def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict
             "sport": SPORTS.get(row.get("fit_sport")),
             "surface": effective_surface(row, note),
             "hr_source": hr_source(row),
+            **P.fields(row, places),
             "surface_override": note.get("surface"),
             "flags": flags(row),
             "exclude": bool(note.get("exclude")),

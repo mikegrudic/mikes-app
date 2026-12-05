@@ -162,14 +162,17 @@ function lookupRef(schema, ref) {
 
 // ---- table ---------------------------------------------------------------
 
-// columns: [{key, title, align, render(row) -> string | Node}]. Returns {el, select(key)}; rows are keyed by
-// row[keyField]. Arrow keys move the selection when the table has focus.
+// columns: [{key, title, align, width, cls, tip(row), render(row) -> string | Node}]; cls is a class for the column's
+// cells. Returns {el, select(key)}; rows are keyed by row[keyField]. Arrow keys move the selection when the table has
+// focus.
+const cellClass = (c) => [c.align === 'right' ? 'num' : null, c.cls].filter(Boolean).join(' ') || null;
+
 export function renderTable(columns, rows, { key = 'id', selected = null, onSelect, onActivate, onDelete, empty = '' } = {}) {
   const trs = new Map();
   const body = h('tbody');
   for (const row of rows) {
     const tr = h('tr', {}, columns.map((c) =>
-      h('td', { class: c.align === 'right' ? 'num' : null, title: c.tip ? c.tip(row) : null },
+      h('td', { class: cellClass(c), title: c.tip ? c.tip(row) : null },
         c.render ? c.render(row) : row[c.key])));
     tr.addEventListener('click', () => pick(row[key], true));
     if (onActivate) tr.addEventListener('dblclick', () => onActivate(row));
@@ -178,7 +181,7 @@ export function renderTable(columns, rows, { key = 'id', selected = null, onSele
   }
   if (!rows.length && empty) body.append(h('tr', { class: 'empty' }, h('td', { colspan: columns.length }, empty)));
   const table = h('table', { class: 'interactive', tabindex: 0 },
-    h('thead', {}, h('tr', {}, columns.map((c) => h('th', { class: c.align === 'right' ? 'num' : null, style: c.width ? { width: c.width } : null }, c.title)))),
+    h('thead', {}, h('tr', {}, columns.map((c) => h('th', { class: cellClass(c), style: c.width ? { width: c.width } : null }, c.title)))),
     body);
   let current = null;
   function pick(k, fire) {

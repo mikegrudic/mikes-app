@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from mikes_app.jobs.kinds import garmin_sync
+from mikes_app.server import routes_places
 from mikes_app.server.routes_activities import sync_blocker
 from mikes_app.store import fits as F
 
@@ -25,6 +26,8 @@ def submit(pid: str, body: JobCreate, request: Request):
         garmin_sync.check_params(body.params)  # ValueError: 400
         if why := sync_blocker(request.app.state.root, pid):
             raise HTTPException(409, why)  # never start a job that can only fail
+    if body.kind == routes_places.KIND:
+        routes_places.check_consent(request.app.state.root, pid)  # nothing is sent before the user agrees
     return runner.get(pid, runner.submit(pid, body.kind, body.params))
 
 

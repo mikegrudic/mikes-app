@@ -111,6 +111,7 @@ def nominatim(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(geo, "_fetch", fake)
     monkeypatch.setattr(geo, "_last", 0.0)
+    monkeypatch.setattr(geo, "STAMP", None)  # keep the turn within the test, away from a running app's
     monkeypatch.setattr(geo, "_cache", type(geo._cache)())
     return fake
 

@@ -6,6 +6,7 @@ import * as routes from './routes.js';
 import * as model from './model.js';
 import * as predict from './predict.js';
 import * as garmin from './garmin.js';
+import * as places from './places.js';
 
 const PANELS = [
   { id: 'routes', label: 'Routes and Planning', mod: routes },
@@ -65,6 +66,7 @@ async function main() {
     jobs: null,
     showTab: null,
     settings: null, // the profile's settings (Profile → Settings…); 'settings-changed' on the bus when they change
+    placeConsent: null, // whether the user agreed to look up places (places.js)
   };
   try {
     ctx.settings = (await api.get(ctx.p('/settings'), { quiet: true })).settings;
@@ -83,6 +85,8 @@ async function main() {
 
   ctx.jobs = jobController(ctx, document.getElementById('status-job'));
   bus.on('job-finished', (job) => garmin.finished(ctx, job));
+  bus.on('job-finished', (job) => places.finished(ctx, job));
+  places.loadConsent(ctx); // for the Garmin menu's tick
 
   // Panels mount the first time they are shown.
   const mounted = new Set();
@@ -114,7 +118,15 @@ async function main() {
         ...(ctx.exportItems ? [{ separator: true }, ...ctx.exportItems('Export route: ')] : []),
       ],
     },
-    { label: 'Garmin', items: [{ label: 'Sync…', onClick: () => garmin.garminSync(ctx) }] },
+    {
+      label: 'Garmin',
+      items: () => [
+        { label: 'Sync…', onClick: () => garmin.garminSync(ctx) },
+        { separator: true },
+        { label: 'Look up places…', onClick: () => places.lookUpPlaces(ctx) },
+        { label: 'Look up places after imports', checked: !!ctx.placeConsent, onClick: () => places.toggleAuto(ctx) },
+      ],
+    },
     {
       label: 'View',
       items: () => [

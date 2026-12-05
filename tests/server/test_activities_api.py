@@ -19,7 +19,8 @@ from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
 from mikes_app.store.profiles import create_profile
 
-UINT8, UINT16, UINT32, ENUM = 0x02, 0x84, 0x86, 0x00
+UINT8, UINT16, UINT32, SINT32, ENUM = 0x02, 0x84, 0x86, 0x85, 0x00
+SEMICIRCLES = 2**31 / 180
 SPORT = {"running": 1, "cycling": 2}
 SUB_SPORT = {"generic": 0, "trail": 3, "virtual_activity": 58}
 T0 = datetime(2026, 9, 1, 7, tzinfo=UTC)
@@ -46,10 +47,12 @@ def activity_fit(
     distance=None,
     strap=None,
     wrist=None,
+    position=None,
 ):
     """A minimal activity FIT file: file_id, one record per t (s from start), and a session message. Distance is
     the recorded speed integrated, unless given. strap and wrist are Garmin's per-record chest-strap and wrist heart
-    rates (undocumented fields 144 and 136; NaN where not recorded), absent unless given."""
+    rates (undocumented fields 144 and 136; NaN where not recorded), absent unless given. position is (lat, lon) per
+    record in degrees, NaN where the GPS has no fix; absent unless given."""
     t = np.asarray(t, float)
     n = len(t)
     speed = np.zeros(n) if speed is None else np.asarray(speed, float)
@@ -59,6 +62,8 @@ def activity_fit(
     d, file_id = _message(0, 0, [(0, ENUM, "B"), (1, UINT16, "H"), (2, UINT16, "H"), (4, UINT32, "I")])
     body += d + file_id(4, 255, 0, t0)
     fields = [(253, UINT32, "I"), (3, UINT8, "B"), (5, UINT32, "I"), (73, UINT32, "I")]
+    if position is not None:
+        fields += [(0, SINT32, "i"), (1, SINT32, "i")]
     if altitude is not None:
         fields.append((78, UINT32, "I"))
     if power is not None:
@@ -69,6 +74,8 @@ def activity_fit(
     body += d
     for i in range(n):
         vals = [t0 + int(t[i]), _u(hr[i], bad=0xFF), _u(dist[i], 100), _u(speed[i], 1000)]
+        if position is not None:
+            vals += [_u(position[0][i], SEMICIRCLES, bad=0x7FFFFFFF), _u(position[1][i], SEMICIRCLES, bad=0x7FFFFFFF)]
         if altitude is not None:
             vals.append(_u(altitude[i], 5, 500))
         if power is not None:
@@ -99,12 +106,23 @@ def activity_fit(
 
 
 def synth_run(
-    seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_sport="generic", corrupt=None, strap_frac=None
+    seed,
+    start,
+    minutes=20,
+    h=100.0,
+    theta=RUN_THETA,
+    step=2.0,
+    sub_sport="generic",
+    corrupt=None,
+    strap_frac=None,
+    start_ll=None,
+    no_fix=0,
 ):
     """FIT bytes of a run whose HR follows the running model at theta with baseline h, over rolling hills.
     corrupt(t, hr, v) -> (hr, v) spoils the recording after the model has made the HR (a strap or GPS fault).
     strap_frac records the HR source: the strap's reading on that share of the records (the first ones), the
-    wrist's on all; None records neither."""
+    wrist's on all; None records neither. start_ll (lat, lon) in degrees records a GPS track heading north from
+    there, without a fix on the first ``no_fix`` records; None records no position."""
     rng = np.random.default_rng(seed)
     t = np.arange(0, minutes * 60, step)
     ph = rng.uniform(0, 2 * np.pi)
@@ -122,6 +140,10 @@ def synth_run(
     if strap_frac is not None:
         n_strap = round(strap_frac * len(t))
         src = {"wrist": hr, "strap": np.where(np.arange(len(t)) < n_strap, hr, np.nan)} if n_strap else {"wrist": hr}
+    if start_ll is not None:
+        north = start_ll[0] + np.r_[0, np.cumsum(v[1:] * step)] / 111_320
+        fix = np.arange(len(t)) >= no_fix
+        src["position"] = (np.where(fix, north, np.nan), np.where(fix, start_ll[1], np.nan))
     return activity_fit(t, hr, start=start, sport="running", sub_sport=sub_sport, speed=v, altitude=alt, **src)
 
 

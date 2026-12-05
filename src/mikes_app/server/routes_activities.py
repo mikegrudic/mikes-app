@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_places import start_lookup
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.profiles import get_profile
@@ -86,12 +87,27 @@ def hr_source_tip(row: dict) -> str:
     return f"Chest strap on {100 * frac:.0f} % of heart-rate records."
 
 
+PLACE_TIP = {
+    "none": "No place: the file has no GPS position at the start (indoor and virtual activities never do).",
+    "pending": "Place not looked up yet: Garmin > Look up places…",
+    "empty": "OpenStreetMap has no named place near the start.",
+    "failed": "The place lookup failed; it is tried again on a later lookup.",
+}
+
+
+def place_tip(row: dict) -> str:
+    """The full name of the place where the activity starts, or why there is none."""
+    return row.get("place_name") or PLACE_TIP.get(row.get("place_state"), "")
+
+
 def activity_out(row: dict, units: str) -> dict:
     """Activity: the stored row plus display strings."""
     return {
         **row,
         "hr_source_str": row.get("hr_source") or fmt.MISSING,
         "hr_source_tip": hr_source_tip(row),
+        "place_str": row.get("place") or "",
+        "place_tip": place_tip(row),
         "bad_str": bad_str(row.get("bad")),
         "date_str": date_str(row.get("start")),
         "type_str": type_str(row),
@@ -128,15 +144,18 @@ def forecast_out(rec: dict) -> dict:
 @router.post("/api/p/{pid}/activities")
 def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
     """FIT files (or zips of them). New sessions of a sport with a current fit get their forecast error
-    recorded; ``refit`` offers the fit request that would absorb them."""
+    recorded; ``refit`` offers the fit request that would absorb them. Their places are looked up when the user
+    has agreed to that (``places_job``)."""
     root, units = request.app.state.root, _units(request, pid)
     out = A.add_files(root, pid, [(f.filename or "upload.fit", f.file.read()) for f in files])
     arr = F.on_arrival(root, pid, [r["id"] for r in out["added"]]) if out["added"] else {"forecasts": [], "refit": None}
+    places_job = start_lookup(root, request.app.state.runner, pid, auto=True) if out["added"] else None
     return NumpyJSONResponse({
         "added": [activity_out(r, units) for r in out["added"]],
         "skipped": out["skipped"],
         "forecasts": [forecast_out(r) for r in arr["forecasts"]],
         "refit": arr["refit"],
+        "places_job": places_job,
     })  # fmt: skip
 
 

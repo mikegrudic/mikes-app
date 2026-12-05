@@ -5,6 +5,7 @@
 import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
+import { follow as followPlaces } from './places.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
@@ -112,11 +113,13 @@ export async function mount(el, ctx) {
     const why = (a) => (a.exclude ? `Excluded: ${a.reason || 'yes'}` : '') + (a.flags_str ? `${a.exclude ? '\n' : ''}Left out by the selection rules: ${a.flags_str}` : '');
     const cols = [
       { key: 'cb', title: '', width: '22px', render: box },
-      { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}` },
+      { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}${a.place_str ? ` · ${a.place_tip}` : ''}` },
       { key: 'type_str', title: 'Type', width: '64px' },
       { key: 'duration_str', title: 'Time', align: 'right', width: '42px' },
       { key: 'avg_hr_num_str', title: 'HR', align: 'right', width: '28px', tip: (a) => a.avg_hr_str }, // bpm in the tooltip, for room
       { key: 'hr_source_str', title: 'Src', width: '36px', tip: (a) => a.hr_source_tip }, // strap / wrist / mixed
+      // shown only where the column is wide enough (model.css); the Date tooltip names the place too
+      { key: 'place_str', title: 'Place', width: '96px', cls: 'm-placecol', render: placeCell, tip: (a) => a.place_tip },
       { key: 'bad', title: '', width: '14px', render: badMark, tip: (a) => a.bad_str },
       { key: 'mark', title: '!', width: '16px', render: mark, tip: why },
     ];
@@ -134,6 +137,8 @@ export async function mount(el, ctx) {
 
   // A hatched square, as the plots shade them, for an activity with stretches flagged as bad data.
   const badMark = (a) => (a.bad?.length || a.n_bad ? h('i', { class: 'm-badmark' }) : '');
+  // Where the activity starts, cut with an ellipsis to the column; the cell's tooltip has the full name.
+  const placeCell = (a) => h('span', { class: 'm-place' }, a.place_str);
 
   function noteChecked() {
     checkedNote.textContent = checked.size ? `Fit uses the ${checked.size} ticked` : 'Fit uses the selection rules';
@@ -468,6 +473,7 @@ export async function mount(el, ctx) {
     const cols = [
       { key: 'start', title: 'Date', render: (r) => r.date_str, width: '108px' },
       { key: 'type_str', title: 'Type', width: '84px' },
+      { key: 'place_str', title: 'Place', width: '104px', cls: 'm-perfplace', render: placeCell, tip: (r) => r.place_tip },
       { key: 'timer_s', title: 'Time', render: (r) => r.duration_str, align: 'right', width: '58px' },
       { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px' },
       { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
@@ -1019,6 +1025,7 @@ export async function mount(el, ctx) {
       out.skipped.push(...r.skipped);
       out.forecasts.push(...r.forecasts);
       if (r.refit) out.refit = { ...(out.refit || {}), ...r.refit };
+      followPlaces(ctx, r.places_job); // the server looks up new starts once the user has agreed to that
     }
     ctx.status(`Imported ${out.added.length} of ${files.length}`);
     await refreshActivities();
@@ -1068,6 +1075,11 @@ export async function mount(el, ctx) {
   ctx.bus.on('layout', () => renderView());
   ctx.bus.on('curves-changed', () => views.current() === 'curve' && renderView());
   ctx.bus.on('settings-changed', () => refreshFits());
+  ctx.bus.on('places-changed', async () => {
+    perfFor = null;
+    await refreshActivities();
+    if (views.current() === 'sessions') renderView();
+  });
 
   // ---- start -----------------------------------------------------------------------------------------
   syncForm();
