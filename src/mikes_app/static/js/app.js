@@ -63,7 +63,7 @@ async function main() {
     status: (msg) => (statusMsg.textContent = msg || ''),
     jobs: null,
     showTab: null,
-    settings: null, // the profile's smoothing lengths; 'settings-changed' on the bus when they change
+    settings: null, // the profile's settings (Profile → Settings…); 'settings-changed' on the bus when they change
   };
   try {
     ctx.settings = (await api.get(ctx.p('/settings'), { quiet: true })).settings;
@@ -149,23 +149,26 @@ async function newProfile() {
   switchProfile(p.id);
 }
 
-// The profile's smoothing lengths, each with the server's one-line explanation.
+// The profile's settings, each with the server's one-line explanation: a number of metres, or a choice.
 async function settingsDialog(ctx, profileName) {
   const r = await ctx.api.get(ctx.p('/settings'));
   const err = h('div', { class: 'error-text' });
   const inputs = {};
+  const choice = (f) => f.kind === 'choice';
   const rows = r.fields.map((f) => {
     const id = `set-${f.key}`;
-    inputs[f.key] = h('input', { type: 'number', id, name: f.key, min: f.min, max: f.max, step: 'any', value: r.settings[f.key], class: 'settings-num' });
+    inputs[f.key] = choice(f)
+      ? h('select', { id, name: f.key, value: r.settings[f.key], class: 'settings-choice' }, f.options.map((o) => h('option', { value: o.value }, o.label)))
+      : h('input', { type: 'number', id, name: f.key, min: f.min, max: f.max, step: 'any', value: r.settings[f.key], class: 'settings-num' });
     return h('div', { class: 'settings-row' },
-      h('div', { class: 'field-row' }, h('label', { for: id, class: 'settings-label' }, f.label), inputs[f.key], h('span', {}, f.unit),
-        h('span', { class: 'muted settings-default' }, `default ${f.default}`)),
+      h('div', { class: 'field-row' }, h('label', { for: id, class: 'settings-label' }, f.label), inputs[f.key], choice(f) ? null : h('span', {}, f.unit),
+        h('span', { class: 'muted settings-default' }, `default ${f.default_str}`)),
       h('p', { class: 'settings-help' }, f.help));
   });
   await dialog({
     title: `Settings – ${profileName}`,
     width: 460,
-    body: [h('p', {}, 'Smoothing lengths for this profile, in metres.'), ...rows, err],
+    body: [h('p', {}, 'Settings for this profile; lengths are in metres.'), ...rows, err],
     buttons: [{ label: 'OK', value: true, default: true }, { label: 'Cancel', value: false }, { label: 'Defaults', value: 'reset' }],
     onButton: async (v) => {
       if (v === 'reset') {
@@ -175,6 +178,10 @@ async function settingsDialog(ctx, profileName) {
       if (!v) return true;
       const body = {};
       for (const f of r.fields) {
+        if (choice(f)) {
+          body[f.key] = inputs[f.key].value;
+          continue;
+        }
         const x = Number(inputs[f.key].value);
         if (inputs[f.key].value === '' || !Number.isFinite(x)) {
           err.textContent = `${f.label}: enter a number of metres.`;

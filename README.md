@@ -14,8 +14,9 @@ The compute runs in a Python process on your own machine; the browser tab is its
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
 
 **Profile → Settings…** holds the profile's smoothing lengths: the route elevation smoothing (planner and route
-list), the vertmaxxer search smoothing, and the running model's grade window (a stored fit keeps the window it was
-made with). Every chart prints the values under its cursor on a line beneath it; on the Model and Predict charts a
+list), the vertmaxxer search smoothing, and the running model's grade window; and the running model's speed source,
+the change in distance over ±2 s or the watch's own speed, which lags grade by a few seconds. A stored fit keeps the
+grade window and speed source it was made with (fits from before the choice existed used the watch's speed). Every chart prints the values under its cursor on a line beneath it; on the Model and Predict charts a
 drag zooms and a double-click shows everything again.
 
 ## Install
@@ -68,7 +69,10 @@ use the app, so do not expose it to the open internet.
 
 The built-in models are hrmodel's running (speed and grade) and cycling (power and cadence) models. To try your
 own, put a `.py` file defining `MODEL` (an `hrmodel.models.HRModel`) in `~/mikes-app-data/models/`; it then
-appears in the Model tab. `hrmodel.models.check_model` reports what a model is missing.
+appears in the Model tab. `hrmodel.models.check_model` reports what a model is missing. To name the parameters
+and derived quantities in the app's tables and charts, give `MODEL` an attribute `labels`, a dict mapping each name to
+`(label, unit)`, e.g. `{"recovery": ("Recovery rate", "bpm/min")}`; names without one show the app's own label or
+the bare name.
 
 ## Test
 
