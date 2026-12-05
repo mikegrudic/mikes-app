@@ -13,10 +13,10 @@ from mikes_app.store.profiles import create_profile
 @pytest.fixture
 def client(tmp_path):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     with TestClient(create_app(tmp_path)) as c:
         yield c
-        for pid in ("me", "robin"):
+        for pid in ("me", "alex"):
             for job in c.get(f"/api/p/{pid}/jobs?active=1").json()["jobs"]:
                 c.post(f"/api/p/{pid}/jobs/{job['id']}/kill")
 
@@ -35,25 +35,25 @@ def test_meta_and_profiles(client, tmp_path):
     meta = client.get("/api/meta").json()
     assert meta["version"] == "0.1.0" and meta["local_mode"] is True
     assert meta["profiles"] == [
-        {"id": "robin", "name": "Robin", "units": "metric"},
+        {"id": "alex", "name": "Alex", "units": "metric"},
         {"id": "me", "name": "Me", "units": "imperial"},
     ]
-    p = client.post("/api/profiles", json={"name": "Casey K."}).json()
-    assert p == {"id": "casey-k", "name": "Casey K.", "units": "imperial"}
-    assert client.post("/api/profiles", json={"name": "Casey K."}).json()["id"] == "casey-k-2"
+    p = client.post("/api/profiles", json={"name": "Sam R."}).json()
+    assert p == {"id": "sam-r", "name": "Sam R.", "units": "imperial"}
+    assert client.post("/api/profiles", json={"name": "Sam R."}).json()["id"] == "sam-r-2"
     assert client.post("/api/profiles", json={"name": "  "}).status_code == 400
 
-    assert client.patch("/api/p/casey-k", json={"units": "metric"}).json()["units"] == "metric"
-    assert client.patch("/api/p/casey-k", json={"name": "Mike V"}).json() == {
-        "id": "casey-k",
-        "name": "Mike V",
+    assert client.patch("/api/p/sam-r", json={"units": "metric"}).json()["units"] == "metric"
+    assert client.patch("/api/p/sam-r", json={"name": "Sam R"}).json() == {
+        "id": "sam-r",
+        "name": "Sam R",
         "units": "metric",
     }
-    r = client.patch("/api/p/casey-k", json={"units": "furlongs"})
+    r = client.patch("/api/p/sam-r", json={"units": "furlongs"})
     assert r.status_code == 422 and "units" in r.json()["error"]
     assert client.patch("/api/p/nobody", json={"name": "x"}).status_code == 404
-    on_disk = (tmp_path / "profiles/casey-k/profile.json").read_text()
-    assert '"Mike V"' in on_disk and '"created"' in on_disk
+    on_disk = (tmp_path / "profiles/sam-r/profile.json").read_text()
+    assert '"Sam R"' in on_disk and '"created"' in on_disk
 
 
 BAD_IDS = ["..", ".", "../etc", "a/b", "a\\b", "", "-x", "Me", "a b", "a.b", "x" * 65, "a\x00b", "/abs"]
@@ -145,10 +145,10 @@ def test_job_stop_kill_and_failure_over_http(client):
 
 def test_job_invisible_from_other_profile(client):
     jid = client.post("/api/p/me/jobs", json={"kind": "fake", "params": {"steps": 1}}).json()["id"]
-    assert client.get(f"/api/p/robin/jobs/{jid}").status_code == 404
-    assert client.get(f"/api/p/robin/jobs/{jid}/events").status_code == 404
-    assert client.post(f"/api/p/robin/jobs/{jid}/kill").status_code == 404
-    assert client.get("/api/p/robin/jobs").json() == {"jobs": []}
+    assert client.get(f"/api/p/alex/jobs/{jid}").status_code == 404
+    assert client.get(f"/api/p/alex/jobs/{jid}/events").status_code == 404
+    assert client.post(f"/api/p/alex/jobs/{jid}/kill").status_code == 404
+    assert client.get("/api/p/alex/jobs").json() == {"jobs": []}
     wait_job(client, "me", jid, {"done"})
 
 
