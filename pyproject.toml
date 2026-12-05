@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 finder = ["vertmaxxer"]
 garmin = ["garmin-connect-personal-api-python"]
-test = ["pytest", "httpx", "pytest-playwright", "garmin-fit-sdk"]
+test = ["pytest", "httpx", "pytest-playwright", "garmin-fit-sdk", "pillow"]
 
 [project.scripts]
 mikes-app = "mikes_app.cli:main"

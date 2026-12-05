@@ -127,6 +127,10 @@ export class RouteMap {
       paint: { 'hillshade-exaggeration': 0.4, 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': 'rgba(255,255,255,0)' },
     });
     for (const k of ['network', 'route', 'range', 'live']) sources[k] = { type: 'geojson', data: EMPTY };
+    // The route is one short line per segment. Simplification discards lines shorter than a fraction of a pixel,
+    // which is every segment of a track recorded a metre at a time, so the route and its range are kept whole.
+    sources.route.tolerance = 0;
+    sources.range.tolerance = 0;
     const ln = { 'line-join': 'round', 'line-cap': 'round' };
     layers.push(
       { id: 'net-road', type: 'line', source: 'network', filter: ['==', ['get', 'kind'], 'road'], layout: ln,
