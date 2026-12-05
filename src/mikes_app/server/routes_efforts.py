@@ -15,6 +15,7 @@ from mikes_app.core import efforts as E
 from mikes_app.core.workouts import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.pace import capped_pace
 from mikes_app.server.routes_activities import date_str
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.server.routes_workouts import pace_ticks, pace_unit
@@ -26,7 +27,6 @@ from mikes_app.store.profiles import get_profile
 router = APIRouter()
 
 RUN_MIN_S = 5  # run speed is smoothed over a few seconds, so shorter windows say nothing more
-SLOWEST_MIN = 30.0  # min per unit: slower GAP is left off the chart
 LEVELS = (68, 95)
 PRESETS = {42: "Last 6 weeks", 91: "Last 3 months", 182: "Last 6 months", 365: "Last 12 months"}
 RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609.344), ("3 km", 3000.0),
@@ -371,7 +371,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         def to_y(v):
             with np.errstate(divide="ignore", invalid="ignore"):
                 p = UNIT_M[unit] / np.asarray(v, float) / 60.0
-            return np.where((p > 0) & (p <= SLOWEST_MIN), p, np.nan)
+            return np.where(p > 0, capped_pace(p), np.nan)
     else:
 
         def to_y(v):

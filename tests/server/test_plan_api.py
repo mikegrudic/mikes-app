@@ -16,7 +16,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.gpx import read_gpx
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
-from mikes_app.server.routes_plan import PACE_CAP_MIN
+from mikes_app.server.pace import SLOWEST_MIN, capped_pace
 from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile
@@ -116,12 +116,16 @@ def test_matches_core(client, pid, units, unit, unit_m):
     strips = {s["key"]: s for s in j["strips"]}
     assert list(strips) == ["grade", "effort", "pace", "elapsed", "vspeed", "gap"]
     for key, series in (("grade", p.profile.grade), ("effort", p.factor), ("elapsed", p.elapsed_s / 3600),
-                        ("pace", p.pace_s_per_m * (unit_m / 60)), ("gap", p.gap_pace_s_per_m * (unit_m / 60)),
+                        ("pace", capped_pace(p.pace_s_per_m * (unit_m / 60))),
+                        ("gap", capped_pace(p.gap_pace_s_per_m * (unit_m / 60))),
                         ("vspeed", p.vspeed_m_per_s * (3600 * ele_k))):  # fmt: skip
         np.testing.assert_array_equal(strips[key]["x"], p.profile.distance / unit_m)
         np.testing.assert_array_equal(arr(strips[key]["series"][0]["y"]), series)
         assert strips[key]["band"] is None and len(strips[key]["series"]) == 1
     assert strips["pace"]["y"]["log"] and strips["pace"]["y"]["invert"] and len(strips["pace"]["y"]["ticks"]) >= 2
+    # the steepest pitches are planned slower than the slowest pace drawn: gaps in the line, not spikes
+    slow = p.pace_s_per_m * (unit_m / 60) > SLOWEST_MIN
+    assert slow.any() == (unit == "mi") and np.isnan(arr(strips["pace"]["series"][0]["y"])[slow]).all()
 
     rows = j["splits"]["rows"]
     assert j["splits"]["title"] == ("Mile splits" if unit == "mi" else "Kilometer splits")
@@ -249,12 +253,12 @@ def test_pace_band(client):
     p = core(curve=wobbly(200), target=("time", 21600.0))
     pace = next(s for s in plan_of(client, rid, **body)["strips"] if s["key"] == "pace")
     lo, hi = arr(pace["band"]["lo"]), arr(pace["band"]["hi"])
-    np.testing.assert_array_equal(lo, p.pace_lo * (MI / 60))
-    np.testing.assert_array_equal(hi, p.pace_hi * (MI / 60))
+    np.testing.assert_array_equal(lo, capped_pace(p.pace_lo * (MI / 60)))
+    np.testing.assert_array_equal(hi, capped_pace(p.pace_hi * (MI / 60)))
     assert pace["band"]["level"] == 68 and "grade-model uncertainty only" in pace["band"]["label"]
     assert hi[0] > lo[0] and hi[-1] > lo[-1]  # unlike elapsed time, pace is uncertain at both ends
     lo_r, hi_r = pace["y"]["range"]
-    assert lo_r <= np.nanmin(lo) and min(np.nanmax(hi), PACE_CAP_MIN) <= hi_r  # the axis shows the band, capped
+    assert lo_r <= np.nanmin(lo) and min(np.nanmax(hi), SLOWEST_MIN) <= hi_r  # the axis shows the band, capped
 
     # per-unit steps: each draw's own pace over each unit
     step = next(s for s in plan_of(client, rid, step_averages=True, **body)["strips"] if s["key"] == "pace")

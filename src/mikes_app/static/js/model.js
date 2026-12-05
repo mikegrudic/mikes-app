@@ -377,7 +377,7 @@ export async function mount(el, ctx) {
     if (s.response) {
       const r = s.response;
       const b = banded(r.x, r.mid, r, VGA.navy, 'Steady HR');
-      draw('resp', resp, { ...b, x: { label: r.x_label, format: r.x_format }, y: { label: 'bpm', format: r.y_format } });
+      draw('resp', resp, { ...b, x: { label: r.x_label, format: r.x_format, ...r.x_axis }, y: { label: 'bpm', format: r.y_format } });
     }
   }
 
@@ -558,7 +558,7 @@ export async function mount(el, ctx) {
     rd.push(s.t_min.map(() => 0));
     // the short strips label at least three round values
     draw('res', resBox, { ...common, series: rs, data: rd, x, y: { format: s.residual_format, minTicks: 3 } });
-    draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom, y: { minTicks: 3 } });
+    draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom, y: { minTicks: 3, ...s.inputs_axis } });
     if (in2) draw('in2', in2.el.lastChild, { ...common, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom, y: { minTicks: 3 } });
     if (pendingZoom?.aid === aid) {
       const z = pendingZoom;

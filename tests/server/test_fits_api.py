@@ -83,7 +83,7 @@ def test_list_and_summary(client, seeded):
     assert s["params"][2]["sd_str"] == "held" and s["params"][0]["interval_str"] == ""  # 12 draws: no 68 % band
     assert s["levels"] == [] and "too small" in s["band_note"]
     assert {d["key"] for d in s["derived"]} >= {"HR_10", "f_up5"} and s["derived"][0]["value_str"].endswith("bpm")
-    assert s["has_curve"] and not s["has_rolling"] and s["response"]["x_label"].endswith("mph")
+    assert s["has_curve"] and not s["has_rolling"] and s["response"]["x_label"].endswith("min/mi")
     assert len(s["response"]["mid"]) == len(s["response"]["x"]) and s["response"]["lo68"] is None
     assert client.get("/api/p/me/fits/nope").status_code == 404
 
@@ -148,7 +148,7 @@ def test_session_in_sample_and_out_of_sample(client, seeded):
     assert s["status"] == "in-sample" and "held-out" in s["status_str"]
     n = len(s["t_min"])
     assert len(s["hr"]) == len(s["model"]) == len(s["heldout"]) == len(s["residual"]) == n
-    assert [i["key"] for i in s["inputs"]] == ["speed", "gap", "grade"]
+    assert [i["key"] for i in s["inputs"]] == ["pace", "gap", "grade"]
     nums = {x["label"]: x["value"] for x in s["numbers"]}
     assert nums["Status"] == "in-sample" and nums["Weight in the fit"] == "1" and "Held-out RMS error" in nums
     assert float(nums["RMS error"].split()[0]) < 1.5

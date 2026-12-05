@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from mikes_app.core import workouts as wk
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.pace import pace_from_speed
 from mikes_app.store import workouts as store
 from mikes_app.store.profiles import get_profile
 
@@ -17,7 +18,6 @@ router = APIRouter()
 
 MAX_POINTS = 1500  # chart points sent per series; longer sessions are subsampled
 PACE_STEPS_MIN = (0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
-SLOWEST_MIN = 30.0  # slower than this per unit (walking, rest) is left off the pace strip
 
 
 class WorkoutIn(BaseModel):
@@ -65,10 +65,7 @@ def intensity(t, channels: dict, sport: str, units: str) -> dict:
     x = np.asarray(t)[idx] / 60.0
     if sport == "run":
         unit = pace_unit(units)
-        v = np.asarray(channels["v"])[idx]
-        with np.errstate(divide="ignore"):
-            y = np.where(v > 0, wk.UNIT_M[unit] / v / 60.0, np.nan)
-        y = np.where(y <= SLOWEST_MIN, y, np.nan)
+        y = pace_from_speed(np.asarray(channels["v"])[idx], unit)
         ok = y[np.isfinite(y)]
         ticks = pace_ticks(float(ok.min()), float(ok.max())) if len(ok) else None
         return {"label": f"Pace (/{unit})", "t": x, "y": y, "invert": True, "ticks": ticks,

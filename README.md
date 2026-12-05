@@ -52,6 +52,11 @@ grade window and speed source it was made with (fits from before the choice exis
 interval where the chart draws a band; on the Model and Predict charts a drag zooms (on a session's plots, from
 the menu the drag opens) and a double-click shows everything again.
 
+Running speed is always shown as pace, per mile or km by the profile's units, and grade-adjusted speed as GAP: the
+Sessions plots of a run, the steady-state heart rate against flat-ground pace in **Parameters**, the plan, Best efforts
+and the Predict preview. Pace axes put the faster pace at the top (on the right for the steady-state curve). A stop,
+or anything slower than an hour per mile or km, leaves a gap in the line.
+
 ## Install
 
 ```

@@ -52,7 +52,8 @@ export function hatch(color) {
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
  * opts.spans:    [[x0, x1, color = gray], ...]  stretches of x hatched behind the series, edged in their colour.
  * opts.x / y:    {label, format}; x.time for unix-second x values; log for a log axis; range [min, max];
- *                y.invert to put small values at the top; ticks [[value, label], ...] for fixed ticks;
+ *                y.invert to put small values at the top, x.invert at the right; ticks [[value, label], ...] for
+ *                fixed ticks;
  *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
  *                y.minTicks: for a short plot, at least this many round ticks spanning the data (as many as fit
  *                12 px apart), with the y range snapped to the outer two.
@@ -167,6 +168,7 @@ export function chart(el, opts = {}) {
   };
 
   if (y.invert) uOpts.scales.y.dir = -1;
+  if (x.invert) uOpts.scales.x.dir = -1;
   // fixed [[value, label], ...] ticks, e.g. paces labelled m:ss; ones that would collide are skipped
   const fixedTicks = (axis, ticks, key, gap) => {
     axis.splits = (u, i, min, max) => {

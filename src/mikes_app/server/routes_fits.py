@@ -13,6 +13,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.pace import pace_axis, pace_from_speed
 from mikes_app.server.routes_activities import (
     activity_out,
     bad_out,
@@ -24,6 +25,7 @@ from mikes_app.server.routes_activities import (
     speed_disp,
 )
 from mikes_app.server.routes_meta import SPEED_STR
+from mikes_app.server.routes_workouts import pace_unit
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
 from mikes_app.store import fits as F
@@ -231,13 +233,13 @@ def _load(request, pid, fid):
 
 
 def response_curve(model, fit: Fit, units: str):
-    """Steady-state HR against effort (flat-ground speed for runs, power for rides) at the typical baseline,
-    with ensemble bands; built-in dynamics only."""
+    """Steady-state HR against effort (flat-ground pace for runs, power for rides) at the typical baseline,
+    with ensemble bands; built-in dynamics only. Runs are computed in speed, fastest first, so pace ascends."""
     if fit.model_name not in F.BUILTIN_NAMES:
         return None
     ens = fit.ensemble
     run = fit.model_name == "run_gap"
-    P = np.linspace(1.5, 5.0, 71) if run else np.linspace(0.5, 3.5, 61)
+    P = np.linspace(5.0, 1.5, 71) if run else np.linspace(0.5, 3.5, 61)
 
     def ss(th, h):
         k, _, d, p_d, tau_w = th[:5]
@@ -245,9 +247,11 @@ def response_curve(model, fit: Fit, units: str):
 
     out = {"mid": ss(fit.theta, fit.h_typ)}
     if run:
-        out["x"], unit = speed_disp(P, units)
-        out["x_label"] = f"Flat-ground (GAP) speed, {unit}"
-        out["x_format"] = fmt.hint("num", unit, 2)
+        unit = pace_unit(units)
+        out["x"] = pace_from_speed(P, unit)
+        out["x_label"] = f"Flat-ground pace (GAP), min/{unit}"
+        out["x_format"] = fmt.hint("pace", f"/{unit}")
+        out["x_axis"] = pace_axis([out["x"]], unit)
     else:
         out["x"], out["x_label"] = P * 100, "Power, W (cadence 80 rpm)"
         out["x_format"] = fmt.hint("num", "W", 0)
@@ -607,13 +611,16 @@ def session(pid: str, fid: str, aid: str, request: Request):
         out["no_slow"] = spread(model.predict(th, v["h"][s.seg], s))
     inputs = []
     ch = full.channels
+    out["inputs_axis"] = None  # the pace and GAP plot's y axis (runs)
     if "v" in ch:
-        sp, unit = speed_disp(ch["v"], units)
-        inputs.append({"key": "speed", "label": f"Speed, {unit}", "values": sp, "format": fmt.hint("num", unit, 2)})
+        unit = pace_unit(units)
+        pace_hint = fmt.hint("pace", f"/{unit}")
+        inputs.append({"key": "pace", "label": f"Pace, /{unit}", "values": pace_from_speed(ch["v"], unit),
+                       "format": pace_hint})  # fmt: skip
         if hasattr(model, "grade_factor"):
-            gap, _ = speed_disp(ch["v"] * model.grade_factor(fit.theta, ch["g"]), units)
-            inputs.append({"key": "gap", "label": f"Grade-adjusted speed, {unit}", "values": gap,
-                           "format": fmt.hint("num", unit, 2)})  # fmt: skip
+            gap = pace_from_speed(ch["v"] * model.grade_factor(fit.theta, ch["g"]), unit)
+            inputs.append({"key": "gap", "label": f"GAP, /{unit}", "values": gap, "format": pace_hint})
+        out["inputs_axis"] = pace_axis([i["values"] for i in inputs], unit, least=3)
         inputs.append({"key": "grade", "label": "Grade, %", "values": ch["g"], "format": fmt.hint("num", "%", 1)})
     if "w" in ch:
         inputs.append({"key": "power", "label": "Power, W", "values": ch["w"], "format": fmt.hint("num", "W", 0)})

@@ -2,6 +2,7 @@
 from synthetic runs and stored in the data root."""
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 from hrmodel.fit import fit, jackknife
 from hrmodel.models import RunGapModel
+from playwright.sync_api import expect
 
 DATA = Path(__file__).parent.parent / "data"
 FID = "20261201-070000-000001"
@@ -58,6 +60,29 @@ def test_typing_a_workout_shows_the_preview(app):
     assert totals.inner_text().startswith("30:00")
     assert app.locator(".pred-preview-plot canvas").count() >= 1
     assert app.locator(".pred-errors li").count() == 0
+
+
+def test_run_preview_is_in_pace(app):
+    open_tab(app)
+    type_workout(app, "10min easy\n2min rest\n3min @ 6:30/mi\n")
+    app.locator(".pred-totals").filter(has_text="· 3 steps").wait_for()
+    assert app.locator(".pred-preview-label").inner_text() == "Pace (/mi)"
+    plot = app.locator(".pred-preview-plot")
+    plot.locator(".u-over").wait_for()
+    labels = plot.evaluate(
+        """el => { const u = el.chart.u, a = u.axes[1];
+            return a._splits.map((v, i) => ({ text: a._values[i], y: u.valToPos(v, 'y') })).filter((t) => t.text !== ''); }"""
+    )
+    labels.sort(key=lambda t: t["y"])
+    assert len(labels) >= 2 and all(re.fullmatch(r"\d+:\d\d", t["text"]) for t in labels), labels
+    secs = [int(t["text"].split(":")[0]) * 60 + int(t["text"].split(":")[1]) for t in labels]
+    assert secs == sorted(secs), labels  # the faster at the top
+    y = plot.evaluate("el => el.chart.u.data[1]")
+    t = plot.evaluate("el => el.chart.u.data[0]")
+    assert all(v is None for x, v in zip(t, y) if 10.5 < x < 11.5)  # standing at rest: a gap, not a spike
+    box = plot.locator(".u-over").bounding_box()
+    app.mouse.move(box["x"] + box["width"] * 13.5 / 15, box["y"] + box["height"] / 2)
+    expect(plot.locator(".chart-tip")).to_have_text(re.compile(r"^13:\d\d\nPace \(/mi\) 6:30 /mi$"))
 
 
 def test_a_bad_line_shows_its_error(app):

@@ -152,11 +152,11 @@ def test_session_plots_stay_legible(model, size):
     model.set_viewport_size({"width": size[0], "height": size[1]})
     model.get_by_role("tab", name="Sessions").click()
     model.locator(".m-perf tbody tr", has_text="in-sample").first.click()
-    model.locator(".m-sessplots .uplot").nth(3).wait_for()  # HR, error, speeds, grade
+    model.locator(".m-sessplots .uplot").nth(3).wait_for()  # HR, error, pace and GAP, grade
     model.wait_for_timeout(300)  # the charts follow their boxes on the next frame
     overs = [model.locator(".m-sessplots .u-over").nth(i).bounding_box() for i in range(4)]
-    hr, err, speed, grade = (o["height"] for o in overs)
-    assert hr > 120 and err >= 30 and speed >= 40 and grade >= 40
+    hr, err, pace, grade = (o["height"] for o in overs)
+    assert hr > 120 and err >= 30 and pace >= 40 and grade >= 40
     assert len({round(o["x"]) for o in overs}) == 1 and len({round(o["width"]) for o in overs}) == 1  # one time axis
     assert model.locator(".m-sessplots .u-legend:visible").count() == 0  # keys sit in each plot's heading
     expect(model.locator(".m-s-hr .m-keys")).to_contain_text("Measured")
@@ -164,10 +164,7 @@ def test_session_plots_stay_legible(model, size):
     expect(model.locator(".m-s-grade .m-plottitle")).to_contain_text("Grade")
     # the short plots each label at least three y values, at least a line of text apart
     for sel in (".m-res", ".m-s-in .m-in", ".m-s-grade .m-in"):
-        labels = model.locator(sel).evaluate(
-            """el => { const u = el.chart.u, a = u.axes[1];
-                return a._splits.map((v, i) => ({ text: a._values[i], y: u.valToPos(v, 'y') })).filter((t) => t.text !== ''); }"""
-        )
+        labels = y_labels(model, sel)
         assert len(labels) >= 3, (sel, labels)
         ys = sorted(t["y"] for t in labels)
         assert min(np.diff(ys)) >= 11, (sel, labels)  # the axis font is 11 px
@@ -181,6 +178,41 @@ def test_session_plots_stay_legible(model, size):
     expect(model.locator(".m-sessside")).to_be_visible()
 
 
+def y_labels(page, sel):
+    """The y axis's labelled ticks: text and position, top down."""
+    labels = page.locator(sel).first.evaluate(
+        """el => { const u = el.chart.u, a = u.axes[1];
+            return a._splits.map((v, i) => ({ text: a._values[i], y: u.valToPos(v, 'y') })).filter((t) => t.text !== ''); }"""
+    )
+    return sorted(labels, key=lambda t: t["y"])
+
+
+def seconds(mmss):
+    m, s = mmss.split(":")
+    return int(m) * 60 + int(s)
+
+
+@pytest.mark.parametrize("size", [(1100, 700), (1280, 620), (1400, 900)])
+def test_session_speeds_read_as_pace(model, size):
+    model.set_viewport_size({"width": size[0], "height": size[1]})
+    model.get_by_role("tab", name="Sessions").click()
+    model.locator(".m-perf tbody tr", has_text="in-sample").first.click()
+    model.locator(".m-sessplots .uplot").nth(3).wait_for()
+    model.wait_for_timeout(300)
+    head = model.locator(".m-s-in .m-plothead")
+    expect(head).to_contain_text("Pace, /mi")
+    expect(head).to_contain_text("GAP, /mi")
+    expect(head).not_to_contain_text(re.compile("speed|mph", re.IGNORECASE))
+    # three or more m:ss labels a line of text apart, the faster at the top
+    labels = y_labels(model, ".m-s-in .m-in")
+    assert len(labels) >= 3 and all(re.fullmatch(r"\d+:\d\d", t["text"]) for t in labels), labels
+    assert min(np.diff([t["y"] for t in labels])) >= 11, labels
+    secs = [seconds(t["text"]) for t in labels]
+    assert secs == sorted(secs) and len(set(secs)) == len(secs), labels
+    point(model, ".m-s-in .m-in", 0.3)
+    expect(tip(model, ".m-s-in .m-in")).to_have_text(re.compile(r"^\d+:\d\d\nPace \d+:\d\d /mi\nGAP \d+:\d\d /mi$"))
+
+
 def test_session_tips_give_each_unit_once(model):
     model.set_viewport_size({"width": 1400, "height": 900})
     model.get_by_role("tab", name="Sessions").click()
@@ -188,7 +220,7 @@ def test_session_tips_give_each_unit_once(model):
     model.locator(".m-sessplots .uplot").nth(3).wait_for()
     model.wait_for_timeout(300)
     point(model, ".m-s-in .m-in", 0.5)
-    speeds = tip(model, ".m-s-in .m-in")
-    expect(speeds).to_have_text(re.compile(r"^\d+:\d\d\nSpeed \d+\.\d\d mph\nGrade-adjusted speed \d+\.\d\d mph$"))
+    paces = tip(model, ".m-s-in .m-in")
+    expect(paces).to_have_text(re.compile(r"^\d+:\d\d\nPace \d+:\d\d /mi\nGAP \d+:\d\d /mi$"))
     expect(tip(model, ".m-s-grade .m-in")).to_have_text(re.compile(r"^\d+:\d\d\nGrade −?\d+\.\d %$"))
     expect(tip(model, ".m-hr")).to_contain_text(re.compile(r"\nMeasured \d+ bpm\n"))

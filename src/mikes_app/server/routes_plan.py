@@ -30,6 +30,7 @@ from mikes_app.core.gpx import Track, read_gpx, write_gpx
 from mikes_app.server import fmt
 from mikes_app.server.display import thin, thin_index
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.pace import capped_pace, pace_axis
 from mikes_app.server.routes_curves import curve_out, support_str
 from mikes_app.store import curves as curve_store
 from mikes_app.store import profiles as profile_store
@@ -44,12 +45,6 @@ MIN_TAIL_DRAWS = 5  # a band level needs at least this many draws beyond each of
 SAVED = route_store.LAST_PLAN
 INTERVAL_LABEL = "grade-model uncertainty only"
 
-# Pace axes: the original web calculator's ticks (min per unit); pace slower than an hour per unit is off the chart.
-PACE_TICKS = {
-    "mi": (4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 45, 60),
-    "km": (2.5, 3, 3.5, 4, 5, 6, 8, 10, 15, 20, 30, 45, 60),
-}
-PACE_CAP_MIN = 60.0
 VSPEED_CAP = {"ft": 10000.0, "m": 3048.0}  # per hour
 
 GRADE_STOPS = ((-20, "#000080"), (-10, "#0000ff"), (-3, "#00ffff"), (0, "#00ff00"), (3, "#ffff00"), (10, "#ff0000"),
@@ -470,26 +465,21 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
             out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {INTERVAL_LABEL}"}
         return out
 
-    def pace_axis(arrays):
-        rng = _finite_range(arrays, cap_hi=PACE_CAP_MIN)
-        if rng is None:
-            return {"log": True, "invert": True}
-        lo, hi = rng[0] * 0.97, rng[1] * 1.03
-        ticks = [[t, f"{int(t)}:{round(t % 1 * 60):02d}"] for t in PACE_TICKS[c.unit] if lo <= t <= hi]
-        return {"log": True, "invert": True, "range": [lo, hi], "ticks": ticks if len(ticks) >= 2 else None}
-
     out = []
     out.append(strip("grade", "Grade (%)", prof.grade, fmt_y=fmt.hint("num", "%", 1)))
     out.append(strip("effort", "Effort (× flat)", p.factor, steps=p.steps.factor, fmt_y=fmt.hint("num", "× flat", 2)))
 
-    pace = p.pace_s_per_m * pace_k
-    a_pace = (c.x(ov.grid_distance_m), ov.pace_s_per_m * pace_k) if ov else None
-    p_band = (p.pace_lo * pace_k, p.pace_hi * pace_k) if p.pace_lo is not None else None
-    p_steps = (p.step_pace_lo * pace_k, p.step_pace_hi * pace_k) if p.step_pace_lo is not None else None
+    def per_unit(s_per_m):  # min per unit, a gap where slower than the slowest pace drawn
+        return capped_pace(s_per_m * pace_k)
+
+    pace = per_unit(p.pace_s_per_m)
+    a_pace = (c.x(ov.grid_distance_m), per_unit(ov.pace_s_per_m)) if ov else None
+    p_band = (per_unit(p.pace_lo), per_unit(p.pace_hi)) if p.pace_lo is not None else None
+    p_steps = (per_unit(p.step_pace_lo), per_unit(p.step_pace_hi)) if p.step_pace_lo is not None else None
     shown = [pace] + ([a_pace[1]] if ov else []) + list((p_steps if step else p_band) or ())
-    out.append(strip("pace", f"Pace (min/{c.unit})", pace, p.steps.pace_s_per_m * pace_k, a_pace,
-                     ov.step_pace_s_per_m * pace_k if ov else None, band=p_band, step_band=p_steps,
-                     y=pace_axis(shown), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
+    out.append(strip("pace", f"Pace (min/{c.unit})", pace, per_unit(p.steps.pace_s_per_m), a_pace,
+                     per_unit(ov.step_pace_s_per_m) if ov else None, band=p_band, step_band=p_steps,
+                     y=pace_axis(shown, c.unit), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
 
     band = (p.elapsed_lo / 3600.0, p.elapsed_hi / 3600.0) if p.elapsed_lo is not None else None
     a_el = (c.x(ov.distance_m), ov.time_s / 3600.0) if ov else None
@@ -507,11 +497,12 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
                      ov.step_vspeed_m_per_s * vs_k if ov else None, y={"range": vs_range},
                      fmt_y=fmt.hint("num", f"{c.ele_unit}/h", 0)))  # fmt: skip
 
-    gap = p.gap_pace_s_per_m * pace_k
-    a_gap = (c.x(ov.grid_distance_m), ov.gap_pace_s_per_m * pace_k) if ov else None
-    out.append(strip("gap", f"GAP (min/{c.unit})", gap, p.steps.gap_pace_s_per_m * pace_k, a_gap,
-                     ov.step_gap_pace_s_per_m * pace_k if ov else None,
-                     y=pace_axis([gap] + ([a_gap[1]] if ov else [])), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
+    gap = per_unit(p.gap_pace_s_per_m)
+    a_gap = (c.x(ov.grid_distance_m), per_unit(ov.gap_pace_s_per_m)) if ov else None
+    out.append(strip("gap", f"GAP (min/{c.unit})", gap, per_unit(p.steps.gap_pace_s_per_m), a_gap,
+                     per_unit(ov.step_gap_pace_s_per_m) if ov else None,
+                     y=pace_axis([gap] + ([a_gap[1]] if ov else []), c.unit),
+                     fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
     return out
 
 
