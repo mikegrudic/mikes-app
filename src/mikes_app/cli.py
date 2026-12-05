@@ -1,4 +1,4 @@
-"""Command line: ``mikes-app serve``."""
+"""Command line: ``mikes-app`` opens the window, ``mikes-app serve`` serves a browser or phone."""
 
 import argparse
 import threading
@@ -9,14 +9,28 @@ from mikes_app.store import fs
 from mikes_app.store.profiles import create_profile, list_profiles
 
 
+def _root(data):
+    root = fs.data_root(data)
+    if not list_profiles(root):
+        create_profile(root, "Me", pid="me")
+    return root
+
+
+def window(args) -> None:
+    from mikes_app import desktop
+
+    try:
+        desktop.run(_root(args.data), args.port)
+    except KeyboardInterrupt:  # Ctrl-C in the terminal; the server has stopped by now
+        pass
+
+
 def serve(args) -> None:
     import uvicorn
 
     from mikes_app.server.app import create_app
 
-    root = fs.data_root(args.data)
-    if not list_profiles(root):
-        create_profile(root, "Me", pid="me")
+    root = _root(args.data)
     print(f"data: {root}", flush=True)
     config = uvicorn.Config(create_app(root), host=args.host, port=args.port, workers=1, log_level="info")
     server = uvicorn.Server(config)
@@ -70,10 +84,15 @@ def import_legacy(args) -> None:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(prog="mikes-app")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="mikes-app", description="Without a command, opens Mike's App in a window of its own."
+    )
+    parser.add_argument("--port", type=int, default=8765, help="the window's local port (a free one if it is busy)")
+    parser.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
+    parser.set_defaults(func=window)
+    sub = parser.add_subparsers(dest="command")
 
-    p = sub.add_parser("serve", help="run the local server and open the app in a browser")
+    p = sub.add_parser("serve", help="run the local server for a browser or a phone, and open it in a browser")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mikes-app"
 version = "0.1.0"
-description = "Heart-rate model fitting, pacing plans and max-gain route finding in one browser app"
+description = "Heart-rate model fitting, pacing plans and max-gain route finding in one local app"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,6 +16,10 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "python-multipart",
+    # The window. macOS: WKWebView through PyObjC, installed with it. Windows: the WebView2 runtime (part of
+    # Windows 11). Linux: pywebview[gtk] with the system's GTK and WebKit2GTK (e.g. Debian's gir1.2-webkit2-4.1),
+    # or pywebview[qt]; without either, `mikes-app serve` still works in a browser.
+    "pywebview>=6.2.1",
 ]
 
 [project.optional-dependencies]

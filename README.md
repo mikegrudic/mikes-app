@@ -1,7 +1,9 @@
 # Mike's App
 
-Heart-rate model fitting, HR prediction, pacing plans and max-gain route finding in one browser app.
-The compute runs in a Python process on your own machine; the browser tab is its window.
+Heart-rate model fitting, HR prediction, pacing plans and max-gain route finding in one app on your own machine.
+The compute runs in a local Python server. The interface is HTML, shown in the app's own window by the
+operating system's web view (WKWebView on macOS, WebView2 on Windows, WebKitGTK or Qt on Linux), so no browser
+application is involved; `mikes-app serve` offers the same pages to a browser or a phone instead.
 
 - **Routes**: a map and linked elevation profile shared by two panels. **Pacing Plan** paces a route (target time,
   GAP or pace; fatigue, technical sections, a choice of grade adjustment) and gives confidence intervals on splits when
@@ -79,17 +81,39 @@ dependency. To work on it or on vertmaxxer alongside the app, install your check
 .venv/bin/pip install -e ~/code/hrmodel -e ~/code/vertmaxxer
 ```
 
+The window comes from [pywebview](https://pywebview.flowrl.com/), installed as a dependency. macOS needs nothing
+more; Windows needs the WebView2 runtime (part of Windows 11); Linux needs `pip install "pywebview[gtk]"` with the
+system's GTK and WebKit2GTK (Debian: `gir1.2-webkit2-4.1`), or `pip install "pywebview[qt]"`.
+
 If your shell exports `PYTHONPATH`, run the commands below with `env -u PYTHONPATH` so the virtual environment
 is the only source of packages.
 
 ## Run
 
 ```
-.venv/bin/mikes-app serve
+.venv/bin/mikes-app
 ```
 
-This opens the app at `http://127.0.0.1:8765`. Data lives in `~/mikes-app-data/` (override with `--data` or
-`MIKES_APP_HOME`), as plain files under `profiles/<profile>/`.
+This starts the server on `127.0.0.1:8765` and opens the app in its own window, which keeps its size and position
+from one run to the next. Closing the window (or quitting) stops the server; jobs already running, such as a fit or
+a route search, carry on in their own processes, and the next start picks them up. If port 8765 is busy, the window
+uses a free port; the web view keeps the app's preferences (map view and layers, typed workouts, panel layout) per
+port, so there they start empty. `--port` chooses the port. Running `mikes-app` again while it is open opens a
+second window on the same server.
+
+In the window:
+
+- **View > Reload** (Cmd+R) loads the pages afresh, e.g. after updating the app; a change to the Python code needs a
+  restart instead.
+- Saving a file (GPX, course, CSV) asks where, with the system's Save dialog; links to other sites open in your
+  browser.
+- **My location** is not available: the system gives the window no location. Use **Go to…** or **Pick on map**.
+
+`.venv/bin/mikes-app serve` runs the server without a window and opens the app in your browser (`--no-browser` to
+not); `--host` and `--port` choose where it listens.
+
+Data lives in `~/mikes-app-data/` (override with `--data` or `MIKES_APP_HOME`), as plain files under
+`profiles/<profile>/`; the window's size and position are kept in `window.json` there.
 
 Bring in activities by any of:
 
@@ -137,9 +161,10 @@ Activity box), with the full address in the tooltip. A FIT file holds positions,
 
 ## On a phone
 
-The same pages work on a phone. To reach your machine from one, and to use **My location** in the route finder
-(browsers release location only to HTTPS pages), put both devices on a private network that provides HTTPS, such
-as Tailscale's `serve` feature pointed at port 8765. There are no logins: anyone who can reach the address can
+The same pages work in a phone's browser. To reach your machine from one, and to use **My location** in the route
+finder (browsers release location only to HTTPS pages), put both devices on a private network that provides HTTPS,
+such as Tailscale's `serve` feature pointed at port 8765, and run `mikes-app serve` on the machine; while the window
+is open on port 8765, its server answers the phone too. There are no logins: anyone who can reach the address can
 use the app, so do not expose it to the open internet.
 
 ## Models
