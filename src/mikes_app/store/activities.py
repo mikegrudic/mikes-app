@@ -359,6 +359,86 @@ def fingerprint(root: Path, pid: str, aid: str) -> list:
     return [aid, st.st_size, st.st_mtime_ns]
 
 
+# --- stretches detected automatically -------------------------------------------------------------------------
+# Samples no person can produce are left out like flagged stretches. They are found on the session as loaded (a
+# run's grade and speed depend on the grade window and speed source), never stored, and listed as "automatic".
+
+DETECTOR_VERSION = 1  # bump when a rule changes, so caches of detected stretches are rebuilt
+HR_MIN_BPM = 30.0  # nobody running or riding is below this; lower readings are a strap losing contact
+HR_MAX_BPM = 250.0  # above the highest heart rates measured in people (about 220-230 bpm)
+MAX_RUN_SPEED = 12.5  # m/s: faster than the fastest human sprint (about 12.4 m/s): a GPS or distance jump
+MAX_GRADE_PCT = 100.0  # steeper than 45 degrees is climbing, not running: altitude changing with no distance
+AUTO_MARGIN_S = 5.0  # neighbours go too: speed is a +-2 s difference, so a glitch spreads into the next records
+
+
+def detect(s: S.Session) -> list[dict]:
+    """Stretches of a loaded session that cannot be real: [{"from", "to", "reason", "auto": True}], seconds from
+    the first record. Each offending sample is widened by AUTO_MARGIN_S and overlapping ones merged; the reason
+    names the worst value of each rule in the stretch."""
+    t = np.asarray(s.t, float)
+    found = []  # (time, rule, value, badness)
+    hr = np.asarray(s.hr, float)
+    for i in np.flatnonzero(np.isfinite(hr) & ((hr < HR_MIN_BPM) | (hr > HR_MAX_BPM))):
+        found.append((t[i], "hr", hr[i], max(HR_MIN_BPM - hr[i], hr[i] - HR_MAX_BPM)))
+    if "v" in s.channels:
+        v, g = np.asarray(s.channels["v"], float), np.asarray(s.channels["g"], float)
+        found += [(t[i], "speed", v[i], v[i]) for i in np.flatnonzero(v > MAX_RUN_SPEED)]
+        found += [(t[i], "grade", g[i], abs(g[i])) for i in np.flatnonzero(np.abs(g) > MAX_GRADE_PCT)]
+    if not found:
+        return []
+    span = float(t[-1]) if len(t) else 0.0
+    text = {"hr": "heart rate {:.0f} bpm", "speed": "speed {:.1f} m/s", "grade": "grade {:+.0f} %"}
+    out, worst = [], []
+    for ti, rule, value, badness in sorted(found):
+        a, b = round(max(0.0, ti - AUTO_MARGIN_S), 1), round(min(span, ti + AUTO_MARGIN_S), 1)
+        if not out or a > out[-1]["to"]:
+            out.append({"from": a, "to": b, "reason": "", "auto": True})
+            worst.append({})
+        out[-1]["to"] = max(out[-1]["to"], b)
+        if rule not in worst[-1] or badness > worst[-1][rule][1]:
+            worst[-1][rule] = (value, badness)
+    for r, w in zip(out, worst, strict=True):
+        r["reason"] = "; ".join(text[k].format(w[k][0]).replace("-", "−") for k in ("hr", "speed", "grade") if k in w)
+    return out
+
+
+def all_spans(manual, auto: list[dict]) -> list[list[float]]:
+    """[[from, to], ...] of the flagged stretches (``manual``, spans) and the detected ones, sorted and merged where
+    they overlap: what a fit leaves out of a session and records. A detected stretch inside a flagged one adds
+    nothing, so a session flagged by hand reads the same as before detection existed."""
+    out = []
+    for a, b in sorted([[float(a), float(b)] for a, b in manual or []] + spans(auto)):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def auto_stretches(root: Path, pid: str, aid: str, grade_half_m=None, speed=None) -> list[dict]:
+    """``detect`` on the session loaded with this grade window and speed source, cached in
+    ``cache/auto_flags.json`` by file, loading settings and DETECTOR_VERSION."""
+    st = raw_path(root, pid, aid).stat()
+    key = [st.st_size, st.st_mtime_ns, DETECTOR_VERSION, grade_half_m, speed]
+    path = cache_dir(root, pid) / "auto_flags.json"
+    try:
+        cache = read_json(path)
+    except (NotFound, ValueError):
+        cache = {}
+    hit = cache.get(aid)
+    if hit and hit.get("key") == key:
+        return hit["auto"]
+    auto = detect(load_session(root, pid, aid, grade_half_m, speed))
+    with _lock:
+        try:
+            cache = read_json(path)
+        except (NotFound, ValueError):
+            cache = {}
+        cache[aid] = {"key": key, "auto": auto}
+        write_json(path, cache)
+    return auto
+
+
 # --- adding files -------------------------------------------------------------------------------------------
 
 

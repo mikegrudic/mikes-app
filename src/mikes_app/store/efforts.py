@@ -1,15 +1,17 @@
 """Best efforts of a profile's sessions for the Model tab, under a stored fit (see ``mikes_app.core.efforts``).
 
-Runs: the effort is grade-adjusted speed v * f(g), with the fit's grade factor at its fitted parameters and each
-run loaded as the fit loads runs (its grade window and speed source). The fit's parameter draws give intervals,
+Runs: the effort is grade-adjusted speed v * f(g), with the fit's grade factor at its fitted parameters on the
+grades the fit covers (those of its stored grade table) and, past them, the published curve's rule: Strava's curve
+scaled to meet the factor at each end. Each run is loaded as the fit loads runs (its grade window and speed
+source). The fit's parameter draws give intervals,
 approximately: each draw is evaluated on the windows that are best under the fitted parameters (the best window
 of each of the CONTENDERS best sessions at that duration) and takes the highest of them, so a window elsewhere
 that a draw would favour is missed. Rides: the effort is the recorded power, with no model in it.
 
 Sessions: every activity of the fit's sport that is not excluded and has the channel (runs need altitude, rides
-power), with the stretches flagged now removed. Each session's curve under the fitted parameters is cached, for
-runs in the fit's ``efforts.npz``, for rides in the profile's ``cache/efforts_ride.npz``, keyed by the raw file
-and the flagged stretches.
+power), without the stretches flagged or detected now (see ``A.detect``), as a fit made now would see it. Each
+session's curve under the fitted parameters is cached, for runs in the fit's ``efforts.npz``, for rides in the
+profile's ``cache/efforts_ride.npz``, keyed by the raw file and those stretches.
 """
 
 import io
@@ -22,13 +24,14 @@ import numpy as np
 from hrmodel.fit import Fit
 
 from mikes_app.core import efforts as E
+from mikes_app.core.curves import outside_with_strava
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.fs import read_json, write_bytes
 
 CONTENDERS = 5  # sessions per duration whose best windows each draw is evaluated on
 DRAW_BLOCK = 32  # draws evaluated at once (memory: block x seconds of a session)
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 @dataclass
@@ -46,12 +49,23 @@ class Line:
     mono_draws: np.ndarray | None = None
 
 
-def candidates(root: Path, pid: str, sport: str) -> list[dict]:
-    """Activity rows of the sport that best efforts may use, oldest first."""
+SURFACES = ("road", "trail", "all")
+
+
+def candidates(root: Path, pid: str, sport: str, surface: str = "all") -> list[dict]:
+    """Activity rows of the sport that best efforts may use, oldest first; runs of the ``surface`` only ("road",
+    "trail", or "all", which also takes runs of neither, see ``A.effective_surface``)."""
     need = "has_altitude" if sport == "run" else "has_power"
     rows = A.list_activities(root, pid, sport=sport)
     out = [r for r in rows if not r["exclude"] and not r.get("error") and r["start"] and r.get(need)]
+    if sport == "run" and surface != "all":
+        out = [r for r in out if r["surface"] == surface]
     return sorted(out, key=lambda r: r["start"])
+
+
+def fit_surface(meta: dict) -> str:
+    """The surface a run fit was made on, as a Best efforts choice; "all" for road + trail."""
+    return meta.get("surface") if meta.get("surface") in ("road", "trail") else "all"
 
 
 def local_date(row: dict) -> date:
@@ -72,28 +86,43 @@ class Source:
         self.fit, self.meta = Fit.load(d), read_json(d / "meta.json")
         self.sport = self.meta["sport"]
         self.params = self.meta["params"]
-        self.bad = A.bad_spans(root, pid)
+        self.manual = A.bad_spans(root, pid)
+        self.surface = None  # runs: the surface chosen, set by best_efforts
         if self.sport == "run":
             self.model = F.model_for(self.fit)
             if not hasattr(self.model, "grade_factor"):
                 raise ValueError(f"model {self.model.name} has no grade factor, so no grade-adjusted pace")
             self.cache = d / "efforts.npz"
+            self.fitted = None  # the grades the fit covers, from its grade table
+            if (d / "curve.npz").is_file():
+                with np.load(d / "curve.npz") as z:
+                    g = z["grade_pct"]
+                if len(g) >= 2:
+                    self.fitted = (float(g[0]), float(g[-1]))
         else:
             self.model = None
             self.cache = A.cache_dir(root, pid) / "efforts_ride.npz"
 
     def session(self, aid: str):
-        s = A.load_session(self.root, self.pid, aid, F.grade_window(self.params), F.run_speed(self.params))
-        return A.drop_bad(s, self.bad.get(aid, []))
+        return F.load_for(self.root, self.pid, aid, {**self.params, "hourly": False})
+
+    def factor(self, theta, g) -> np.ndarray:
+        """The grade factor: the model's on the fitted grades, the published curve's rule past them."""
+        f = self.model.grade_factor(theta, g)
+        if self.fitted is None:
+            return f
+        lo, hi = self.fitted
+        f_lo, f_hi = self.model.grade_factor(theta, np.array([lo, hi]))
+        return outside_with_strava(g, f, lo, hi, f_lo, f_hi)
 
     def effort(self, s, theta=None) -> np.ndarray:
         if self.sport == "run":
-            th = self.fit.theta if theta is None else theta
-            return s.channels["v"] * self.model.grade_factor(th, s.channels["g"])
+            return s.channels["v"] * self.factor(self.fit.theta if theta is None else theta, s.channels["g"])
         return s.channels["w"]
 
     def fingerprint(self, aid: str) -> str:
-        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [self.bad.get(aid, [])])
+        spans, _ = F.flagged_now(self.root, self.pid, aid, self.params, self.manual.get(aid, []))
+        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION])
 
 
 def grid_of(s, x: np.ndarray) -> E.Grid:
@@ -191,11 +220,15 @@ def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
             line.draws = np.where(np.isnan(v).all(axis=2), np.nan, np.nanmax(np.where(np.isnan(v), -np.inf, v), axis=2))
 
 
-def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple[date | None, date | None]]):
+def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple[date | None, date | None]], surface=None):
     """(source, [Line per range], skipped): the best efforts of the fit's sport in each date range (inclusive
-    local dates, None for open)."""
+    local dates, None for open). Runs only of ``surface`` (see ``candidates``; None: the fit's own, see
+    ``fit_surface``), which ``source.surface`` then holds."""
     src = Source(root, pid, fid)
-    rows = candidates(root, pid, src.sport)
+    src.surface = None if src.sport != "run" else surface or fit_surface(src.meta)
+    if src.surface not in (None, *SURFACES):
+        raise ValueError(f"surface must be one of {', '.join(SURFACES)}, not {surface!r}")
+    rows = candidates(root, pid, src.sport, src.surface or "all")
     want = [r for r in rows if any(in_range(r, lo, hi) for lo, hi in ranges)]
     by_id, skipped = curves(src, want)
     D = len(E.DURATIONS)

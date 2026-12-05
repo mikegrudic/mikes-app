@@ -18,6 +18,7 @@ from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_activities import date_str
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.server.routes_workouts import pace_ticks, pace_unit
+from mikes_app.store import activities as A
 from mikes_app.store import efforts as SE
 from mikes_app.store import fits as F
 from mikes_app.store.profiles import get_profile
@@ -34,6 +35,7 @@ RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609
 RIDE_DURATIONS = (5, 15, 60, 300, 1200, 3600)  # always listed
 RIDE_LONGER = (7200, 14400, 28800)  # listed when the data reach them
 NOT_COVERED = "not yet covered"
+SURFACE_STR = {"road": "road runs", "trail": "trail runs", "all": "all runs"}
 
 
 def _day(value: str, what: str) -> date | None:
@@ -277,7 +279,7 @@ def table_csv(sport: str, table: dict) -> str:
 
 
 def compute(request: Request, pid: str, fid: str, from_: str, through: str, compare: str, cmp_from: str,
-            cmp_through: str) -> dict:  # fmt: skip
+            cmp_through: str, surface: str) -> dict:  # fmt: skip
     root = request.app.state.root
     units = get_profile(root, pid)["units"]
     ranges = [_range(_day(from_, "From"), _day(through, "Through"))]
@@ -291,12 +293,12 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         today = datetime.now().astimezone().date()
         ranges.append((today - timedelta(days=int(compare) - 1), today))
         labels.append(range_label(None, None, int(compare)))
-    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges)
+    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges, surface or None)
     run = src.sport == "run"
     ens = src.fit.ensemble
-    what = "runs" if run else "rides"
+    what = "rides" if not run else "runs" if src.surface == "all" else f"{src.surface} runs"
     labels = [
-        f"{lab} ({len(ln.rows)} {what[:-1] if len(ln.rows) == 1 else what})"
+        f"{lab} ({len(ln.rows)} {what[:-1] if len(ln.rows) == 1 else what})"  # "1 road run", "2 road runs"
         for lab, ln in zip(labels, lines, strict=True)
     ]
 
@@ -327,7 +329,11 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     values = _finite(arrays + [ln["observed"]["y"] for ln in out_lines])
     out = {
         "sport": src.sport,
-        "title": "Best grade-adjusted pace by duration" if run else "Best power by duration",
+        "title": f"Best grade-adjusted pace by duration, {SURFACE_STR[src.surface]}"
+        if run
+        else "Best power by duration",
+        "surface": src.surface,
+        "surfaces": [[k, v.capitalize()] for k, v in SURFACE_STR.items()] if run else None,
         "x": d,
         "x_range": [float(d[0]), float(d[-1])] if len(d) > 1 else None,
         "x_ticks": [[k, v] for k, v in E.TICKS.items() if len(d) and d[0] <= k <= d[-1]],
@@ -365,11 +371,16 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         "The thick line is monotone: at each duration, the best effort held for that long or longer, since "
         "a longer effort was also held for every shorter time; the thin dotted line is the observed best. "
     )
-    rules = ("Windows never span a pause, a recording gap or a stretch flagged as bad data; excluded activities are "
-             "left out. ")  # fmt: skip
+    rules = ("Windows never span a pause, a recording gap or a stretch flagged as bad data or found automatically "
+             f"(heart rate outside {A.HR_MIN_BPM:.0f}–{A.HR_MAX_BPM:.0f} bpm"
+             + (f", speed over {A.MAX_RUN_SPEED:g} m/s or grade steeper than {A.MAX_GRADE_PCT:.0f} %" if run else "")
+             + f", with {A.AUTO_MARGIN_S:.0f} s either side); excluded activities are left out. ")  # fmt: skip
     if run:
-        note = (f"Grade-adjusted pace: speed × the fit's grade factor f(grade), with its grade window (±{gw:g} m) and "
-                f"{SPEED_STR[sp]}. {mono}{rules}")  # fmt: skip
+        fitted = (f"on the grades the fit covers ({src.fitted[0]:+.0f} to {src.fitted[1]:+.0f} %), past them "
+                  "Strava's curve scaled to meet it, as a published curve is" if src.fitted else "")  # fmt: skip
+        note = (f"Grade-adjusted pace: speed × the fit's grade factor f(grade) {fitted}, with its grade window "
+                f"(±{gw:g} m) and {SPEED_STR[sp]}. The factor comes from heart rate at training paces, so on a hill "
+                f"the shortest durations extrapolate it in intensity. {mono}{rules}")  # fmt: skip
         if ens is not None and any(ln["bands"] for ln in out_lines):
             note += (f"Bands from the fit's {len(ens.draws)} parameter draws, each evaluated on the windows that are "
                      f"best under the fitted parameters (the best window of each of the {SE.CONTENDERS} best "
@@ -396,13 +407,15 @@ def efforts(
     compare: str = "",
     cmp_from: str = "",
     cmp_through: str = "",
+    surface: str = "",
 ):
     """Best efforts of every non-excluded session of the fit's sport from ``from`` through ``through`` (local
     dates, empty for open), and with ``compare`` ("dates" for cmp_from..cmp_through, or a number of days ending
-    today) a second line. Each line comes monotone (with bands for runs under a fit with draws) and as observed.
+    today) a second line; for runs, those of ``surface`` (road, trail or all; empty for the fit's). Each line
+    comes monotone (with bands for runs under a fit with draws) and as observed.
     Runs: grade-adjusted pace under the fit's grade factor and the race-distance table; rides: power, the
     constant-work reference curve, work against duration and the standard-duration table."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through)
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface)
     if out["table"]:
         for r in out["table"]["rows"]:
             del r["csv"]
@@ -419,11 +432,12 @@ def efforts_csv(
     compare: str = "",
     cmp_from: str = "",
     cmp_through: str = "",
+    surface: str = "",
 ):
     """The Best efforts table as CSV, for the same query as the view."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through)
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface)
     if not out["table"]:
         raise ValueError("no sessions in this range")
-    name = "best efforts " + ("runs" if out["sport"] == "run" else "rides") + ".csv"
+    name = "best efforts " + (SURFACE_STR[out["surface"]] if out["sport"] == "run" else "rides") + ".csv"
     return Response(table_csv(out["sport"], out["table"]).encode(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(name)}"})  # fmt: skip

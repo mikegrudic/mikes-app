@@ -54,20 +54,25 @@ def hr_str(v) -> str:
 
 
 def bad_out(bad: list[dict]) -> list[dict]:
-    """Flagged stretches with their times in minutes (the session plots' x) and as text."""
+    """Flagged stretches, and detected ones (``auto``), with their times in minutes (the session plots' x) and as
+    text, in order."""
     return [
-        {**r, "from_min": r["from"] / 60, "to_min": r["to"] / 60,
+        {**r, "auto": bool(r.get("auto")), "from_min": r["from"] / 60, "to_min": r["to"] / 60,
          "range_str": f"{fmt.duration(r['from'])}–{fmt.duration(r['to'])}",
          "length_str": fmt.duration(r["to"] - r["from"])}
-        for r in bad or []
+        for r in sorted(bad or [], key=lambda r: (r["from"], r["to"]))
     ]  # fmt: skip
+
+
+def stretch_reason(r: dict) -> str:
+    return f"automatic: {r['reason']}" if r.get("auto") else r["reason"]
 
 
 def bad_str(bad: list[dict]) -> str:
     """``2 stretches flagged as bad data: 12:30–14:05 (strap), 40:00–41:10``, or empty."""
     if not bad:
         return ""
-    items = ", ".join(r["range_str"] + (f" ({r['reason']})" if r["reason"] else "") for r in bad_out(bad))
+    items = ", ".join(r["range_str"] + (f" ({stretch_reason(r)})" if r["reason"] else "") for r in bad_out(bad))
     return f"{len(bad)} {'stretch' if len(bad) == 1 else 'stretches'} flagged as bad data: {items}"
 
 

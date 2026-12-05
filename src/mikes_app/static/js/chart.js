@@ -50,7 +50,7 @@ export function hatch(color) {
  * opts.bands:    [{lower, upper, level: 68 | 95, color, of}]  data indices of the edges; filled with a stipple.
  *                of: the data index of the series the band surrounds, whose cursor value then carries the interval.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
- * opts.spans:    [[x0, x1], ...]  stretches of x hatched behind the series, edged in gray.
+ * opts.spans:    [[x0, x1, color = gray], ...]  stretches of x hatched behind the series, edged in their colour.
  * opts.x / y:    {label, format}; x.time for unix-second x values; log for a log axis; range [min, max];
  *                y.invert to put small values at the top; ticks [[value, label], ...] for fixed ticks;
  *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
@@ -104,7 +104,7 @@ export function chart(el, opts = {}) {
   });
 
   const spans = opts.spans || [];
-  let spanFill = null;
+  const spanFills = new Map(); // colour -> hatch pattern
   let quiet = false; // set while the cursor is moved from code, so onCursor only reports the user's moves
   let selected = false;
   let dragging = false; // a drag started on this chart (not one synced from another)
@@ -138,7 +138,7 @@ export function chart(el, opts = {}) {
         const b = u.bbox;
         u.ctx.fillStyle = '#fff';
         u.ctx.fillRect(b.left, b.top, b.width, b.height);
-        if (spans.length) drawSpans(u, spans, (spanFill ||= hatch(VGA.gray)));
+        if (spans.length) drawSpans(u, spans, (c) => spanFills.get(c) || spanFills.set(c, hatch(c)).get(c));
       }],
       draw: [(u) => {
         drawWhiskers(u, whiskers, colors);
@@ -474,18 +474,18 @@ function drawBevel(u) {
   edge('#dfdfdf', R, T - r, r, b.height + 2 * r);
 }
 
-function drawSpans(u, spans, fill) {
+function drawSpans(u, spans, fillOf) {
   const { ctx, bbox: b } = u;
   const r = Math.max(1, Math.round(uPlot.pxRatio));
   ctx.save();
   ctx.beginPath();
   ctx.rect(b.left, b.top, b.width, b.height);
   ctx.clip();
-  for (const [x0, x1] of spans) {
+  for (const [x0, x1, color = VGA.gray] of spans) {
     const a = Math.round(u.valToPos(x0, 'x', true)), z = Math.round(u.valToPos(x1, 'x', true));
-    ctx.fillStyle = fill;
+    ctx.fillStyle = fillOf(color);
     ctx.fillRect(a, b.top, Math.max(r, z - a), b.height);
-    ctx.fillStyle = VGA.gray;
+    ctx.fillStyle = color;
     ctx.fillRect(a, b.top, r, b.height);
     ctx.fillRect(z, b.top, r, b.height);
   }

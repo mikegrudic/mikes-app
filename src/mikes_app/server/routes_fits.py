@@ -12,7 +12,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
-from mikes_app.server.routes_activities import activity_out, bad_out, date_str, forecast_out, speed_disp
+from mikes_app.server.routes_activities import activity_out, bad_out, bad_str, date_str, forecast_out, speed_disp
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
@@ -511,7 +511,7 @@ def sessions(pid: str, fid: str, request: Request):
             "weight": p["weight"],
             "status": "in-sample" if p["in_fit"] else "out-of-sample",
             "n_bad": p["n_bad"],
-            "bad_str": a["bad_str"],
+            "bad_str": bad_str(p["row"]["bad"] + p["auto"]),
             "bad_differs": p["bad_differs"],
             "bad_mark": "flags differ" if p["bad_differs"] else "",
         })  # fmt: skip
@@ -527,8 +527,8 @@ def session(pid: str, fid: str, aid: str, request: Request):
     """One activity under the fit: measured HR, modeled HR (in-sample if the session was in the fit, else with
     its baseline fitted under the fit's parameters: out-of-sample), the held-out prediction from cross-
     validation, residuals, the model's inputs, and the errors. Every series covers every record; the modeled
-    ones are null across the stretches left out. ``bad`` lists the stretches flagged now; ``bad_note`` says
-    when they are not the ones the fit left out of this session."""
+    ones are null across the stretches left out. ``bad`` lists the stretches flagged now and those detected
+    (``auto``, see ``A.detect``); ``bad_note`` says when they are not the ones the fit left out of this session."""
     units = _units(request, pid)
     v = F.session_under_fit(_root(request), pid, fid, A.check_aid(aid))
     s, full, keep, model, fit = v["session"], v["full"], v["keep"], v["model"], v["fit"]
@@ -567,7 +567,7 @@ def session(pid: str, fid: str, aid: str, request: Request):
         "residual": pred - full.hr,
         "residual_heldout": held - full.hr if held is not None else None,
         "no_slow": None,
-        "bad": bad_out(row["bad"]),
+        "bad": bad_out(row["bad"] + v["auto"]),
         "bad_note": bad_note,
         "t_format": fmt.hint("clock", scale=60.0),
         "hr_format": fmt.hint("num", "bpm", 0),

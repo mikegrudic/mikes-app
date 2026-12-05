@@ -14,12 +14,13 @@ const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
-  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '',
+  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '',
 };
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
 const EFFORT_GROUP = 'model-efforts';
+const EFFORT_SURFACES = [['road', 'Road'], ['trail', 'Trail'], ['all', 'All']];
 const COMPARE = [['', 'nothing'], ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
 
 export async function mount(el, ctx) {
@@ -497,7 +498,8 @@ export async function mount(el, ctx) {
     const grade = s.inputs.find((i) => i.key === 'grade');
     const in1Series = want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format }));
     // every strip in place before any chart measures its box
-    const badKey = s.bad.length ? [['flagged as bad data', VGA.gray, 'hatch']] : [];
+    const badKey = [...(s.bad.some((b) => !b.auto) ? [['flagged as bad data', VGA.gray, 'hatch']] : []),
+      ...(s.bad.some((b) => b.auto) ? [['found automatically', VGA.maroon, 'hatch auto']] : [])];
     clear(hrStrip.head, h('span', { class: 'm-plottitle' }, 'Heart rate, bpm'), keys([...series.map(keyOf), ...badKey]));
     clear(resStrip.head, h('span', { class: 'm-plottitle' }, 'Error, bpm'), rs.length > 1 ? keys(rs.map(keyOf)) : null);
     const in1 = strip('m-s-in', plotBox('m-in'));
@@ -511,7 +513,7 @@ export async function mount(el, ctx) {
     clear(inBox, in1.el, in2?.el);
 
     // a drag on any of them selects a stretch, offering to zoom to it or flag it
-    const common = { group: SESSION_GROUP, spans: s.bad.map((b) => [b.from_min, b.to_min]), onSelect: pickStretch };
+    const common = { group: SESSION_GROUP, spans: s.bad.map((b) => (b.auto ? [b.from_min, b.to_min, VGA.maroon] : [b.from_min, b.to_min])), onSelect: pickStretch };
     const x = { format: s.t_format, bare: true };
     const bottom = { label: 'minutes', format: s.t_format };
     draw('hr', hrBox, { ...common, series, data, x, y: { format: s.hr_format } });
@@ -563,7 +565,7 @@ export async function mount(el, ctx) {
       buttons: [{ label: 'Flag', value: true, default: true }, { label: 'Cancel', value: false }],
     }).result;
     if (v !== true) return;
-    await setBad(s, [...s.bad, { from: lo * 60, to: hi * 60, reason: reason.value.trim() }]);
+    await setBad(s, [...s.bad.filter((b) => !b.auto), { from: lo * 60, to: hi * 60, reason: reason.value.trim() }]);
   }
 
   async function setBad(s, bad) {
@@ -573,11 +575,13 @@ export async function mount(el, ctx) {
     if (views.current() === 'sessions') await renderView();
   }
 
+  // Flagged stretches can be removed; those found automatically (values no person produces) cannot.
   function drawBadList(s) {
-    const rows = s.bad.map((b) => h('tr', {},
-      h('td', { class: 'm-badrange' }, h('i', { class: 'm-badmark' }), ` ${b.range_str}`, h('span', { class: 'muted' }, ` (${b.length_str})`),
-        b.reason ? h('div', { class: 'm-badreason' }, b.reason) : null),
-      h('td', {}, h('button', { type: 'button', class: 'm-badremove', title: 'Use this stretch again in fits made from now on', onclick: () => setBad(s, s.bad.filter((x) => x !== b)) }, 'Remove'))));
+    const manual = s.bad.filter((b) => !b.auto);
+    const rows = s.bad.map((b) => h('tr', { class: b.auto ? 'm-badauto' : null },
+      h('td', { class: 'm-badrange' }, h('i', { class: 'm-badmark' + (b.auto ? ' auto' : '') }), ` ${b.range_str}`, h('span', { class: 'muted' }, ` (${b.length_str})`),
+        b.auto ? h('div', { class: 'm-badreason' }, `automatic: ${b.reason}`) : b.reason ? h('div', { class: 'm-badreason' }, b.reason) : null),
+      h('td', {}, b.auto ? null : h('button', { type: 'button', class: 'm-badremove', title: 'Use this stretch again in fits made from now on', onclick: () => setBad(s, manual.filter((x) => x !== b)) }, 'Remove'))));
     clear(sessBad, h('fieldset', {}, h('legend', {}, 'Flagged as bad data'),
       rows.length ? h('table', { class: 'm-badlist' }, h('tbody', {}, rows)) : h('p', { class: 'muted m-badnone' }, 'Nothing flagged.'),
       ctx.phone ? null : h('p', { class: 'm-note' }, 'Drag across a plot to select a stretch, then zoom to it or flag it. Double-click a plot to see all of it.')));
@@ -746,7 +750,10 @@ export async function mount(el, ctx) {
   const cmpFromIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Compare from' });
   const cmpThroughIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Compare through' });
   const cmpDates = h('span', { class: 'm-cmpdates' }, cmpFromIn, h('label', {}, ' through '), cmpThroughIn);
-  for (const [inp, k] of [[effFromIn, 'effFrom'], [effThroughIn, 'effThrough'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
+  // runs of one surface; until chosen here, the selected fit's
+  const surfSel = h('select', { 'aria-label': 'Surface' }, EFFORT_SURFACES.map(([v, l]) => h('option', { value: v }, l)));
+  const surfBox = h('span', { class: 'm-effsurf' }, h('label', {}, 'Surface '), surfSel);
+  for (const [inp, k] of [[surfSel, 'effSurface'], [effFromIn, 'effFrom'], [effThroughIn, 'effThrough'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
     inp.addEventListener('change', () => { st[k] = inp.value; keep(); renderView(); });
   }
   const effortsBar = () => {
@@ -756,7 +763,9 @@ export async function mount(el, ctx) {
     cmpFromIn.value = st.effCmpFrom;
     cmpThroughIn.value = st.effCmpThrough;
     cmpDates.hidden = st.effCmp !== 'dates';
-    return h('div', { class: 'toolbar m-range' }, h('label', {}, 'Sessions from '), effFromIn, h('label', {}, ' through '), effThroughIn,
+    surfBox.hidden = fits.find((f) => f.id === fitId)?.sport !== 'run';
+    if (st.effSurface) surfSel.value = st.effSurface;
+    return h('div', { class: 'toolbar m-range' }, surfBox, h('label', {}, 'Sessions from '), effFromIn, h('label', {}, ' through '), effThroughIn,
       button('All', () => { st.effFrom = st.effThrough = ''; keep(); renderView(); }),
       h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates);
   };
@@ -770,8 +779,9 @@ export async function mount(el, ctx) {
     const q = effortsQuery();
     const e = await ctx.api.get(ctx.p(`/fits/${fitId}/efforts?${q}`), { quiet: true }).catch((err) => ({ error: err.message }));
     if (token !== viewToken) return;
+    if (e.surface) surfSel.value = e.surface;
     if (e.error || !e.x.length) {
-      clear(panel, bar, h('p', { class: e.error ? 'error-text' : 'm-empty' }, e.error || `No ${st.sport === 'ride' ? 'rides' : 'runs'} in this range.`));
+      clear(panel, bar, h('p', { class: e.error ? 'error-text' : 'm-empty' }, e.error || 'No sessions in this range.'));
       return;
     }
     // a click on a line opens the session that set the point
@@ -840,7 +850,7 @@ export async function mount(el, ctx) {
     });
   }
 
-  const effortsQuery = () => new URLSearchParams({ from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+  const effortsQuery = () => new URLSearchParams({ surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
 
   // The table from the monotone curve; a row opens the session that set it. Under a plot it folds under its
   // heading; in a side column the column folds instead.

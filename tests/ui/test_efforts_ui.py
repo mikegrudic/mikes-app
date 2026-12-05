@@ -32,7 +32,7 @@ def test_runs_tooltip_and_click_through_to_the_session(model):
     open_view(model)
     head = model.locator("[data-tab=efforts] .m-plothead").first
     expect(head).to_contain_text("Best grade-adjusted pace by duration")
-    expect(head).to_contain_text("All (6 runs)")
+    expect(head).to_contain_text("All (6 road runs)")
     expect(head).to_contain_text("68 %")
     assert "parameter draws" in model.locator("[data-tab=efforts] .m-note").last.inner_text()
 
@@ -40,7 +40,7 @@ def test_runs_tooltip_and_click_through_to_the_session(model):
     p = model.locator(".m-eff").evaluate(POINT)
     model.mouse.move(over["x"] + p["x"], over["y"] + p["y"])
     tip = model.locator(".m-eff .chart-tip")
-    expect(tip).to_contain_text(re.compile(r"All \(6 runs\) \d+:\d\d /mi \(68 %: \d+:\d\d–\d+:\d\d, 95 %: "))
+    expect(tip).to_contain_text(re.compile(r"All \(6 road runs\) \d+:\d\d /mi \(68 %: \d+:\d\d–\d+:\d\d, 95 %: "))
     expect(tip).to_contain_text("into it")
 
     # the point's session and stretch, as the server gave them
@@ -61,13 +61,13 @@ def test_runs_tooltip_and_click_through_to_the_session(model):
 
 def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     open_view(model)
-    model.locator(".m-range select").select_option("dates")
+    model.locator("select[aria-label='Compare with']").select_option("dates")
     cmp_from = model.locator("input[aria-label='Compare from']")
     expect(cmp_from).to_be_visible()
     cmp_from.fill("2026-09-05")
     cmp_from.dispatch_event("change")
     head = model.locator("[data-tab=efforts] .m-plothead").first
-    expect(head).to_contain_text("From 2026-09-05 (4 runs)")
+    expect(head).to_contain_text("From 2026-09-05 (4 road runs)")
     # x, 2 monotone lines, 8 band edges, 2 observed lines
     model.wait_for_function("document.querySelector('.m-eff').chart.u.series.length === 13")
 
@@ -135,3 +135,34 @@ def test_race_table_monotone_line_and_row_click(model):
     model.locator("[data-tab=efforts] .m-fold").click()
     expect(model.locator("[data-tab=efforts] .m-efftable")).to_have_count(0)
     expect(model.locator("[data-tab=efforts] .m-efftablehead")).to_be_visible()
+
+
+def test_surface_choice_changes_the_curve_and_is_remembered(model, tmp_path):
+    trail = efforts_api.add_trail_runs(tmp_path / "data")
+    open_view(model)
+    surface = model.locator("select[aria-label='Surface']")
+    head = model.locator("[data-tab=efforts] .m-plothead").first
+    expect(surface).to_have_value("road")  # the fit's surface
+    expect(head).to_contain_text("Best grade-adjusted pace by duration, road runs")
+    expect(head).to_contain_text("All (6 road runs)")
+    mile = model.locator("[data-tab=efforts] .m-efftable tbody tr", has_text="1 mile")
+    road_mile = mile.inner_text()
+    model.locator(".m-eff").evaluate("el => { window.roadY = JSON.stringify(el.chart.u.data[1]); }")
+
+    surface.select_option("all")
+    expect(head).to_contain_text("Best grade-adjusted pace by duration, all runs")
+    expect(head).to_contain_text("All (8 runs)")
+    expect(mile).not_to_have_text(road_mile)
+    trail_day = httpx.get(f"{model.base}/api/p/me/activities?sport=run").json()["activities"]
+    trail_day = next(a["date_str"] for a in trail_day if a["id"] == trail[0])
+    expect(mile).to_contain_text(trail_day)  # the trail record sets the mile now
+    model.wait_for_function(  # the curve is redrawn with the trail record in it
+        "() => { const c = document.querySelector('.m-eff')?.chart;"
+        " return c && JSON.stringify(c.u.data[1]) !== window.roadY; }"
+    )
+
+    model.reload()
+    model.get_by_role("tab", name="Model", exact=True).click()
+    model.locator(".m-eff canvas").first.wait_for()
+    expect(model.locator("select[aria-label='Surface']")).to_have_value("all")
+    expect(model.locator("[data-tab=efforts] .m-plothead").first).to_contain_text("All (8 runs)")

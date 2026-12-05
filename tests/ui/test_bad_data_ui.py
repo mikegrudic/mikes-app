@@ -118,3 +118,38 @@ def test_a_drag_still_zooms_by_way_of_the_menu(model):
     assert x_range(model, ".m-hr") == full
     assert model.locator(".m-hr").first.evaluate("e => e.chart.u.select.width") == 0
     assert httpx.get(f"{model.base}/api/p/me/activities").json()["activities"][0]["bad"] == []
+
+
+def test_a_stretch_found_automatically_is_shown_as_such(model, tmp_path):
+    """A heart rate no person reaches is left out like a flag, listed and hatched as automatic, and cannot be
+    removed."""
+    from datetime import timedelta
+
+    fx = model_ui.fx
+    from mikes_app.store import activities as A
+
+    def glitch(t, hr, v):
+        hr[(t >= 300) & (t < 330)] = 252.0
+        return hr, v
+
+    raw = fx.synth_run(77, fx.T0 + timedelta(days=30), corrupt=glitch)
+    (row,) = A.add_files(tmp_path / "data", "me", [("9400_ACTIVITY.fit", raw)])["added"]
+    model.reload()
+    model.get_by_role("tab", name="Model", exact=True).click()
+    model.set_viewport_size({"width": 1400, "height": 900})
+    model.get_by_role("tab", name="Sessions").click()
+    perf = model.locator(".m-perf tbody tr", has_text=row["start"][:10])
+    perf.first.wait_for()
+    expect(perf.first).to_contain_text("1")  # the Bad column counts it
+    expect(perf.first.locator(".m-badmark")).to_have_count(1)
+    perf.first.click()
+    model.locator(".m-sessplots .uplot").nth(3).wait_for()
+    listed = model.locator(".m-badlist tr")
+    expect(listed).to_have_count(1)
+    expect(listed).to_contain_text("automatic: heart rate 252 bpm")
+    expect(listed).to_contain_text("4:55–5:33")
+    expect(listed.get_by_role("button", name="Remove")).to_have_count(0)
+    expect(model.locator(".m-s-hr .m-keys")).to_contain_text("found automatically")
+    model.wait_for_timeout(200)
+    ((x0, x1, color),) = spans(model, ".m-hr")
+    assert abs(x0 - 295 / 60) < 1e-6 and abs(x1 - 333 / 60) < 1e-6 and color == "#800000"

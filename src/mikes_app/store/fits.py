@@ -6,8 +6,8 @@ One directory per fit, ``fits/<fid>/``:
 - ``meta.json``       id, sport, created, name, window, surface, heldout_rms, model, params (the job's request,
                       with the grade window ``grade_half_m`` and speed source ``speed`` its runs were loaded
                       with), n_sessions, estimator, comparison, bad ({aid: [[from, to], ...]}, the stretches
-                      flagged as bad data that the fit left out; absent in fits made before flags existed);
-                      written last, so a directory without it is incomplete
+                      flagged as bad data or detected (``A.detect``) that the fit left out; absent in fits made
+                      before flags existed); written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
@@ -336,10 +336,22 @@ def run_speed(params: dict) -> str | None:
 
 def load_for(root: Path, pid: str, aid: str, params: dict, bad=None):
     """A session as a fit with these params sees it: its grade window and speed source, the stretches ``bad``
-    ([[from, to], ...]; by default those flagged now) dropped, prepared."""
+    ([[from, to], ...]; by default those flagged now and those detected, see ``A.detect``) dropped, prepared.
+    ``flagged`` on the result holds the stretches dropped."""
+    full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
     if bad is None:
-        bad = A.bad_spans(root, pid).get(aid, [])
-    return prepare(A.drop_bad(A.load_session(root, pid, aid, grade_window(params), run_speed(params)), bad), params)
+        bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), A.detect(full))
+    s = prepare(A.drop_bad(full, bad), params)
+    s.flagged = [list(x) for x in bad]
+    return s
+
+
+def flagged_now(root: Path, pid: str, aid: str, params: dict, manual=None) -> tuple[list, list[dict]]:
+    """(spans, detected): the stretches a fit with these params would leave out of a session now (flagged and
+    detected, see ``load_for``), and the detected ones, from the cache of detected stretches."""
+    manual = A.bad_spans(root, pid).get(aid, []) if manual is None else manual
+    auto = A.auto_stretches(root, pid, aid, grade_window(params), run_speed(params))
+    return A.all_spans(manual, auto), auto
 
 
 def prepare(session, params: dict):
@@ -349,12 +361,11 @@ def prepare(session, params: dict):
 
 def load_sessions(root: Path, pid: str, rows: list[dict], params: dict, log=print, bad=None):
     """(sessions, skipped [(aid, reason)]) for the rows, prepared for the fit, without the stretches in ``bad``
-    ({aid: [[from, to], ...]}; by default those flagged now)."""
-    bad = A.bad_spans(root, pid) if bad is None else bad
+    ({aid: [[from, to], ...]}; by default those flagged now and those detected)."""
     out, skipped = [], []
     for r in rows:
         try:
-            out.append(load_for(root, pid, r["id"], params, bad.get(r["id"], [])))
+            out.append(load_for(root, pid, r["id"], params, None if bad is None else bad.get(r["id"], [])))
         except ValueError as e:
             skipped.append((r["id"], str(e)))
             log(f"skipping {r['id']}: {e}")
@@ -386,9 +397,9 @@ def read_heldout(d: Path) -> list[np.ndarray] | None:
         return [z["pred"][o[i] : o[i + 1]] for i in range(len(o) - 1)]
 
 
-def bad_used(sessions, bad: dict) -> dict:
-    """The meta.json record of the flagged stretches a fit's sessions were loaded without."""
-    return {s.id: bad[s.id] for s in sessions if bad.get(s.id)}
+def bad_used(sessions) -> dict:
+    """The meta.json record of the stretches (flagged and detected) a fit's sessions were loaded without."""
+    return {s.id: s.flagged for s in sessions if getattr(s, "flagged", None)}
 
 
 def fit_bad(meta: dict, aid: str) -> list:
@@ -425,16 +436,18 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     cross-validation where there is one, and the errors.
 
     A session of the fit is modeled without the stretches the fit left out, so it shows what the fit did; any
-    other without those flagged now. ``full`` is the session with every sample, ``keep`` marks the samples
-    modeled (``session``), ``bad`` the stretches flagged now and ``bad_used`` those left out here."""
+    other without those flagged or detected now. ``full`` is the session with every sample, ``keep`` marks the
+    samples modeled (``session``), ``bad`` the stretches flagged or detected now, ``auto`` the detected ones (see
+    ``A.detect``) and ``bad_used`` those left out here."""
     d = fit_dir(root, pid, fid)
     fit, meta = Fit.load(d), read_json(d / "meta.json")
     model = model_for(fit)
     params = meta["params"]
     i = _status(fit, aid)
-    bad = A.bad_spans(root, pid).get(aid, [])
-    used = fit_bad(meta, aid) if i is not None else bad
     full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
+    auto = A.detect(full)
+    bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), auto)
+    used = fit_bad(meta, aid) if i is not None else bad
     s = prepare(A.drop_bad(full, used), params)
     o = fit.options
     if i is not None:
@@ -446,7 +459,7 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     pred = model.predict(fit.theta, h[s.seg], s)
     held = read_heldout(d)
     held = held[i] if held is not None and i is not None else None
-    return {"session": s, "full": full, "keep": ~A.bad_mask(full.t, used), "bad": bad, "bad_used": used,
+    return {"session": s, "full": full, "keep": ~A.bad_mask(full.t, used), "bad": bad, "bad_used": used, "auto": auto,
             "model": model, "fit": fit, "meta": meta, "h": h, "weight": w, "in_fit": i is not None,
             "pred": pred, "heldout": held, "errors": errors(s, pred),
             "heldout_errors": errors(s, held) if held is not None else None}  # fmt: skip
@@ -455,9 +468,9 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
 def performance(root: Path, pid: str, fid: str) -> list[dict]:
     """Errors of every session of the fit's sport under the fit: its own sessions and every activity the
     selection rules admit. Out-of-sample baselines are fitted with the parameters held. The fit's own sessions
-    leave out the stretches the fit did, the others those flagged now (see ``session_under_fit``); ``n_bad``
-    counts the stretches flagged now and ``bad_differs`` says they are not the ones the fit left out. Cached in
-    perf.json, keyed by each raw file's size and mtime and the stretches left out."""
+    leave out the stretches the fit did, the others those flagged or detected now (see ``session_under_fit``);
+    ``n_bad`` counts those, ``auto`` lists the detected ones and ``bad_differs`` says they are not the ones the
+    fit left out. Cached in perf.json, keyed by each raw file's size and mtime and the stretches left out."""
     d = fit_dir(root, pid, fid)
     fit, meta = Fit.load(d), read_json(d / "meta.json")
     params = meta["params"]
@@ -471,8 +484,10 @@ def performance(root: Path, pid: str, fid: str) -> list[dict]:
         cache = read_json(perf_path)
     except (NotFound, ValueError):
         cache = {}
-    now = A.bad_spans(root, pid)
-    used = {a: fit_bad(meta, a) if _status(fit, a) is not None else now.get(a, []) for a in want}
+    manual = A.bad_spans(root, pid)
+    found = {a: flagged_now(root, pid, a, params, manual.get(a, [])) for a in want}
+    now = {a: f[0] for a, f in found.items()}
+    used = {a: fit_bad(meta, a) if _status(fit, a) is not None else now[a] for a in want}
     # no flags: the plain fingerprint, so caches made before flags existed still hold
     fps = {a: A.fingerprint(root, pid, a) + ([used[a]] if used[a] else []) for a in want}
     todo = [a for a in want if cache.get(a, {}).get("fp") != fps[a]]
@@ -505,9 +520,9 @@ def performance(root: Path, pid: str, fid: str) -> list[dict]:
         c = cache.get(a, {})
         if "error" in c:
             continue
-        differs = _status(fit, a) is not None and now.get(a, []) != used[a]
-        out.append({**{k: v for k, v in c.items() if k != "fp"}, "id": a, "row": rows[a],
-                    "n_bad": len(now.get(a, [])), "bad_differs": differs})  # fmt: skip
+        differs = _status(fit, a) is not None and now[a] != used[a]
+        out.append({**{k: v for k, v in c.items() if k != "fp"}, "id": a, "row": rows[a], "auto": found[a][1],
+                    "n_bad": len(now[a]), "bad_differs": differs})  # fmt: skip
     return out
 
 

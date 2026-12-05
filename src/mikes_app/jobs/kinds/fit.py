@@ -19,7 +19,6 @@ from hrmodel.fit import bootstrap, cross_validate, fit, grade_curve_table, jackk
 from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
-from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.profiles import get_settings
 
@@ -48,14 +47,13 @@ def select(ctx, p):
     at = F.window_end(p["window"]["until"])
     rows = F.candidate_rows(root, pid, p, F.eligible_since(p["window"], at), at)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
-    bad = A.bad_spans(root, pid)
-    sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log, bad=bad)
+    sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log)
     w = F.window_weights([s.start for s in sessions], p["window"], at) if sessions else np.zeros(0)
     sessions = [s for s, wi in zip(sessions, w) if wi > 0]
     w = w[w > 0]
     if len(sessions) < 2:
         raise ValueError(f"{len(sessions)} session(s) in the window; a fit needs at least two")
-    return model, kw, sessions, w, at, skipped, F.bad_used(sessions, bad)
+    return model, kw, sessions, w, at, skipped, F.bad_used(sessions)
 
 
 def cv_summary(err):

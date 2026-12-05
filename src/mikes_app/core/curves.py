@@ -69,6 +69,15 @@ def extend_with_strava(g, f):
     )
 
 
+def outside_with_strava(grade_pct, inside, lo, hi, f_lo, f_hi):
+    """A factor known on the grades [lo, hi] (``inside``, evaluated at ``grade_pct``), carried past them as a
+    published curve is: Strava's curve scaled to meet f_lo and f_hi at the ends, straight on past Strava's own
+    range (see ``extend_with_strava`` and ``interp_extrap``)."""
+    g = np.asarray(grade_pct, dtype=float)
+    out = interp_extrap(g, *extend_with_strava(np.array([lo, hi], float), np.array([f_lo, f_hi], float)))
+    return np.where((g >= lo) & (g <= hi), inside, out)
+
+
 def minetti_factor(grade_pct):
     """Minetti et al. (2002) cost of running on a grade, relative to flat; polynomial in rise/run."""
     i = np.asarray(grade_pct, dtype=float) / 100.0

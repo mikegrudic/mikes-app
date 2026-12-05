@@ -12,6 +12,7 @@ from hrmodel.fit import Fit
 from hrmodel.models import quad_f
 
 from mikes_app.core import efforts as E
+from mikes_app.core.curves import GradeCurve
 from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
 from mikes_app.store import efforts as SE
@@ -70,6 +71,12 @@ def brute_best(x_per_s, d):
     return np.convolve(x_per_s, np.ones(d) / d, "valid").max()
 
 
+def published_curve(root, fid):
+    """The fit's grade curve as Publish stores it."""
+    with np.load(F.fit_dir(root, "me", fid) / "curve.npz") as z:
+        return GradeCurve(grade=z["grade_pct"], f=z["f"])
+
+
 def test_run_curve_is_speed_times_the_fits_grade_factor(root):
     ids, fid = model_ui.seed(root)
     meta = F.read_meta(root, "me", fid)
@@ -78,10 +85,16 @@ def test_run_curve_is_speed_times_the_fits_grade_factor(root):
     day = SE.local_date(A.get_activity(root, "me", aid))
     _, (line,), skipped = SE.best_efforts(root, "me", fid, [(day, day)])
     assert not skipped and [r["id"] for r in line.rows] == [aid]
-    # the session as the fit loads it, with f written out from the fitted a, b, c
+    # the session as the fit loads it, with f written out from the fitted a, b, c on the grades the fit covers and
+    # the curve it publishes past them
     s = A.load_session(root, "me", aid, F.grade_window(meta["params"]), F.run_speed(meta["params"]))
     a, b, c = fit.theta[5:8]
-    x = s.channels["v"] * quad_f(a, b, c, s.channels["g"])
+    g = s.channels["g"]
+    published = published_curve(root, fid)
+    lo, hi = published.support
+    assert (g < lo).any() or (g > hi).any()  # the hills reach past the fitted grades
+    inside = (g >= lo) & (g <= hi)
+    x = s.channels["v"] * np.where(inside, quad_f(a, b, c, g), published(g))
     per_s = np.repeat(x, 2)[:-1]  # records every 2 s, each held until the next; the last for 1 s
     longest = int(E.DURATIONS[E.DURATIONS <= 1199][-1])  # the run spans 1199 s
     for d in (5, 60, 300, 600, longest):
@@ -96,7 +109,7 @@ def test_run_curve_is_speed_times_the_fits_grade_factor(root):
 def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
     ids, fid = model_ui.seed(root)
     out = efforts(client, fid)
-    assert out["sport"] == "run" and out["title"] == "Best grade-adjusted pace by duration"
+    assert out["sport"] == "run" and out["title"] == "Best grade-adjusted pace by duration, road runs"
     assert (
         out["x"][0] == 5
         and out["x"][-1] == E.DURATIONS[E.DURATIONS <= 1199][-1]
@@ -105,7 +118,7 @@ def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
     )
     assert [t[1] for t in out["x_ticks"]] == ["5 s", "15 s", "1 min", "5 min"]
     (line,) = out["lines"]
-    assert line["label"] == "All (6 runs)" and line["bands"]
+    assert line["label"] == "All (6 road runs)" and line["bands"]
     y = np.array(line["y"], float)
     assert np.all(np.isfinite(y)) and y[-1] > y[0]  # pace in min/mi: slower for longer
     for lv in (68, 95):
@@ -120,8 +133,8 @@ def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
     days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]
     out = efforts(client, fid, **{"from": days[2], "through": days[4], "compare": "dates", "cmp_from": days[5]})
     main, cmp = out["lines"]
-    assert main["label"] == f"{days[2]} to {days[4]} (3 runs)" and set(main["aid"]) <= set(ids[2:5])
-    assert cmp["label"] == f"From {days[5]} (1 run)" and set(cmp["aid"]) == {ids[5]}
+    assert main["label"] == f"{days[2]} to {days[4]} (3 road runs)" and set(main["aid"]) <= set(ids[2:5])
+    assert cmp["label"] == f"From {days[5]} (1 road run)" and set(cmp["aid"]) == {ids[5]}
     out = efforts(client, fid, compare="42")
     assert out["lines"][1]["label"].startswith("Last 6 weeks (")
     for q in ({"from": days[4], "through": days[2]}, {"compare": "soon"}, {"from": "May"}):
@@ -155,7 +168,7 @@ def test_a_spike_sets_the_record_until_flagged_and_exclusion_leaves_a_session_ou
     raw = fx.synth_run(99, fx.T0 + timedelta(days=13), corrupt=spiked)
     (_row,) = A.add_files(root, "me", [("7777_ACTIVITY.fit", raw)])["added"]
     before = efforts(client, fid)
-    assert before["lines"][0]["label"] == "All (7 runs)"
+    assert before["lines"][0]["label"] == "All (7 road runs)"
     five = at(before, 0, 5)
     assert at(before, 0, 5, "aid") == "7777" and "10:0" in at(before, 0, 5, "notes")  # set around 600 s
     fast = five * 60  # s per mi
@@ -165,7 +178,7 @@ def test_a_spike_sets_the_record_until_flagged_and_exclusion_leaves_a_session_ou
     assert r.status_code == 200
     after = efforts(client, fid)
     assert at(after, 0, 5) > 4.0  # back among the real efforts
-    assert after["lines"][0]["label"] == "All (7 runs)"
+    assert after["lines"][0]["label"] == "All (7 road runs)"
     # nothing of the session reaches across the flagged stretch
     _, (line,), _ = SE.best_efforts(root, "me", fid, [(None, None)])
     for j, aid in enumerate(line.rows[k]["id"] if k >= 0 else None for k in line.env.which):
@@ -177,7 +190,7 @@ def test_a_spike_sets_the_record_until_flagged_and_exclusion_leaves_a_session_ou
     best = at(after, 0, 60, "aid")
     client.patch(f"/api/p/me/activities/{best}", json={"exclude": True, "reason": "test"})
     out = efforts(client, fid)
-    assert out["lines"][0]["label"] == "All (6 runs)" and best not in out["lines"][0]["aid"]
+    assert out["lines"][0]["label"] == "All (6 road runs)" and best not in out["lines"][0]["aid"]
     assert at(out, 0, 60) >= at(after, 0, 60)  # pace: no faster without it
 
 
@@ -270,7 +283,7 @@ def test_comparison_columns_and_csv(root, client):
     assert mile["cmp_s"] >= mile["time_s"] - 1e-9  # two of six runs: no faster than all of them
     r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params=q)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
-    assert "best%20efforts%20runs.csv" in r.headers["content-disposition"]
+    assert "best%20efforts%20road%20runs.csv" in r.headers["content-disposition"]
     lines = r.text.splitlines()
     assert lines[0] == ("Distance,Distance (m),Time,Pace (/mi),Time 68 % low,Time 68 % high,Set on,From,To,Held for,"
                         f'"Time, From {days[4]}","Pace, From {days[4]}"')  # fmt: skip
@@ -297,3 +310,161 @@ def test_rides_table_and_csv(root, client):
     csv = client.get(f"/api/p/me/fits/{fid}/efforts.csv").text.splitlines()
     assert csv[0] == "Duration,Duration (s),Power (W),Set on,From,To,Held for"
     assert csv[3].startswith("1 min,60,") and len(csv) == 7
+
+
+# --- road, trail or all runs ----------------------------------------------------------------------------------
+
+
+def fast_stretch(t, hr, v):
+    v[200:400] = 5.5  # 400 s at 5.5 m/s: faster than any of the road runs
+    return hr, v
+
+
+def add_trail_runs(root):
+    """Two trail runs, the first with a stretch faster than any road run; returns their ids."""
+    files = [
+        (f"{8000 + k}_ACTIVITY.fit",
+         fx.synth_run(50 + k, fx.T0 + timedelta(days=1 + 2 * k), sub_sport="trail",
+                      corrupt=fast_stretch if k == 0 else None))
+        for k in range(2)
+    ]  # fmt: skip
+    return [r["id"] for r in A.add_files(root, "me", files)["added"]]
+
+
+def test_surface_selects_the_runs_and_everything_follows(root, client, monkeypatch):
+    ids, fid = model_ui.seed(root)
+    trail = add_trail_runs(root)
+    assert [A.get_activity(root, "me", a)["surface"] for a in trail] == ["trail", "trail"]
+    out = {s: efforts(client, fid, surface=s) for s in ("road", "trail", "all")}
+    assert efforts(client, fid)["surface"] == "road"  # the fit's own surface by default
+    labels = {s: o["lines"][0]["label"] for s, o in out.items()}
+    assert labels == {"road": "All (6 road runs)", "trail": "All (2 trail runs)", "all": "All (8 runs)"}
+    assert out["trail"]["title"].endswith(", trail runs") and out["all"]["title"].endswith(", all runs")
+    # the trail record sets the curve and the mile under Trail and All, not under Road
+    for s in ("trail", "all"):
+        assert at(out[s], 0, 300, "aid") == trail[0]
+        assert next(r for r in out[s]["table"]["rows"] if r["name"] == "1 mile")["aid"] == trail[0]
+    assert set(out["road"]["lines"][0]["aid"]) <= set(ids)
+    assert next(r for r in out["road"]["table"]["rows"] if r["name"] == "1 mile")["aid"] in ids
+    assert at(out["all"], 0, 300) < at(out["road"], 0, 300)  # faster pace with the trail runs in
+    # and the comparison line too
+    cmp = efforts(client, fid, surface="road", compare="dates", cmp_from="2026-09-01")["lines"][1]
+    assert cmp["label"] == "From 2026-09-01 (6 road runs)"
+    # the CSV says what it holds
+    for s in ("road", "trail", "all"):
+        r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"surface": s})
+        assert f"best%20efforts%20{s}%20runs.csv" in r.headers["content-disposition"]
+    mile = next(x for x in client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"surface": "trail"}).text
+                .splitlines() if x.startswith("1 mile,"))  # fmt: skip
+    assert mile.split(",")[2] == next(r for r in out["trail"]["table"]["rows"] if r["name"] == "1 mile")["time"]
+    assert client.get(f"/api/p/me/fits/{fid}/efforts", params={"surface": "gravel"}).status_code == 400
+
+    # switching only selects sessions: every curve comes from the cache
+    loaded = []
+    real = SE.Source.session
+    monkeypatch.setattr(SE.Source, "session", lambda self, aid: loaded.append(aid) or real(self, aid))
+    monkeypatch.setattr(SE, "draw_envelopes", lambda *a: None)
+    for s in ("road", "trail", "all"):
+        SE.best_efforts(root, "me", fid, [(None, None)], s)
+    assert loaded == []
+
+
+def test_default_surface_follows_the_fit(root, client):
+    from mikes_app.jobs.kinds import fit as fit_kind
+
+    ids, road_fid = model_ui.seed(root)
+    trail = add_trail_runs(root)
+    common = {"slow": False, "n_boot": 0, "compare": False, "cv": False, "window": {"kind": "single"}}
+    trail_fid = fit_kind.run(model_ui.Ctx(root, {**common, "ids": trail, "surface": "trail"}))["fit_id"]
+    both_fid = fit_kind.run(model_ui.Ctx(root, {**common, "ids": ids[:3] + trail, "surface": "both"}))["fit_id"]
+    assert efforts(client, road_fid)["surface"] == "road"
+    assert efforts(client, trail_fid)["surface"] == "trail"
+    out = efforts(client, both_fid)
+    assert out["surface"] == "all" and out["lines"][0]["label"] == "All (8 runs)"
+    assert [k for k, _ in out["surfaces"]] == ["road", "trail", "all"]
+    _, ride_fid = seed_rides(root)
+    ride = efforts(client, ride_fid, surface="trail")  # rides have no surface
+    assert ride["surface"] is None and ride["surfaces"] is None and ride["lines"][0]["label"] == "All (4 rides)"
+
+
+# --- flags against the record windows, on the session's own clock ----------------------------------------------
+
+
+def paused_run_with_fast_stretch():
+    """FIT bytes of a 20 min flat run, 2 s records, with a 62 s pause at 5 min and 100 s at 5.5 m/s after it."""
+    t = np.r_[np.arange(0.0, 300.0, 2.0), np.arange(362.0, 1200.0, 2.0)]
+    v = np.full(len(t), 3.0)
+    v[(t >= 600) & (t < 700)] = 5.5
+    return fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0 + timedelta(days=15), speed=v,
+                           altitude=np.full(len(t), 300.0))  # fmt: skip
+
+
+def seconds(clock: str) -> float:
+    parts = [int(x) for x in clock.split(":")]
+    return float(sum(p * 60**k for k, p in enumerate(reversed(parts))))
+
+
+def test_a_flag_made_at_the_times_shown_removes_the_record(root, client):
+    """The times a record is shown at (tooltip, table, zoom) are the session's clock, which a flag uses, also
+    after a pause: flagging exactly them takes the record away."""
+    _, fid = model_ui.seed(root)
+    (row,) = A.add_files(root, "me", [("9100_ACTIVITY.fit", paused_run_with_fast_stretch())])["added"]
+    out = efforts(client, fid)
+    assert at(out, 0, 60, "aid") == row["id"]
+    note = at(out, 0, 60, "notes")
+    a, b = (seconds(x) for x in note.split(", ")[1].split(" into")[0].split("–"))
+    assert 600 <= a and b <= 700  # the planted stretch, on the clock that counts the pause
+    lo, hi = at(out, 0, 60, "from_min") * 60, at(out, 0, 60, "to_min") * 60
+    assert lo <= a and hi >= b  # the click-through zoom shows it
+    assert client.patch(f"/api/p/me/activities/{row['id']}", json={"bad": [{"from": a, "to": b}]}).status_code == 200
+    after = efforts(client, fid)
+    w_aid, w_note = at(after, 0, 60, "aid"), at(after, 0, 60, "notes")
+    if w_aid == row["id"]:  # what is left of the stretch is shorter than a minute on either side of the flag
+        s, e = (seconds(x) for x in w_note.split(", ")[1].split(" into")[0].split("–"))
+        assert e <= a or s >= b
+    assert at(after, 0, 60) > at(out, 0, 60)  # slower than the flagged record
+
+
+# --- the grade factor past the fitted grades ---------------------------------------------------------------------
+
+
+def test_factor_is_the_fits_on_its_grades_and_the_published_curves_past_them(root):
+    _, fid = model_ui.seed(root)
+    src = SE.Source(root, "me", fid)
+    published = published_curve(root, fid)
+    lo, hi = published.support
+    g = np.linspace(-120, 120, 961)
+    inside = (g >= lo) & (g <= hi)
+    for th in (src.fit.theta, *src.fit.ensemble.draws[:5]):
+        f = src.factor(th, g)
+        assert np.allclose(f[inside], src.model.grade_factor(th, g[inside]), rtol=1e-12)
+        ends = src.model.grade_factor(th, np.array([lo, hi]))
+        table = GradeCurve(grade=np.array([lo, hi]), f=ends)  # past its ends a curve depends on its end values only
+        assert np.allclose(f[~inside], table(g[~inside]), rtol=1e-12)
+    assert np.allclose(src.factor(src.fit.theta, g)[~inside], published(g[~inside]), rtol=1e-9)
+
+
+def test_a_steep_hike_is_not_a_record_by_the_bare_quadratic(root, client):
+    """A walk up a 40 % hill on a run under a fit made on gentle grades: its grade-adjusted pace is the walking
+    speed times the published curve there, not times the fit's quadratic carried that far."""
+    _, fid = model_ui.seed(root)
+    t = np.arange(0.0, 1200.0)
+    v = np.full(len(t), 3.0)
+    climb = (t >= 100) & (t < 280)
+    v[climb] = 1.2
+    alt = 300.0 + np.cumsum(np.where(climb, 0.40 * v, 0.0))
+    raw = fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0 + timedelta(days=16), speed=v, altitude=alt)
+    (row,) = A.add_files(root, "me", [("9300_ACTIVITY.fit", raw)])["added"]
+    src = SE.Source(root, "me", fid)
+    published = published_curve(root, fid)
+    s = A.load_session(root, "me", row["id"], F.grade_window(src.params), F.run_speed(src.params))
+    lo, hi = published.support
+    g = s.channels["g"]
+    f = np.where((g >= lo) & (g <= hi), src.model.grade_factor(src.fit.theta, g), published(g))
+    per_s = s.channels["v"] * f
+    day = SE.local_date(A.get_activity(root, "me", row["id"]))
+    _, (line,), _ = SE.best_efforts(root, "me", fid, [(day, day)])
+    j = int(np.searchsorted(E.DURATIONS, 120))
+    assert line.env.best[j] == pytest.approx(brute_best(per_s, 120), rel=1e-9)
+    bare = s.channels["v"] * src.model.grade_factor(src.fit.theta, g)
+    assert brute_best(bare, 120) > 1.15 * line.env.best[j]  # what the quadratic made of the climb
