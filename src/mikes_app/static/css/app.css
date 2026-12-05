@@ -166,6 +166,17 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .waypoint { display: flex; align-items: center; gap: 3px; pointer-events: none; }
 .waypoint-dot { width: 8px; height: 8px; background: #000; border: 1px solid #fff; flex: none; }
 .waypoint-label { background: #ffffe1; border: 1px solid #000; padding: 0 3px; white-space: nowrap; font: 11px var(--font); }
+.map-place { display: flex; align-items: center; gap: 3px; cursor: pointer; }
+.map-place-dot { width: 10px; height: 10px; background: #ff00ff; border: 2px solid #000; outline: 1px solid #fff; flex: none; }
+.map-place-label {
+  background: #ffffe1; border: 1px solid #000; padding: 0 3px; font: 11px var(--font);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;
+}
+.goto-msg { min-height: 14px; margin: 6px 0 4px; }
+.goto-results { max-height: 180px; overflow: auto; background: #fff; }
+.goto-results table { width: 100%; }
+.goto-results td { cursor: pointer; padding: 2px 4px; white-space: normal; }
+.goto-credit { margin: 6px 0 0; color: #404040; }
 
 /* ---- routes workspace ---- */
 .routes { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 6px; }

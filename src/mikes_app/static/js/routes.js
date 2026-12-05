@@ -1,4 +1,4 @@
-// Routes workspace: route list, map, linked elevation profile, and the Plan | Find | Info tabs.
+// Routes workspace: route list, map, linked elevation profile, and the Plan | Vertmaxxer | Info tabs.
 
 import { h, clear, renderTable, tabs, dialog, confirmBox, promptBox, load, save } from './ui.js';
 import { RouteMap } from './map.js';
@@ -30,10 +30,10 @@ export async function mount(el, ctx) {
 
   // Desktop: the centre holds the map, then the profile at a fixed height, then a region of its own that scrolls
   // (strips, splits), so switching on more output never shrinks the map; the compact route list sits above the
-  // Plan | Find | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
-  const side = tabs([{ id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
+  // Plan | Vertmaxxer | Info tabs. Phone: the map is pinned at the top and everything else scrolls beneath it.
+  const side = tabs([{ id: 'plan', label: 'Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'info', label: 'Info' }], { cls: 'side-tabs' });
   let phoneTabsReady = false;
-  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Find' }, { id: 'splits', label: 'Splits' }],
+  const phoneTabs = tabs([{ id: 'list', label: 'List' }, { id: 'plan', label: 'Plan' }, { id: 'find', label: 'Vertmaxxer' }, { id: 'splits', label: 'Splits' }],
     { cls: 'phone-tabs', onChange: () => phoneTabsReady && phoneTabs.el.scrollIntoView({ block: 'start' }) });
   phoneTabsReady = true;
   const lower = h('div', { class: 'centre-lower' });
@@ -66,7 +66,8 @@ export async function mount(el, ctx) {
   ctx.bus.on('layout', ({ phone }) => layout(phone));
 
   // ---- map and profile, linked both ways by track index ----
-  const map = new RouteMap(mapEl, { units: ctx.units });
+  // One saved view per profile, so switching profile reopens that profile's map, not the last one's.
+  const map = new RouteMap(mapEl, { units: ctx.units, viewKey: 'mapview:' + ctx.pid });
   let track = null;
   let xs = null; // profile x values (display units when the server provides them)
 
@@ -140,6 +141,9 @@ export async function mount(el, ctx) {
   let current = null; // RouteDetail
   let table = null;
   const remembered = () => load('route:' + ctx.pid);
+  // After a reload (units, profile) the map reopens where it was; the first selection of the route it was showing
+  // keeps that view instead of fitting.
+  let keepViewFor = map.restored ? remembered() : null;
 
   async function refresh(selectId = undefined) {
     const r = await ctx.api.get(ctx.p('/routes'));
@@ -164,6 +168,8 @@ export async function mount(el, ctx) {
 
   async function select(rid) {
     range = null;
+    const keepView = rid != null && rid === keepViewFor;
+    keepViewFor = null;
     if (rid == null) {
       current = track = xs = null;
       ctx.route = null;
@@ -185,7 +191,7 @@ export async function mount(el, ctx) {
     profile.setData([xs, track.ele_disp || track.ele_m]);
     map.setRoute(track);
     map.setWaypoints(det.waypoints);
-    map.fit();
+    if (!keepView) map.fit();
     renderInfo();
     ctx.status(`${det.name}: ${det.distance_str}, ${det.gain_str} gain`);
     ctx.bus.emit('route-selected', det);
@@ -229,7 +235,7 @@ export async function mount(el, ctx) {
     await refresh(next ? next.id : null);
   }
 
-  // ---- shared with the Plan and Find panels ----
+  // ---- shared with the Plan and Vertmaxxer panels ----
   ctx.map = map;
   ctx.profile = profile;
   ctx.chartGroup = GROUP;
@@ -247,7 +253,7 @@ export async function mount(el, ctx) {
   await refresh();
 }
 
-const SOURCE = { import: 'GPX', finder: 'Find', activity: 'Act' };
+const SOURCE = { import: 'GPX', finder: 'Vmx', activity: 'Act' };
 
 async function importGpx(ctx) {
   const file = h('input', { type: 'file', accept: '.gpx,application/gpx+xml', name: 'file' });

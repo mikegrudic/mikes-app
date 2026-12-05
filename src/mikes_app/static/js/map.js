@@ -2,7 +2,8 @@
 // a cursor linked to the profile, draggable start/end pins, point picking and a context menu.
 
 import * as maplibregl from '../vendor/maplibre-gl/maplibre-gl.mjs';
-import { h, load, save, popupMenu, closeMenu, messageBox } from './ui.js';
+import { h, clear, load, save, popupMenu, closeMenu, messageBox, dialog } from './ui.js';
+import { api } from './api.js';
 
 const OSM = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors';
 
@@ -48,11 +49,12 @@ const line = (lat, lon, i0 = 0, i1 = lat.length - 1) => {
 
 export class RouteMap {
   /*
-   * el: container. opts.units: 'imperial' | 'metric' for the scale bar.
+   * el: container. opts.units: 'imperial' | 'metric' for the scale bar. opts.viewKey: preference key under which
+   * the view is kept, so a reload reopens the map where it was; `restored` says whether it did.
    * Callbacks, assignable later: onHover(index | null) when the pointer moves along the route (or a tap lands
    * on it); onMarkerDrag(which, {lat, lon}) after a pin is dragged.
    */
-  constructor(el, { units = 'imperial' } = {}) {
+  constructor(el, { units = 'imperial', viewKey = 'mapview' } = {}) {
     this.el = el;
     this.onHover = null;
     this.onMarkerDrag = null;
@@ -74,13 +76,15 @@ export class RouteMap {
     this.basemap = load('basemap', 'usgs');
     if (!(this.basemap in BASEMAPS)) this.basemap = 'usgs';
     this.hillshade = load('hillshade', false);
+    const saved = load(viewKey);
+    this.restored = Array.isArray(saved?.center) && saved.center.length === 2 && saved.center.every(Number.isFinite) && Number.isFinite(saved.zoom);
 
     try {
       this.map = new maplibregl.Map({
         container: canvasBox,
         style: this._style(),
-        center: [-98.5, 39.5],
-        zoom: 3,
+        center: this.restored ? saved.center : [-98.5, 39.5],
+        zoom: this.restored ? saved.zoom : 3,
         attributionControl: { compact: false },
         dragRotate: false,
         pitchWithRotate: false,
@@ -93,6 +97,10 @@ export class RouteMap {
       return;
     }
     this.map.touchZoomRotate.disableRotation();
+    this.map.on('moveend', () => {
+      const c = this.map.getCenter();
+      save(viewKey, { center: [c.lng, c.lat], zoom: this.map.getZoom() });
+    });
     this.scale = new maplibregl.ScaleControl({ unit: units === 'metric' ? 'metric' : 'imperial' });
     this.map.addControl(this.scale, 'bottom-left');
     this._buildToolbar();
@@ -149,6 +157,7 @@ export class RouteMap {
       btn('+', 'Zoom in', () => this.map.zoomIn({ duration: 0 })),
       btn('−', 'Zoom out', () => this.map.zoomOut({ duration: 0 })),
       btn('Fit', 'Zoom to the route', () => this.fit()),
+      btn('Go to…', 'Go to coordinates or a place', () => this.goTo()),
       btn('My location', 'Show where this device is', () => this.locate().catch((e) => messageBox(e.message, { title: 'Location', icon: 'warning' }))),
       this.hint,
     );
@@ -354,6 +363,87 @@ export class RouteMap {
     });
   }
 
+  // Dialog: type coordinates or a place name; the server parses the one and looks up the other.
+  goTo() {
+    if (!this.map) return;
+    const input = h('input', { type: 'text', class: 'wide', autocomplete: 'off', spellcheck: false, placeholder: '42.31273, -74.18982' });
+    const msg = h('div', { class: 'goto-msg' });
+    const list = h('div', { class: 'sunken-panel goto-results', hidden: true });
+    const d = dialog({
+      title: 'Go to',
+      width: 420,
+      body: [
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Coordinates or a place name'), input),
+        msg,
+        list,
+        h('p', { class: 'goto-credit' }, 'Search by ', h('a', { href: 'https://nominatim.openstreetmap.org/', target: '_blank' }, 'OpenStreetMap Nominatim')),
+      ],
+      buttons: [{ label: 'Go', value: true, default: true }, { label: 'Cancel', value: false }],
+      onButton: async (v) => {
+        if (!v) return true;
+        const q = input.value.trim();
+        list.hidden = true;
+        if (!q) {
+          msg.textContent = 'Type coordinates or a place name.';
+          return false;
+        }
+        msg.textContent = 'Searching…';
+        let rs;
+        try {
+          rs = (await api.get('/geocode?q=' + encodeURIComponent(q), { quiet: true })).results;
+        } catch (e) {
+          msg.textContent = e.message;
+          return false;
+        }
+        if (rs.length === 1) {
+          this.showPlace(rs[0]);
+          return true;
+        }
+        if (!rs.length) {
+          msg.textContent = `No places found for “${q}”.`;
+          return false;
+        }
+        msg.textContent = `${rs.length} places match. Choose one:`;
+        const rows = rs.map((r) => h('tr', { title: r.name, onclick: () => { this.showPlace(r); d.close(true); } }, h('td', {}, r.name)));
+        clear(list, h('table', { class: 'interactive' }, h('tbody', {}, rows)));
+        list.hidden = false;
+        return false;
+      },
+    });
+    return d.result;
+  }
+
+  // Move to a geocode result ({name, lat, lon, bbox: [s, w, n, e] | null}) and mark it. The mark goes with the
+  // next one or a click on it; right-click or long press on it opens the map's menu for that point.
+  showPlace(r) {
+    if (!this.map) return;
+    this.clearPlace();
+    if (r.bbox) {
+      const [s, w, n, e] = r.bbox;
+      const pad = Math.min(40, this.map.getContainer().clientWidth / 8, this.map.getContainer().clientHeight / 8);
+      this.map.fitBounds([[w, s], [e, n]], { padding: pad, duration: 0, maxZoom: 15 });
+    } else this.map.jumpTo({ center: [r.lon, r.lat], zoom: 14 });
+    const el = h('div', { class: 'map-place', title: `${r.name} (click to remove)` },
+      h('span', { class: 'map-place-dot' }), h('span', { class: 'map-place-label' }, r.name));
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (Date.now() - this._menuAt < 700) return; // the click that ends a long press
+      if (this._picking) return this._picking({ lat: r.lat, lon: r.lon });
+      this.clearPlace();
+    });
+    el.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this._openMenu(ev.clientX, ev.clientY, { lat: r.lat, lng: r.lon });
+    });
+    this._place = new maplibregl.Marker({ element: el, anchor: 'left', offset: [-6, 0] }).setLngLat([r.lon, r.lat]).addTo(this.map);
+  }
+
+  clearPlace() {
+    this._place?.remove();
+    this._place = null;
+  }
+
   // Zoom to the given points ({lat, lon}), else the route, else the live route.
   fit(points = null) {
     if (!this.map) return;
@@ -435,6 +525,7 @@ export class RouteMap {
       items.push({ label: `Copy ${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`, onClick: () => navigator.clipboard?.writeText(`${at.lat.toFixed(5)}, ${at.lon.toFixed(5)}`) });
       popupMenu(x, y, items);
     };
+    this._openMenu = openMenu;
     map.on('contextmenu', (ev) => {
       ev.preventDefault();
       const r = map.getContainer().getBoundingClientRect();
