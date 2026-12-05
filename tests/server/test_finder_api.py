@@ -18,7 +18,7 @@ START = [42.03545, -74.35961]
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     app = create_app(tmp_path)
     monkeypatch.setattr(app.state.runner, "_spawn", lambda d: None)
     with TestClient(app) as c:
@@ -181,19 +181,19 @@ def test_imperial_search_submits_a_route_search_job(client):
 def test_metric_search_converts_to_vertmaxxer_units(client):
     pytest.importorskip("mikes_app.store.curves")
     r = client.post(
-        "/api/p/robin/finder/search",
+        "/api/p/alex/finder/search",
         json={"start": [START], "time": "1:30", "pace": "6:00", "min_loop": 2, "smooth": 30, "repeat_min": 0.5},
     )
-    kw = submitted(client, "robin", r.json())["params"]["kwargs"]
+    kw = submitted(client, "alex", r.json())["params"]["kwargs"]
     assert kw["pace"] == pytest.approx(6 * 1.609344) and kw["time_h"] == 1.5
     assert kw["min_loop_mi"] == pytest.approx(2 / 1.609344) and kw["smooth_m"] == 30
     assert kw["repeat_min_mi"] == pytest.approx(0.5 / 1.609344) and kw["topology"] == "lollipop"
-    r = client.post("/api/p/robin/finder/search", json={"start": [START], "gain_target": 1000, "turn_penalty": 10})
-    kw = submitted(client, "robin", r.json())["params"]["kwargs"]
+    r = client.post("/api/p/alex/finder/search", json={"start": [START], "gain_target": 1000, "turn_penalty": 10})
+    kw = submitted(client, "alex", r.json())["params"]["kwargs"]
     assert kw["gain_target_ft"] == pytest.approx(1000 / 0.3048) and kw["turn_penalty_ft"] == pytest.approx(10 / 0.3048)
     assert kw["topology"] == "any"  # a climb target defaults to any shape, as on the command line
-    r = client.post("/api/p/robin/finder/search", json={"start": [START], "distance": 10})
-    assert submitted(client, "robin", r.json())["params"]["kwargs"]["distance_mi"] == pytest.approx(10 / 1.609344)
+    r = client.post("/api/p/alex/finder/search", json={"start": [START], "distance": 10})
+    assert submitted(client, "alex", r.json())["params"]["kwargs"]["distance_mi"] == pytest.approx(10 / 1.609344)
 
 
 def test_sicko_presets_are_overridable(client):
@@ -226,16 +226,16 @@ GPX = b"""<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.c
 
 
 def test_spurify_submits_a_job(client):
-    rid = route_store.add_route(client.root, "robin", GPX)["id"]
-    r = client.post(f"/api/p/robin/routes/{rid}/spurify", json={"extra": 5, "match": 20})
+    rid = route_store.add_route(client.root, "alex", GPX)["id"]
+    r = client.post(f"/api/p/alex/routes/{rid}/spurify", json={"extra": 5, "match": 20})
     assert r.status_code == 202, r.text
-    req = submitted(client, "robin", r.json())
+    req = submitted(client, "alex", r.json())
     assert req["kind"] == "spurify" and req["params"]["route_id"] == rid
     kw = req["params"]["kwargs"]
     assert kw == {"extra_mi": pytest.approx(5 / 1.609344), "match_m": 20, "time_limit_s": 60}
-    r = client.post(f"/api/p/robin/routes/{rid}/spurify", json={"extra": 5, "budget": 9})
+    r = client.post(f"/api/p/alex/routes/{rid}/spurify", json={"extra": 5, "budget": 9})
     assert r.status_code == 422 and r.json()["error"] == "Give either an extra distance or a total distance"
-    assert client.post("/api/p/robin/routes/20990101-000000-000000/spurify", json={"extra": 1}).status_code == 404
+    assert client.post("/api/p/alex/routes/20990101-000000-000000/spurify", json={"extra": 1}).status_code == 404
 
 
 def test_network_file_is_served(client):

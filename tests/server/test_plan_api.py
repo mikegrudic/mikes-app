@@ -29,7 +29,7 @@ RANGE = re.compile(r"^\S+( /\S+)? \((\S+)–(\S+)\)$")
 @pytest.fixture
 def client(tmp_path):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     with TestClient(create_app(tmp_path)) as c:
         c.root = tmp_path
         yield c
@@ -73,7 +73,7 @@ def arr(x):
     return np.array([np.nan if v is None else v for v in x], dtype=float)
 
 
-@pytest.mark.parametrize("pid,units,unit,unit_m", [("me", "imperial", "mi", MI), ("robin", "metric", "km", KM)])
+@pytest.mark.parametrize("pid,units,unit,unit_m", [("me", "imperial", "mi", MI), ("alex", "metric", "km", KM)])
 def test_matches_core(client, pid, units, unit, unit_m):
     rid = add(client, pid=pid)
     j = plan_of(client, rid, pid, target={"field": "time", "text": "6:00:00"}, fatigue_pct=4, bias=0.01,
@@ -350,7 +350,7 @@ def test_saved_settings(client):
     again = plan_of(client, rid, **saved)
     assert again["metrics"] == j["metrics"] and again["settings"] == saved
     assert client.put(url, json={"level": 50}).status_code == 422
-    assert client.get(f"/api/p/robin/routes/{rid}/plan/settings").status_code == 404
+    assert client.get(f"/api/p/alex/routes/{rid}/plan/settings").status_code == 404
 
 
 @pytest.mark.filterwarnings("ignore:datetime.datetime.utcfromtimestamp:DeprecationWarning")
@@ -382,8 +382,8 @@ def test_plan_gpx(client):
 
 
 def test_route_detail_display_units_and_info(client):
-    rid = add(client, pid="robin")
-    d = client.get(f"/api/p/robin/routes/{rid}").json()
+    rid = add(client, pid="alex")
+    d = client.get(f"/api/p/alex/routes/{rid}").json()
     tr = d["track"]
     assert (tr["dist_unit"], tr["ele_unit"], d["info"]) == ("km", "m", [])
     np.testing.assert_array_equal(tr["dist_disp"], np.array(tr["dist_m"]) / 1000.0)

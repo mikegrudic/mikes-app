@@ -16,7 +16,7 @@ KEYS = {"id", "name", "kind", "surface", "n_draws", "support", "support_str", "c
 @pytest.fixture
 def client(tmp_path):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     with TestClient(create_app(tmp_path)) as c:
         c.root = tmp_path
         yield c
@@ -90,8 +90,8 @@ def test_import_three_formats(client, tmp_path):
     assert store.load_curve(client.root, "me", c["id"]).meta["estimator"] == "bootstrap"
 
     # Profiles do not share curves.
-    assert [x["id"] for x in client.get("/api/p/robin/curves").json()["curves"]] == ["strava", "minetti", "garmin"]
-    assert client.delete(f"/api/p/robin/curves/{a['id']}").status_code == 404
+    assert [x["id"] for x in client.get("/api/p/alex/curves").json()["curves"]] == ["strava", "minetti", "garmin"]
+    assert client.delete(f"/api/p/alex/curves/{a['id']}").status_code == 404
 
 
 def test_bad_tables(client, tmp_path):

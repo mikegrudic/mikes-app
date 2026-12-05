@@ -39,7 +39,7 @@ def expected(gpx: bytes):
 @pytest.fixture
 def client(tmp_path):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     with TestClient(create_app(tmp_path)) as c:
         yield c
 
@@ -77,7 +77,7 @@ def test_upload_list_detail(client):
 def test_units_follow_profile(client):
     gpx = synthetic_gpx()
     prof, gain = expected(gpx)
-    s = upload(client, gpx, pid="robin").json()
+    s = upload(client, gpx, pid="alex").json()
     assert s["distance_str"].endswith(" km") and s["distance_str"] == fmt.distance(prof.distance[-1], "metric")
     assert s["gain_str"] == fmt.elevation(gain, "metric")
 
@@ -110,11 +110,11 @@ def test_bad_uploads(client):
 
 def test_route_invisible_from_other_profile(client):
     rid = upload(client, synthetic_gpx()).json()["id"]
-    assert client.get(f"/api/p/robin/routes/{rid}").status_code == 404
-    assert client.get(f"/api/p/robin/routes/{rid}/gpx").status_code == 404
-    assert client.patch(f"/api/p/robin/routes/{rid}", json={"name": "x"}).status_code == 404
-    assert client.delete(f"/api/p/robin/routes/{rid}").status_code == 404
-    assert client.get("/api/p/robin/routes").json() == {"routes": []}
+    assert client.get(f"/api/p/alex/routes/{rid}").status_code == 404
+    assert client.get(f"/api/p/alex/routes/{rid}/gpx").status_code == 404
+    assert client.patch(f"/api/p/alex/routes/{rid}", json={"name": "x"}).status_code == 404
+    assert client.delete(f"/api/p/alex/routes/{rid}").status_code == 404
+    assert client.get("/api/p/alex/routes").json() == {"routes": []}
     assert client.get(f"/api/p/me/routes/{rid}").status_code == 200
 
 

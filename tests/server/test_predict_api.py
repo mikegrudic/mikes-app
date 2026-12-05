@@ -56,7 +56,7 @@ def seed_fit(root, pid, heldout_rms=3.5):
 @pytest.fixture
 def client(tmp_path):
     create_profile(tmp_path, "Me", pid="me")
-    create_profile(tmp_path, "Robin", pid="robin", units="metric")
+    create_profile(tmp_path, "Alex", pid="alex", units="metric")
     with TestClient(create_app(tmp_path)) as c:
         c.root = tmp_path
         yield c
@@ -104,7 +104,7 @@ def test_parse_preview_and_errors(client):
     assert [e["line"] for e in bad["errors"]] == [2, 3] and "watts" in bad["errors"][1]["message"]
     ride = client.post("/api/p/me/workouts/parse", json={"sport": "ride", "text": "10min @ 50% -> 70%\n"}).json()
     assert ride["steps"][0]["target_str"] == "50% → 70%: 125 W → 175 W" and ride["intensity"]["label"] == "Power (W)"
-    km = client.post("/api/p/robin/workouts/parse", json={"sport": "run", "text": "1km easy\n"}).json()
+    km = client.post("/api/p/alex/workouts/parse", json={"sport": "run", "text": "1km easy\n"}).json()
     assert km["steps"][0]["target_str"] == "easy: 6:13 /km" and km["totals"]["distance_str"] == "1.00 km"
 
 
@@ -141,7 +141,7 @@ def test_settings(client):
     assert r["steps"][0]["target_str"] == "easy: 9:30 /mi"
     bad = client.put("/api/p/me/predict/settings", json={"easy_pace": "fast"})
     assert bad.status_code == 400 and "m:ss" in bad.json()["error"]
-    assert client.get("/api/p/robin/predict/settings").json()["easy_pace"] == "6:13"
+    assert client.get("/api/p/alex/predict/settings").json()["easy_pace"] == "6:13"
 
 
 # ---------------------------------------------------------------- prediction
