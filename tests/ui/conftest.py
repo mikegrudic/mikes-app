@@ -26,6 +26,11 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture
 def app_url(tmp_path):
     """Base URL of a server started for this test on its own data root (profile ``me``)."""
+    yield from serve(tmp_path)
+
+
+def serve(tmp_path, env=None):
+    """Start the server on a free port with data in ``tmp_path/data``; yield its URL, then stop it."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -34,6 +39,7 @@ def app_url(tmp_path):
         [sys.executable, "-c", "from mikes_app.cli import main; main()", *argv],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=env,
     )
     url = f"http://127.0.0.1:{port}"
     try:

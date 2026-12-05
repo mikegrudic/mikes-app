@@ -2,7 +2,6 @@
 
 - ``raw/<aid>_ACTIVITY.fit``  the files as Garmin exports them; the only thing here that is not regenerable.
 - ``annotations.json``        {aid: {"exclude": bool, "reason": str, "surface": "road" | "trail"}}, set by hand.
-- ``garmin.json``             {"use_default_key": bool}
 
 Derived and deletable, under ``profiles/<pid>/cache/``: ``sessions/<aid>_ACTIVITY.npz`` (decoded records, see
 ``hrmodel.sessions.decode_cached``) and ``activities.json`` (one summary row per raw file, valid while the file's
@@ -387,49 +386,72 @@ def annotate(root: Path, pid: str, aid: str, exclude=_UNSET, reason=_UNSET, surf
 # --- Garmin settings ----------------------------------------------------------------------------------------
 
 
+GARMIN_KEY_PAGE = "https://connect.garmin.com/app/settings/personalApiToken"
+# Where Garmin's own client library looks for a key, in its order: the environment, then the file.
+LOCAL_KEY_ENV = "GARMIN_PERSONAL_API_KEY"
+LOCAL_KEY_FILE = "~/.config/garmin/connect-personal-api-key"
+NO_KEY = "This profile has no Garmin key. Add one with Garmin > Sync…"
+
+
 def secrets_dir(root: Path, pid: str) -> Path:
     return profile_dir(root, pid) / "secrets"
 
 
-def garmin_settings(root: Path, pid: str) -> dict:
-    """{"has_key", "use_default_key"}; never the key itself."""
-    try:
-        s = read_json(activities_dir(root, pid) / "garmin.json")
-    except NotFound:
-        s = {}
-    return {
-        "has_key": (secrets_dir(root, pid) / "garmin_api_key").is_file(),
-        "use_default_key": bool(s.get("use_default_key")),
-    }
+def garmin_key_path(root: Path, pid: str) -> Path:
+    return secrets_dir(root, pid) / "garmin_api_key"
 
 
-def set_garmin_key(root: Path, pid: str, key: str | None) -> dict:
+def garmin_token_cache(root: Path, pid: str) -> Path:
+    """Where the bearer token exchanged for the profile's key is cached."""
+    return secrets_dir(root, pid) / "garmin_bearer_token.json"
+
+
+def has_garmin_key(root: Path, pid: str) -> bool:
+    return garmin_key_path(root, pid).is_file()
+
+
+def local_garmin_key() -> dict | None:
+    """Where a key for Garmin's own client exists on this machine, {"source": "environment" | "file", "where"};
+    never the key."""
+    if os.environ.get(LOCAL_KEY_ENV, "").strip():
+        return {"source": "environment", "where": f"the {LOCAL_KEY_ENV} environment variable"}
+    p = Path(LOCAL_KEY_FILE).expanduser()
+    if p.is_file() and p.stat().st_size > 0:
+        return {"source": "file", "where": str(p)}
+    return None
+
+
+def set_garmin_key(root: Path, pid: str, key: str | None) -> None:
     """Store (or with None remove) the profile's Garmin Personal API key, readable by the owner only."""
-    p = secrets_dir(root, pid) / "garmin_api_key"
+    p = garmin_key_path(root, pid)
+    garmin_token_cache(root, pid).unlink(missing_ok=True)
     if key is None:
         p.unlink(missing_ok=True)
+        return
+    key = key.strip()
+    if not key or any(c.isspace() for c in key):
+        raise ValueError("The key must be one line with no spaces.")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.parent.chmod(0o700)
+    write_bytes(p, (key + "\n").encode())
+    p.chmod(0o600)
+
+
+def adopt_local_garmin_key(root: Path, pid: str, source: str) -> None:
+    """Copy the machine's own Garmin key (see ``local_garmin_key``) from ``source`` into the profile."""
+    found = local_garmin_key()
+    if found is None or found["source"] != source:
+        raise NotFound(f"no Garmin key in the {source} on this machine")
+    if source == "environment":
+        key = os.environ[LOCAL_KEY_ENV]
     else:
-        key = key.strip()
-        if not key or any(c.isspace() for c in key):
-            raise ValueError("the key must be one line with no spaces")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.parent.chmod(0o700)
-        write_bytes(p, (key + "\n").encode())
-        p.chmod(0o600)
-    return garmin_settings(root, pid)
+        key = Path(LOCAL_KEY_FILE).expanduser().read_text(encoding="utf-8")
+    set_garmin_key(root, pid, key)
 
 
-def set_garmin_default(root: Path, pid: str, use_default_key: bool) -> dict:
-    write_json(activities_dir(root, pid) / "garmin.json", {"use_default_key": bool(use_default_key)})
-    return garmin_settings(root, pid)
-
-
-def garmin_key(root: Path, pid: str) -> str | None:
-    """The stored key; None means use the client library's own key discovery. ValueError when the profile has
-    neither."""
-    p = secrets_dir(root, pid) / "garmin_api_key"
-    if p.is_file():
-        return p.read_text().strip()
-    if garmin_settings(root, pid)["use_default_key"]:
-        return None
-    raise ValueError("This profile has no Garmin key. Set one under Sync Garmin… first.")
+def garmin_key(root: Path, pid: str) -> str:
+    """The profile's key; ValueError (``NO_KEY``) when it has none."""
+    p = garmin_key_path(root, pid)
+    if not p.is_file():
+        raise ValueError(NO_KEY)
+    return p.read_text().strip()

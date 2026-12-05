@@ -55,8 +55,12 @@ This opens the app at `http://127.0.0.1:8765`. Data lives in `~/mikes-app-data/`
 Bring in activities by any of:
 
 - **Model > Import FIT…** in the app.
-- **Model > Sync Garmin…**, using a key from Garmin Connect's Personal API settings. The key is stored in the
-  profile's `secrets/` folder and is never sent back to the browser.
+- **Garmin > Sync…** (or **Sync Garmin…** on the Model tab), which downloads new runs and virtual rides with
+  Garmin Connect's Personal API (`pip install -e ".[garmin]"`). The first time, it asks for a key, created under
+  Garmin Connect > Settings > [Personal API token](https://connect.garmin.com/app/settings/personalApiToken); if
+  this computer already has one for Garmin's own client (`GARMIN_PERSONAL_API_KEY` or
+  `~/.config/garmin/connect-personal-api-key`), one click copies it. The same dialog replaces or removes the key.
+  The key is stored in the profile's `secrets/` folder and is never sent back to the browser.
 - A folder of FIT files, and optionally existing grade tables:
 
   ```

@@ -276,13 +276,12 @@ def test_upload_annotate_series_endpoints(client, root):
 
 
 def test_garmin_key_is_never_returned(client, root):
-    assert client.get("/api/p/me/garmin").json() == {"has_key": False, "use_default_key": False}
+    assert client.get("/api/p/me/garmin").json()["has_key"] is False
     r = client.put("/api/p/me/garmin/key", json={"key": "sekrit-123"})
-    assert r.json() == {"has_key": True, "use_default_key": False} and "sekrit" not in r.text
+    assert r.json()["has_key"] is True and "sekrit" not in r.text
     p = root / "profiles/me/secrets/garmin_api_key"
     assert p.read_text().strip() == "sekrit-123" and p.stat().st_mode & 0o077 == 0
     assert "sekrit" not in client.get("/api/p/me/garmin").text
-    assert client.put("/api/p/me/garmin", json={"use_default_key": True}).json()["use_default_key"]
     assert client.delete("/api/p/me/garmin/key").json()["has_key"] is False and not p.exists()
 
 

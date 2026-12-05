@@ -1,9 +1,11 @@
 """Activity library: list, upload, annotate, one activity's records; the profile's Garmin key."""
 
+import importlib.util
 from datetime import datetime
+from typing import Literal
 
 import numpy as np
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from mikes_app.server import fmt
@@ -25,8 +27,8 @@ class GarminKey(BaseModel):
     key: str
 
 
-class GarminSettings(BaseModel):
-    use_default_key: bool
+class LocalKey(BaseModel):
+    source: Literal["environment", "file"]
 
 
 def _units(request: Request, pid: str) -> str:
@@ -136,21 +138,57 @@ def series(pid: str, aid: str, request: Request):
 # --- Garmin key: written, never read back ------------------------------------------------------------------
 
 
+def client_installed() -> bool:
+    return importlib.util.find_spec("garmin_personal_api") is not None
+
+
+NO_CLIENT = "Garmin sync needs Garmin's client library: pip install 'mikes-app[garmin]', then restart the app."
+
+
+def sync_blocker(root, pid: str) -> str | None:
+    """Why a Garmin sync of this profile could only fail, or None."""
+    if not client_installed():
+        return NO_CLIENT
+    return None if A.has_garmin_key(root, pid) else A.NO_KEY
+
+
+def garmin_out(request: Request, pid: str) -> dict:
+    """The sync dialog's state: whether a key is stored and where this machine's own key is, never a key.
+    ``unavailable`` says why syncing cannot work here at all."""
+    root = request.app.state.root
+    get_profile(root, pid)
+    return {
+        "has_key": A.has_garmin_key(root, pid),
+        "local_key": A.local_garmin_key() if request.app.state.local_mode else None,
+        "unavailable": None if client_installed() else NO_CLIENT,
+        "key_page": A.GARMIN_KEY_PAGE,
+    }
+
+
 @router.get("/api/p/{pid}/garmin")
 def garmin(pid: str, request: Request):
-    return A.garmin_settings(request.app.state.root, pid)
+    return garmin_out(request, pid)
 
 
 @router.put("/api/p/{pid}/garmin/key")
 def set_key(pid: str, body: GarminKey, request: Request):
-    return A.set_garmin_key(request.app.state.root, pid, body.key)
+    get_profile(request.app.state.root, pid)
+    A.set_garmin_key(request.app.state.root, pid, body.key)
+    return garmin_out(request, pid)
 
 
 @router.delete("/api/p/{pid}/garmin/key")
 def delete_key(pid: str, request: Request):
-    return A.set_garmin_key(request.app.state.root, pid, None)
+    get_profile(request.app.state.root, pid)
+    A.set_garmin_key(request.app.state.root, pid, None)
+    return garmin_out(request, pid)
 
 
-@router.put("/api/p/{pid}/garmin")
-def set_garmin(pid: str, body: GarminSettings, request: Request):
-    return A.set_garmin_default(request.app.state.root, pid, body.use_default_key)
+@router.post("/api/p/{pid}/garmin/key/local")
+def adopt_local_key(pid: str, body: LocalKey, request: Request):
+    """Copy this machine's own Garmin key into the profile; only for a server running on the user's machine."""
+    if not request.app.state.local_mode:
+        raise HTTPException(403, "Only a local server can use this machine's Garmin key.")
+    get_profile(request.app.state.root, pid)
+    A.adopt_local_garmin_key(request.app.state.root, pid, body.source)
+    return garmin_out(request, pid)

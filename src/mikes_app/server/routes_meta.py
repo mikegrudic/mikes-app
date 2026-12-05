@@ -83,7 +83,11 @@ def profile_out(p: dict) -> dict:
 @router.get("/api/meta")
 def meta(request: Request):
     profiles = list_profiles(request.app.state.root)
-    return {"version": version("mikes-app"), "local_mode": True, "profiles": [profile_out(p) for p in profiles]}
+    return {
+        "version": version("mikes-app"),
+        "local_mode": request.app.state.local_mode,
+        "profiles": [profile_out(p) for p in profiles],
+    }
 
 
 @router.post("/api/profiles")

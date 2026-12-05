@@ -1,0 +1,136 @@
+"""The Garmin sync dialog from the Garmin menu and the Model tab. The server runs with home in a temp folder holding
+a fake key file and Garmin's address pointing nowhere; the sync job itself is answered by the browser, so no job
+runs and nothing reaches Garmin."""
+
+import json
+import os
+import re
+
+import pytest
+from conftest import serve
+from playwright.sync_api import expect
+
+from mikes_app.store import activities as A
+
+KEY = "fake-key-ui-1111"
+KEY2 = "fake-key-ui-2222"
+LOCAL = "fake-local-key-ui-3333"
+SUMMARY = "Downloaded 1 run; 4 already in the library."
+JOB = {"id": "jfake", "kind": "garmin_sync", "created": "2026-12-05T10:00:00+00:00", "started": None, "finished": None,
+       "error": None, "n_events": 0, "progress": {"fraction": None, "message": None}}  # fmt: skip
+
+
+@pytest.fixture
+def app_url(tmp_path):
+    home = tmp_path / "home"
+    (home / ".config/garmin").mkdir(parents=True)
+    (home / ".config/garmin/connect-personal-api-key").write_text(LOCAL + "\n")
+    env = {k: v for k, v in os.environ.items() if k != A.LOCAL_KEY_ENV}
+    env.update(HOME=str(home), GARMIN_PERSONAL_API_BASE_URL="http://127.0.0.1:9")
+    yield from serve(tmp_path, env)
+
+
+@pytest.fixture
+def garmin(app, tmp_path):
+    """The page with the sync job answered here: ``app.started`` lists the jobs asked for. Every API response the
+    page sees is kept in ``app.seen``."""
+    started, seen, polls = [], [], []
+
+    def jobs(route):
+        req = route.request
+        path = req.url.split("/api/p/me/jobs", 1)[1]
+        if req.method == "POST":
+            body = json.loads(req.post_data)
+            if body["kind"] != "garmin_sync":
+                return route.continue_()
+            started.append(body)
+            return route.fulfill(status=202, json={**JOB, "status": "queued"})
+        if path.startswith("?active") and started:
+            polls.append(1)  # running on the first poll after the start, then gone: finished
+            live = [{**JOB, "status": "running", "progress": {"fraction": 0.5, "message": "Runs: 3 found, 1 new"}}]
+            return route.fulfill(json={"jobs": live if len(polls) == 1 else []})
+        if path == "/jfake":
+            return route.fulfill(json={**JOB, "status": "done"})
+        if path == "/jfake/result":
+            return route.fulfill(json={"summary": SUMMARY, "n_new": 1, "refit": None, "forecasts": []})
+        if path.startswith("/jfake/events"):
+            return route.fulfill(json={"events": [], "next": 0, "status": "done"})
+        route.continue_()
+
+    app.route(re.compile(r".*/api/p/me/jobs.*"), jobs)
+    app.on("response", lambda r: seen.append(r.text()) if "/api/" in r.url and r.status != 204 else None)
+    app.started, app.seen, app.data = started, seen, tmp_path / "data"
+    return app
+
+
+def open_from_menu(page):
+    page.locator("#menubar").get_by_text("Garmin", exact=True).click()
+    page.get_by_text("Sync…").click()
+    return page.locator(".dialog")
+
+
+def open_from_model(page):
+    page.get_by_role("tab", name="Model", exact=True).click()
+    page.get_by_role("button", name="Sync Garmin…").click()
+    return page.locator(".dialog")
+
+
+def no_key_anywhere(page, *keys):
+    page.wait_for_timeout(200)
+    assert page.seen and not any(k in text for text in page.seen for k in keys)
+
+
+def test_menu_asks_for_a_key_before_any_sync(garmin):
+    dlg = open_from_menu(garmin)
+    expect(dlg).to_contain_text("This profile has no Garmin key yet")
+    expect(dlg.get_by_role("link", name="Garmin Connect > Settings > Personal API token")).to_have_attribute(
+        "href", A.GARMIN_KEY_PAGE
+    )
+    expect(dlg).to_contain_text(".config/garmin/connect-personal-api-key")
+    dlg.get_by_role("button", name="Save and sync").click()
+    expect(dlg.locator(".error-text")).to_have_text("Paste a key first.")
+    assert garmin.started == []
+    dlg.get_by_role("button", name="Cancel").click()
+    expect(dlg).to_have_count(0)
+    assert garmin.started == [] and not A.has_garmin_key(garmin.data, "me")
+
+    dlg = open_from_menu(garmin)
+    dlg.get_by_label("Personal API key").fill(KEY)
+    dlg.get_by_role("button", name="Save and sync").click()
+    box = garmin.locator(".dialog .message-text", has_text=SUMMARY)
+    expect(box).to_be_visible()  # the summary once the job has finished
+    expect(garmin.locator("#status-msg")).to_have_text(SUMMARY)
+    assert len(garmin.started) == 1 and A.garmin_key(garmin.data, "me") == KEY
+    no_key_anywhere(garmin, KEY)
+
+
+def test_use_this_computers_key(garmin):
+    dlg = open_from_menu(garmin)
+    dlg.get_by_role("button", name="Use this computer’s key").click()
+    expect(garmin.locator(".dialog .message-text", has_text=SUMMARY)).to_be_visible()
+    assert len(garmin.started) == 1 and A.garmin_key(garmin.data, "me") == LOCAL
+    no_key_anywhere(garmin, LOCAL)
+
+
+def test_model_tab_replaces_and_removes_the_stored_key(garmin):
+    A.set_garmin_key(garmin.data, "me", KEY)
+    dlg = open_from_model(garmin)
+    expect(dlg).to_contain_text("This profile has a Garmin key stored")
+    expect(dlg.get_by_role("button", name="Use this computer’s key")).to_have_count(0)
+    dlg.get_by_label("Personal API key").fill(KEY2)
+    dlg.get_by_role("button", name="Sync", exact=True).click()
+    expect(garmin.locator(".dialog .message-text", has_text=SUMMARY)).to_be_visible()
+    assert len(garmin.started) == 1 and A.garmin_key(garmin.data, "me") == KEY2
+    garmin.locator(".dialog").get_by_role("button", name="OK").click()
+
+    dlg = open_from_model(garmin)
+    dlg.get_by_role("button", name="Remove key").click()
+    garmin.locator(".dialog", has_text="Remove the Garmin key").get_by_role("button", name="Remove").click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    assert not A.has_garmin_key(garmin.data, "me") and len(garmin.started) == 1
+
+    dlg = open_from_model(garmin)
+    expect(dlg).to_contain_text("This profile has no Garmin key yet")
+    dlg.get_by_role("button", name="Cancel").click()
+    assert len(garmin.started) == 1
+    no_key_anywhere(garmin, KEY, KEY2)

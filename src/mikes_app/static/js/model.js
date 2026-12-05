@@ -4,6 +4,7 @@
 
 import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
 import { chart, VGA } from './chart.js';
+import { garminSync } from './garmin.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
@@ -700,27 +701,8 @@ export async function mount(el, ctx) {
   const refreshPerfLater = () => { perfFor = null; };
 
   async function garminDialog() {
-    const g = await ctx.api.get(ctx.p('/garmin'));
-    const keyIn = h('input', { type: 'password', class: 'wide', autocomplete: 'off', placeholder: g.has_key ? 'stored (hidden); type to replace' : 'paste the Personal API key' });
-    const id = `m-gdef-${uid}`;
-    const def = h('input', { type: 'checkbox', id, checked: g.use_default_key });
-    const v = await dialog({
-      title: 'Sync Garmin',
-      width: 420,
-      body: h('div', {},
-        h('p', {}, 'Downloads new runs and virtual rides with Garmin Connect’s Personal API.'),
-        h('div', { class: 'field-row-stacked' }, h('label', {}, `Personal API key for this profile (${g.has_key ? 'one is stored' : 'none stored'})`), keyIn),
-        h('div', { class: 'field-row' }, def, h('label', { for: id }, 'Without a stored key, let the Garmin library find one itself'))),
-      buttons: [{ label: 'Sync', value: 'sync', default: true }, { label: 'Save', value: 'save' }, { label: 'Cancel', value: false }],
-    }).result;
-    if (!v) return;
-    if (keyIn.value.trim()) await ctx.api.put(ctx.p('/garmin/key'), { key: keyIn.value.trim() });
-    if (def.checked !== g.use_default_key) await ctx.api.put(ctx.p('/garmin'), { use_default_key: def.checked });
-    keyIn.value = '';
-    if (v === 'sync') {
-      const job = await ctx.jobs.start('garmin_sync', {});
-      followJob(job);
-    }
+    const job = await garminSync(ctx);
+    if (job) followJob(job);
   }
 
   ctx.bus.on('job-finished', async (job) => {

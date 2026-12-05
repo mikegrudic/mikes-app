@@ -54,6 +54,7 @@ def create_app(data_root=None) -> FastAPI:
     app = FastAPI(title="Mike's App", lifespan=lifespan, default_response_class=NumpyJSONResponse)
     app.state.root = root
     app.state.runner = runner
+    app.state.local_mode = True  # the server runs on its user's own machine
 
     @app.exception_handler(StarletteHTTPException)
     def http_error(request, exc):

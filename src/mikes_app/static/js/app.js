@@ -1,10 +1,11 @@
 // Application shell: profile choice, menu bar, top-level tabs, status bar with the running job.
 
 import { api } from './api.js';
-import { h, clear, load, save, tabs, menuBar, messageBox, confirmBox, promptBox, dialog } from './ui.js';
+import { h, clear, load, save, tabs, menuBar, messageBox, promptBox, dialog } from './ui.js';
 import * as routes from './routes.js';
 import * as model from './model.js';
 import * as predict from './predict.js';
+import * as garmin from './garmin.js';
 
 const PANELS = [
   { id: 'routes', label: 'Routes', mod: routes },
@@ -81,6 +82,7 @@ async function main() {
   });
 
   ctx.jobs = jobController(ctx, document.getElementById('status-job'));
+  bus.on('job-finished', (job) => garmin.finished(ctx, job));
 
   // Panels mount the first time they are shown.
   const mounted = new Set();
@@ -105,7 +107,7 @@ async function main() {
 
   menuBar(document.getElementById('menubar'), [
     { label: 'File', items: [{ label: 'Import GPX…', onClick: () => { top.select('routes'); bus.emit('import-gpx'); } }] },
-    { label: 'Garmin', items: [{ label: 'Sync…', onClick: () => garminSync(ctx) }] },
+    { label: 'Garmin', items: [{ label: 'Sync…', onClick: () => garmin.garminSync(ctx) }] },
     {
       label: 'View',
       items: () => [
@@ -202,11 +204,6 @@ async function settingsDialog(ctx, profileName) {
       }
     },
   }).result;
-}
-
-async function garminSync(ctx) {
-  if (!(await confirmBox('Download new activities from Garmin Connect?', { title: 'Garmin sync' }))) return;
-  await ctx.jobs.start('garmin_sync', {});
 }
 
 function about(meta) {
