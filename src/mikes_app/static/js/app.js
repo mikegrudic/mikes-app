@@ -8,8 +8,8 @@ import * as predict from './predict.js';
 import * as garmin from './garmin.js';
 
 const PANELS = [
-  { id: 'routes', label: 'Routes', mod: routes },
-  { id: 'model', label: 'Model', mod: model },
+  { id: 'routes', label: 'Routes and Planning', mod: routes },
+  { id: 'model', label: 'Data and Modeling', mod: model },
   { id: 'predict', label: 'Predict', mod: predict },
 ];
 

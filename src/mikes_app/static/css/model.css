@@ -94,7 +94,7 @@ th.m-sortable { cursor: pointer; user-select: none; }
 .m-status { padding: 0 4px; border: 1px solid #000; }
 .m-status.in-sample { background: #fff; }
 .m-status.out-of-sample { background: #ffffe1; }
-.m-sessnums fieldset, .m-sessbad fieldset { margin: 0; }
+.m-sessstats fieldset, .m-sessnums fieldset, .m-sessbad fieldset { margin: 0; }
 /* stretches flagged as bad data: in the side column, and marked where a fit no longer matches them */
 .m-badlist { width: 100%; border-collapse: collapse; }
 .m-badlist td { vertical-align: top; padding: 1px 0; }
@@ -105,7 +105,7 @@ th.m-sortable { cursor: pointer; user-select: none; }
 .m-badnote, .m-differs { color: #800000; }
 tr.highlighted .m-differs { color: #fff; }
 .m-dlgtext { margin: 0 0 8px; max-width: 340px; }
-.m-sessnums .m-kv th { white-space: normal; padding-right: 6px; } /* long labels wrap; the values keep their line */
+.m-sessstats .m-kv th, .m-sessnums .m-kv th { white-space: normal; padding-right: 6px; } /* long labels wrap; the values keep their line */
 .m-inputs { display: contents; }
 /* The HR strip takes what the others leave; theirs are fixed at a legible plot height (heading 14 px, top padding
    8 px, a bare time axis 5 px, or 42 px for the bottom one, which labels it). */

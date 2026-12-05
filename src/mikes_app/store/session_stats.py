@@ -1,0 +1,143 @@
+"""Basic statistics of one activity (distance, times, pace and GAP, climb, heart rate, power, cadence), computed on
+the session as the Sessions view loads it: without the stretches flagged as bad data or detected (``A.detect``).
+
+Moving time is the recording's time without pauses: hrmodel's loading takes a step of more than ``S.GAP_S`` between
+records as a pause, and a removed stretch the same way. Each record's value holds until the next record, so every
+average is a time-average over the moving time, and distance and climb count only the steps inside it.
+"""
+
+from pathlib import Path
+
+import numpy as np
+from hrmodel import sessions as S
+
+from mikes_app.store import activities as A
+from mikes_app.store import fits as F
+from mikes_app.store.efforts import Source
+
+GAIN_THRESHOLD_M = 2.0  # a climb or descent ends only when the altitude turns back this far, so noise can't add up
+
+
+def weights(s: S.Session) -> np.ndarray:
+    """Seconds each record's value holds: the step to the next record, 0 before a pause or removed stretch and at
+    the end. They sum to the moving time."""
+    return np.r_[s.dt[1:], 0.0] if len(s.dt) else np.zeros(0)
+
+
+def time_mean(x: np.ndarray, w: np.ndarray, where: np.ndarray | None = None) -> float | None:
+    """Time-average of x with weights w over the records with a finite x (and ``where``), or None."""
+    ok = np.isfinite(x) & (w > 0) & (True if where is None else where)
+    return float(np.sum(x[ok] * w[ok]) / np.sum(w[ok])) if ok.any() else None
+
+
+def climb(alt: np.ndarray, threshold: float = GAIN_THRESHOLD_M) -> tuple[float, float]:
+    """(gain, loss) of an altitude series, counting each swing between turning points that is at least
+    ``threshold``: wobbles smaller than that never add up."""
+    if len(alt) < 2:
+        return 0.0, 0.0
+    ext = cand = float(alt[0])  # the last turning point, and the extreme of the swing since
+    d, gain, loss = 0, 0.0, 0.0
+    for x in alt[1:].tolist():
+        if d == 0:
+            if abs(x - ext) >= threshold:
+                d, cand = (1 if x > ext else -1), x
+        elif d * (x - cand) > 0:
+            cand = x
+        elif d * (cand - x) >= threshold:
+            if d > 0:
+                gain += cand - ext
+            else:
+                loss += ext - cand
+            ext, d, cand = cand, -d, x
+    if d > 0:
+        gain += cand - ext
+    elif d < 0:
+        loss += ext - cand
+    return gain, loss
+
+
+def joined(x: np.ndarray, reset: np.ndarray) -> np.ndarray:
+    """A cumulative series (distance, altitude) with its steps across pauses and removed stretches taken out."""
+    step = np.diff(x, prepend=x[:1])
+    step[reset] = 0.0
+    return x[0] + np.cumsum(step) if len(x) else x
+
+
+def _column(cols: dict, k: str, n: int) -> np.ndarray | None:
+    v = cols.get(k)
+    return None if v is None or not np.isfinite(v[:n]).any() else np.asarray(v[:n], float)
+
+
+def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
+    """The numbers (SI units, None where the recording lacks them) of one activity, with GAP under the fit ``fid``
+    when it is a run fit with a grade factor and the activity is a run. A run under a run fit is loaded with the
+    fit's grade window and speed source, as the session plots are; otherwise with the profile's settings."""
+    row = A.get_activity(root, pid, aid)
+    meta = F.read_meta(root, pid, fid)
+    sport = row["sport"]
+    params = meta["params"] if meta["sport"] == sport == "run" else None
+    full = A.load_session(root, pid, aid, *((F.grade_window(params), F.run_speed(params)) if params else ()))
+    spans = A.all_spans(A.bad_spans(root, pid).get(aid, []), A.detect(full))
+    s = A.drop_bad(full, spans)
+    idx = np.searchsorted(full.t, s.t)  # the records kept, in the decoded file's order
+    _, cols = S.decode_cached(A.raw_path(root, pid, aid), A.session_cache(root, pid))
+    n = len(full.t)
+    w = weights(s)
+    moving = float(np.sum(w))
+    end = float(full.t[-1]) if n else 0.0
+    out = {
+        "sport": sport,
+        "surface": row.get("surface"),
+        "moving_s": moving,
+        "elapsed_s": end,
+        "excluded_s": float(sum(max(0.0, min(b, end) - max(a, 0.0)) for a, b in spans)),
+        "hr_avg": time_mean(s.hr, w),
+        "hr_max": float(np.nanmax(s.hr)) if np.isfinite(s.hr).any() else None,
+        "distance_m": None,
+        "speed": None,
+        "gain_m": None,
+        "loss_m": None,
+        "cadence": None,
+        "gap_speed": None,
+        "gap_fit": None,
+        "gap_missing": None,
+    }
+    dist = _column(cols, "distance", n)
+    if dist is not None and np.nanmax(dist) > 0:
+        d = joined(np.maximum.accumulate(np.nan_to_num(dist))[idx], s.reset)
+        out["distance_m"] = float(d[-1] - d[0]) if len(d) else 0.0
+        out["speed"] = out["distance_m"] / moving if moving > 0 else None
+    if sport == "run":
+        alt = _column(cols, "enhanced_altitude", n)
+        if alt is not None:  # filled across missing records as the grade is (``S.load_run``)
+            ok = np.isfinite(alt)
+            alt = np.interp(np.arange(n), np.flatnonzero(ok), alt[ok])
+            out["gain_m"], out["loss_m"] = climb(joined(alt[idx], s.reset))
+        cad = _column(cols, "cadence", n)
+        if cad is not None:  # the FIT file's running cadence is per foot
+            frac = _column(cols, "fractional_cadence", n)
+            spm = 2 * (np.nan_to_num(cad) + (0.0 if frac is None else np.nan_to_num(frac)))[idx]
+            out["cadence"] = time_mean(spm, w, spm > 0)
+        out.update(_gap(root, pid, fid, meta, s, w))
+    else:
+        p, cad = s.channels["w"], s.channels["cad"]
+        out["power_avg"] = time_mean(p, w)
+        out["power_max"] = float(np.max(p)) if len(p) else None
+        out["work_kj"] = float(np.sum(p * w)) / 1000
+        out["cadence"] = time_mean(cad, w, cad > 0)
+    return out
+
+
+def _gap(root, pid, fid, meta, s, w) -> dict:
+    """Average grade-adjusted speed under the fit, by Best efforts' effort (``Source.effort``); or why there is
+    none."""
+    if meta["sport"] != "run":
+        return {"gap_missing": "the selected fit is for rides"}
+    try:
+        src = Source(root, pid, fid)
+    except ValueError as e:  # a model without a grade factor
+        return {"gap_missing": str(e)}
+    return {
+        "gap_speed": time_mean(src.effort(s), w),
+        "gap_fit": {"id": fid, "name": meta.get("name") or fid, "created": meta.get("created")},
+    }

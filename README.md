@@ -16,7 +16,9 @@ The compute runs in a Python process on your own machine; the browser tab is its
   measured value after each. A fit records the stretches it left out; a session whose flags have changed since is
   marked "flags differ" until you refit. Samples no person produces (a heart rate outside 30–250 bpm; on a run, a
   speed over 12.5 m/s or a grade steeper than 100 %) are found automatically and left out the same way, with 5 s
-  either side; they are hatched in maroon and listed as automatic, with the value that gave them away.
+  either side; they are hatched in maroon and listed as automatic, with the value that gave them away. Beside the
+  plots, above the fit's errors, the session's own numbers (distance, moving and elapsed time, pace and GAP under
+  the selected fit, gain and loss, heart rate, cadence; for rides power and work) leave the flagged stretches out.
   **Best efforts** draws the best sustained effort against duration, from 5 s to hours: for rides the power curve, with
   a constant-work reference curve and work against duration; for runs the best grade-adjusted pace, under the selected
   fit's grade factor (past the grades the fit covers, Strava's curve scaled to meet it, as for a published curve) and

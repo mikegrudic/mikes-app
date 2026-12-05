@@ -313,7 +313,7 @@ export async function mount(el, ctx) {
     }
   }
 
-  const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', {}, h('th', {}, r.label), h('td', {}, r.value)))));
+  const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', { title: r.tip }, h('th', {}, r.label), h('td', {}, r.value)))));
   const simpleTable = (cols, rows, cls = '') => h('div', { class: 'sunken-panel m-tbl ' + cls },
     h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))),
       h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null }, r[c.key] ?? '')))))));
@@ -370,6 +370,7 @@ export async function mount(el, ctx) {
 
   // ---- Sessions: performance table and one session's plot ----
   const sessHead = h('div', { class: 'm-sesshead' });
+  const sessStats = h('div', { class: 'm-sessstats' });
   const sessNums = h('div', { class: 'm-sessnums' });
   const sessBad = h('div', { class: 'm-sessbad' });
   // Each plot is a strip: a heading line with its keys, then the chart; only the bottom chart labels the time axis.
@@ -386,7 +387,7 @@ export async function mount(el, ctx) {
   const sideHandle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', onclick: () => { st.sessSide = !sideOpen(); keep(); foldSide(); } });
   const sideOpen = () => st.sessSide !== false;
   const sessPane = h('div', { class: 'm-session' },
-    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessNums, sessBad));
+    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessStats, sessNums, sessBad));
   function foldSide() {
     sessPane.classList.toggle('m-side-folded', !sideOpen());
     sideHandle.textContent = sideOpen() ? '▶' : '◀';
@@ -411,11 +412,32 @@ export async function mount(el, ctx) {
     }
     drawPerf();
     const f = fits.find((x) => x.id === fitId);
+    // the activity's statistics show even when the selected fit is of the other sport and cannot plot it
+    let stats = null;
+    if (selectedAid && f) stats = drawStats(selectedAid, fitId);
+    else clear(sessStats);
     if (selectedAid && f && f.sport === selectedSport) await drawSession(selectedAid, fitId);
     else {
-      clear(sessHead, h('p', { class: 'muted' }, 'Select a session in either table to plot it under this fit.'));
+      clear(sessHead, h('p', { class: 'muted' }, selectedAid && f ? `Not plotted: the selected fit is for ${f.sport}s.`
+        : 'Select a session in either table to plot it under this fit.'));
+      clear(sessNums);
       clear(sessBad);
     }
+    await stats;
+  }
+
+  let statsToken = 0;
+  async function drawStats(aid, fid) {
+    const token = ++statsToken;
+    let s;
+    try {
+      s = await ctx.api.get(ctx.p(`/fits/${fid}/sessions/${aid}/stats`), { quiet: true });
+    } catch (e) {
+      if (token === statsToken) clear(sessStats, h('p', { class: 'error-text' }, e.message));
+      return;
+    }
+    if (token !== statsToken) return;
+    clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), s.note ? h('p', { class: 'm-note' }, s.note) : null));
   }
 
   function drawPerf() {

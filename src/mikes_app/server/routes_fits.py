@@ -6,17 +6,27 @@ from datetime import datetime
 import numpy as np
 from fastapi import APIRouter, Request
 from hrmodel.fit import Fit
+from hrmodel.sessions import GAP_S
 from pydantic import BaseModel
 
 from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
-from mikes_app.server.routes_activities import activity_out, bad_out, bad_str, date_str, forecast_out, speed_disp
+from mikes_app.server.routes_activities import (
+    activity_out,
+    bad_out,
+    bad_str,
+    date_str,
+    forecast_out,
+    hr_str,
+    speed_disp,
+)
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
 from mikes_app.store import fits as F
+from mikes_app.store import session_stats as SS
 from mikes_app.store.fs import read_json, write_json
 from mikes_app.store.profiles import get_profile, get_settings
 
@@ -613,6 +623,79 @@ def session(pid: str, fid: str, aid: str, request: Request):
     ]  # fmt: skip
     out["numbers"] = numbers
     return NumpyJSONResponse(out)
+
+
+def pair(a: str, b: str) -> str:
+    """``148 / 171 bpm`` from ``148 bpm`` and ``171 bpm``: the unit once."""
+    if a == fmt.MISSING or b == fmt.MISSING or " " not in a:
+        return f"{a} / {b}"
+    return f"{a.rsplit(' ', 1)[0]} / {b}"
+
+
+def watts(v) -> str:
+    return num(v, ".0f", "W")
+
+
+def stats_rows(st: dict, units: str) -> list[dict]:
+    """The activity box of the Sessions view: label, value and tooltip of each row."""
+    moving = (f"Recording time without pauses (a gap of more than {GAP_S:.0f} s between records, as the model "
+              "takes one) and without the stretches flagged as bad data or found automatically.")  # fmt: skip
+    rows = []
+    if st["sport"] == "run" or st["distance_m"] is not None:
+        rows.append({"label": "Distance", "value": fmt.distance(st["distance_m"], units),
+                     "tip": "Recorded distance over the moving time."})  # fmt: skip
+    rows += [
+        {"label": "Moving time", "value": fmt.duration(st["moving_s"]), "tip": moving},
+        {"label": "Elapsed time", "value": fmt.duration(st["elapsed_s"]),
+         "tip": "Clock time from the first record to the last, pauses and flagged stretches included."},
+    ]  # fmt: skip
+    if st["sport"] == "run":
+        speed, gap = st["speed"], st["gap_speed"]
+        if st["gap_fit"]:
+            g = st["gap_fit"]
+            gap_tip = ("Time-average over the moving time of speed × the grade factor, as Best efforts computes it.\n"
+                       f"Grade factor of the fit “{g['name']}” ({date_str(g['created'])}).")  # fmt: skip
+        else:
+            gap_tip = f"No grade-adjusted pace: {st['gap_missing']}."
+        rows += [
+            {"label": "Avg pace", "value": fmt.pace(1 / speed if speed else None, units),
+             "tip": "Distance ÷ moving time."},
+            {"label": "Avg GAP", "value": fmt.pace(1 / gap if gap else None, units), "tip": gap_tip},
+            {"label": "Gain / loss",
+             "value": pair(fmt.elevation(st["gain_m"], units), fmt.elevation(st["loss_m"], units)),
+             "tip": "From the recorded altitude the grade is computed from, over the moving time. A climb or descent "
+                    f"counts once the altitude turns back by {SS.GAIN_THRESHOLD_M:g} m, so smaller wobbles (altimeter "
+                    "noise) do not add up."},
+        ]  # fmt: skip
+    else:
+        rows += [
+            {"label": "Power avg / max", "value": pair(watts(st["power_avg"]), watts(st["power_max"])),
+             "tip": "Time-average over the moving time, zeros included; the highest record."},
+            {"label": "Work", "value": num(st["work_kj"], ",.0f", "kJ"), "tip": "Power × time over the moving time."},
+        ]  # fmt: skip
+        if st["speed"] is not None:
+            sp, unit = speed_disp(st["speed"], units)
+            rows.append({"label": "Avg speed", "value": num(float(sp), ".1f", unit), "tip": "Distance ÷ moving time."})
+    rows.append({"label": "HR avg / max", "value": pair(hr_str(st["hr_avg"]), hr_str(st["hr_max"])),
+                 "tip": "Time-average over the moving time; the highest record."})  # fmt: skip
+    if st["cadence"] is not None or st["sport"] == "ride":
+        unit = "spm" if st["sport"] == "run" else "rpm"
+        rows.append({"label": "Avg cadence", "value": num(st["cadence"], ".0f", unit),
+                     "tip": "Time-average over the moving time while above zero"
+                     + (" (steps per minute, both feet)." if unit == "spm" else ".")})  # fmt: skip
+    if st["sport"] == "run":
+        rows.append({"label": "Surface", "value": st["surface"] or fmt.MISSING,
+                     "tip": "From the watch's activity type, unless set by hand in the library."})  # fmt: skip
+    return rows
+
+
+@router.get("/api/p/{pid}/fits/{fid}/sessions/{aid}/stats")
+def session_stats(pid: str, fid: str, aid: str, request: Request):
+    """Basic statistics of one activity, of either sport, as the Sessions view loads it (see
+    ``mikes_app.store.session_stats``); GAP under the fit when it is a run fit with a grade factor."""
+    st = SS.session_stats(_root(request), pid, fid, A.check_aid(aid))
+    note = f"Excludes {fmt.duration(st['excluded_s'])} flagged as bad data." if st["excluded_s"] > 0 else None
+    return NumpyJSONResponse({"id": aid, "values": st, "rows": stats_rows(st, _units(request, pid)), "note": note})
 
 
 @router.get("/api/p/{pid}/fits/{fid}/calibration")
