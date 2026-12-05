@@ -2,9 +2,11 @@
 
 import importlib.util
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import expect
 
 TESTS = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("activity_fixtures", TESTS / "server" / "test_activities_api.py")
@@ -58,11 +60,12 @@ def test_table_lists_activities_and_exclusion_sticks(model):
     model.locator(".dialog input[type=text]").fill("strap slipped")
     model.get_by_role("button", name="OK").click()
     model.locator(".m-left tr.m-excluded").wait_for()
-    assert "strap slipped" in model.locator(".m-left tr.m-excluded").inner_text()
+    reason = model.locator(".m-left tr.m-excluded td").last  # the mark; the reason is its tooltip
+    assert reason.inner_text() == "×" and "strap slipped" in reason.get_attribute("title")
     model.reload()
     model.get_by_role("tab", name="Model", exact=True).click()
     model.locator(".m-left tr.m-excluded").wait_for()
-    assert "strap slipped" in model.locator(".m-left tr.m-excluded").inner_text()
+    assert "strap slipped" in model.locator(".m-left tr.m-excluded td").last.get_attribute("title")
 
 
 def test_each_result_view_draws(model):
@@ -105,3 +108,56 @@ def test_starting_a_fit_shows_the_job(model):
     assert "fit" in status.inner_text()
     status.wait_for(state="hidden", timeout=120_000)
     model.wait_for_function("document.querySelectorAll('.m-fitsel option').length === 2", timeout=20_000)
+
+
+def height(page, sel):
+    return page.locator(sel).bounding_box()["height"]
+
+
+def test_charts_fill_the_height(model):
+    model.set_viewport_size({"width": 1400, "height": 900})
+    model.get_by_role("tab", name="Trends").click()
+    model.locator(".m-base canvas").first.wait_for()
+    model.wait_for_function("document.querySelector('.m-base').getBoundingClientRect().height >= 360")
+    assert model.locator(".m-base").bounding_box()["y"] + height(model, ".m-base") <= 900
+    model.get_by_role("tab", name="Sessions").click()
+    rows(model, ".m-perf").first.click()
+    model.locator(".m-hr canvas").first.wait_for()
+    assert height(model, ".m-hr") >= 0.4 * 900
+    assert height(model, ".m-perf .table-scroll") < height(model, ".m-hr") / 2  # a short, scrolling table
+    last = model.locator(".m-sessplots .m-plot").last.bounding_box()
+    assert last["y"] + last["height"] <= 900  # nothing cut off at the bottom
+    assert model.locator(".m-left").bounding_box()["width"] < 0.3 * 1400
+
+
+def test_tab_takes_a_tap_on_its_edge(browser, app_url, tmp_path):
+    seed(tmp_path / "data")
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    page = ctx.new_page()
+    page.goto(app_url)
+    page.wait_for_selector("#route-list")
+
+    def tap_edge(li):
+        li.scroll_into_view_if_needed()
+        box = li.bounding_box()
+        page.touchscreen.tap(box["x"] + 3, box["y"] + box["height"] - 3)  # outside the label text
+        page.wait_for_function("li => li.getAttribute('aria-selected') === 'true'", arg=li.element_handle())
+
+    tap_edge(page.locator(".top-tabs > menu > li", has_text="Model"))
+    page.locator(".m-left tbody tr:not(.empty)").first.wait_for()
+    tap_edge(page.locator(".m-views > menu > li", has_text="Trends"))
+    page.locator(".m-base canvas").first.wait_for()
+    ctx.close()
+
+
+def test_importing_several_fit_files(model, tmp_path):
+    paths = []
+    for k in (0, 1):
+        paths.append(tmp_path / f"{5000 + k}_ACTIVITY.fit")
+        paths[-1].write_bytes(fx.synth_run(k, fx.T0 + timedelta(days=40 + k)))
+    model.get_by_role("button", name="Import FIT…").click()
+    model.locator('.dialog input[type="file"]').set_input_files([str(p) for p in paths])
+    model.locator(".dialog").get_by_role("button", name="Import", exact=True).click()
+    model.locator(".dialog .message-text").filter(has_text="2 new activities.").wait_for()
+    model.locator(".dialog-buttons button").last.click()  # OK, or "Not now" to a refit
+    expect(rows(model)).to_have_count(8)

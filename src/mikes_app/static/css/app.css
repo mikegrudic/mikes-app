@@ -31,7 +31,9 @@ p { margin: 0 0 6px; }
 .title-bar { background: var(--navy); }
 .title-bar-text { display: flex; align-items: center; gap: 4px; }
 menu[role=tablist] > li { border-radius: 0; }
-menu[role=tablist] > li > a { margin: 3px 10px 4px; }
+/* padding, not margin, so the whole tab takes the click or tap, not just its label */
+menu[role=tablist] > li > a { margin: 0; padding: 3px 10px 4px; }
+menu[role=tablist] > li > a:focus { outline-offset: -3px; }
 
 a.button {
   display: inline-flex; align-items: center; justify-content: center;
@@ -197,7 +199,7 @@ body.phone button, body.phone a.button { min-height: 34px; }
 body.phone input[type=text], body.phone input[type=number], body.phone select { height: 32px; font-size: 16px; }
 body.phone .menu-title { min-height: 0; padding: 6px 10px; }
 body.phone .popup-menu li { padding: 10px 20px 10px 0; }
-body.phone menu[role=tablist] > li > a { margin: 7px 12px 8px; }
+body.phone menu[role=tablist] > li > a { padding: 7px 12px 8px; }
 body.phone table > tbody > tr > * { height: 32px; }
 body.phone .job-stop { height: 30px; min-height: 0; }
 body.phone .title-bar-controls button { min-height: 0; width: 24px; height: 22px; }

@@ -1,39 +1,48 @@
-/* Model tab: library on the left, fit form and results on the right. */
+/* Model tab: fit form, result picker and activity library in a narrow left column; the results fill the rest. */
 
-.model { height: 100%; display: grid; grid-template-columns: minmax(380px, 36%) minmax(0, 1fr); gap: 6px; }
-.m-left, .m-right { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.model { height: 100%; display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 6px; }
+.m-left { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .m-grow { flex: 1; }
-.m-table { flex: 1; min-height: 0; display: flex; }
+.m-table { flex: 1; min-height: 120px; display: flex; }
 .m-table .table-scroll td { white-space: nowrap; }
-.m-libfoot { color: var(--shadow); padding: 0 2px; }
-.m-checked { color: var(--navy); margin-right: 4px; }
+.m-libfoot { display: flex; gap: 8px; padding: 0 2px; }
+.m-libfoot .m-count { color: var(--shadow); }
+.m-checked { color: var(--navy); }
 .m-cb { display: inline-block; }
 .m-cb input[type=checkbox] + label { padding-left: 14px; min-height: 13px; }
 tr.m-excluded td { color: var(--shadow); }
 tr.m-excluded.highlighted td { color: #fff; }
 
-.m-form { flex: none; margin: 0; padding: 4px 8px 6px; }
-.m-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+.m-form, .m-result { flex: none; min-width: 0; margin: 0; padding: 0 6px 5px; }
+.m-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; margin-top: 3px; }
 .m-row button { min-width: 64px; }
-.m-opts { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
-.m-check { display: inline-flex; align-items: center; margin-right: 6px; }
-.m-num { width: 60px; }
-.m-date { width: 120px; }
-.m-jobline { color: var(--navy); margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.m-fitsel { flex: 1; min-width: 0; max-width: 560px; }
+.m-lab { flex: none; width: 44px; }
+.m-wide, .m-fitsel { flex: 1; min-width: 0; }
+.m-check { display: inline-flex; align-items: center; margin-right: 4px; }
+.m-num { width: 52px; }
+.m-date { width: 118px; }
+.m-jobline { color: var(--navy); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.m-jobline:empty { display: none; }
 
-.m-views { flex: 1; min-height: 0; }
-.m-views .tab-panel { overflow: auto; padding: 2px 4px 6px; }
-.m-views h4 { margin: 8px 0 3px; font-size: 11px; }
+/* results: each view is a column whose charts share the height left over by its fixed parts */
+.m-views { min-height: 0; min-width: 0; }
+.m-views .tab-panel { overflow: auto; padding: 2px 4px 4px; display: flex; flex-direction: column; }
+.m-views .tab-panel > * { flex: none; }
+.m-views h4 { margin: 6px 0 3px; font-size: 11px; }
 .m-empty { padding: 12px 4px; }
-.m-note { color: var(--shadow); margin-top: 4px; }
+.m-note { color: var(--shadow); margin: 2px 0 0; }
 .m-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .m-kv th { white-space: nowrap; vertical-align: top; }
 .m-kv td { word-break: break-word; }
 .m-tbl { overflow: auto; max-height: 320px; }
 .m-tbl table { width: 100%; }
 .m-tbl td, .m-tbl th { white-space: nowrap; padding: 1px 6px; }
-.m-plot { position: relative; min-width: 0; margin-top: 2px; }
+.m-plot { position: relative; min-width: 0; margin-top: 2px; overflow: hidden; }
+.m-views .m-fill { flex: 1 1 0; min-height: 150px; }
+.m-views .m-minutes { height: 110px; }
+.m-views .m-roll { flex-grow: 1.3; }
+/* uPlot pads legend cells by 4 px, which 98.css's fixed 14 px row height cannot hold */
+.m-plot .u-legend .u-series > * { padding: 0 4px; }
 .m-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 2px 0 0 52px; }
 .m-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .m-swatch { display: inline-block; width: 18px; height: 9px; border: 1px solid transparent; }
@@ -43,33 +52,54 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-swatch.band68 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 50%) 0 0 / 2px 2px; }
 .m-swatch.band95 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 100%) 0 0 / 4px 4px; }
 
-/* Sessions: performance table above one session's plots */
-.m-perf { display: flex; flex-direction: column; height: 34%; min-height: 150px; }
-.m-perfhead { padding: 2px 0 3px; }
-.m-perf .table-scroll { flex: 1; }
+/* Sessions: a short scrolling error table above one session's plots, the HR plot the largest */
+.m-perf { display: flex; flex-direction: column; }
+.m-perfhead { padding: 0 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-perf .table-scroll { flex: none; height: 136px; } /* about eight rows */
 th.m-sortable { cursor: pointer; user-select: none; }
-.m-session { margin-top: 6px; }
-.m-sesshead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-height: 16px; }
-.m-statusline { flex-basis: 100%; color: var(--shadow); }
+.m-views .m-session {
+  flex: 1 1 0; min-height: 400px; margin-top: 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 250px; grid-template-rows: minmax(0, 1fr); gap: 8px;
+}
+.m-sessplots { min-height: 0; display: flex; flex-direction: column; }
+.m-sessside { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.m-sesshead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.m-statusline { flex-basis: 100%; margin: 0; color: var(--shadow); }
 .m-status { padding: 0 4px; border: 1px solid #000; }
 .m-status.in-sample { background: #fff; }
 .m-status.out-of-sample { background: #ffffe1; }
-.m-sessbody { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 8px; align-items: start; }
 .m-sessnums fieldset { margin: 0; }
-.m-inputs { display: flex; flex-direction: column; }
+.m-hr { flex: 6.4 1 0; min-height: 200px; }
+.m-res { flex: 1.2 1 0; min-height: 60px; }
+.m-inputs { flex: 2.6 1 0; min-height: 120px; display: flex; flex-direction: column; }
+.m-in { flex: 1.5 1 0; min-height: 60px; }
+.m-in + .m-in { flex: 1.1 1 0; }
+/* the x value in a legend is the shared time axis, labelled only on the bottom chart */
+.m-sessplots .u-legend .u-series:first-child { display: none; }
 
-/* phone: one column that scrolls */
+/* phone: one column that scrolls; charts get fixed heights */
 .model.phone, body.phone .model { display: flex; flex-direction: column; overflow-y: auto; }
-body.phone .m-left { flex: none; height: 60vh; min-height: 280px; }
-body.phone .m-right { flex: none; }
+body.phone .m-left { flex: none; }
+body.phone .m-table { flex: none; height: 50vh; min-height: 260px; }
 body.phone .m-views { flex: none; min-height: 80vh; }
 body.phone .m-views .tab-panel { overflow: visible; }
-body.phone .m-cols, body.phone .m-sessbody { grid-template-columns: minmax(0, 1fr); }
-body.phone .m-perf { height: 260px; }
-body.phone .m-fitsel { max-width: none; }
-/* the whole tab is the hit target, on one line, and the strip scrolls sideways if it must */
+body.phone .m-cols, body.phone .m-views .m-session { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+body.phone .m-views .m-session, body.phone .m-sessplots, body.phone .m-inputs,
+body.phone .m-views .m-plot { flex: none; min-height: 0; }
+body.phone .m-views .m-fill, body.phone .m-hr { height: 240px; }
+body.phone .m-res { height: 100px; }
+body.phone .m-in { height: 110px; }
+body.phone .m-in + .m-in { height: 80px; }
+body.phone .m-perf .table-scroll { height: 260px; }
+body.phone .m-sessside { order: -1; }
+/* the sub-tabs stay on one line and the strip scrolls sideways if it must */
 .m-views > menu[role=tablist] { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
 .m-views > menu[role=tablist] > li { flex: none; }
-.m-views > menu[role=tablist] > li > a { display: block; white-space: nowrap; }
-body.phone .m-left .table-scroll table { min-width: 640px; }
-body.phone .m-perf .table-scroll table { min-width: 560px; }
+.m-views > menu[role=tablist] > li > a { white-space: nowrap; }
+body.phone .m-perf .table-scroll table { min-width: 600px; }
+/* the phone's larger font: wider fixed columns (renderTable sets their widths inline), sideways scroll if needed */
+body.phone .m-table .table-scroll table { min-width: 410px; }
+body.phone .m-table th:nth-child(1) { width: 30px !important; }
+body.phone .m-table th:nth-child(3) { width: 90px !important; }
+body.phone .m-table th:nth-child(4), body.phone .m-table th:nth-child(5) { width: 66px !important; }
+body.phone .m-table th:nth-child(6) { width: 22px !important; }

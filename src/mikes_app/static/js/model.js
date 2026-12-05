@@ -1,4 +1,5 @@
-// Model tab: the activity library on the left; the fit form and the results of a stored fit on the right.
+// Model tab: the fit form, the result picker and the activity library in a narrow left column; the results of a
+// stored fit fill the rest.
 // Every number and string shown comes from the server; this module only lays out and draws.
 
 import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
@@ -58,13 +59,13 @@ export async function mount(el, ctx) {
     return c;
   };
 
-  // ---- left: activity library --------------------------------------------------------------------------
+  // ---- activity library --------------------------------------------------------------------------------
   const sportSel = select('sport', SPORTS, { onchange: () => { checked.clear(); refreshActivities(); syncForm(); pickFitForSport(st.sport); } });
   const countEl = h('span', { class: 'm-count' });
   const tableBox = h('div', { class: 'm-table' });
   const checkedNote = h('span', { class: 'm-checked' });
   const libBar = h('div', { class: 'toolbar' },
-    h('label', {}, 'Show '), sportSel,
+    sportSel,
     check('showExcluded', 'Excluded', { onchange: () => renderActivities() }),
     h('span', { class: 'm-grow' }),
     button('Import FIT…', () => importDialog()),
@@ -74,9 +75,8 @@ export async function mount(el, ctx) {
     button('Include', () => annotate(selectedAid, { exclude: false })),
     button('Surface…', (ev) => surfaceMenu(ev)),
     h('span', { class: 'm-grow' }),
-    checkedNote,
     button('Clear ticks', () => { checked.clear(); renderActivities(); }));
-  const left = h('div', { class: 'm-left' }, libBar, tableBox, h('div', { class: 'm-libfoot' }, countEl), rowBar);
+  const libFoot = h('div', { class: 'm-libfoot' }, countEl, checkedNote);
 
   async function refreshActivities() {
     const r = await ctx.api.get(ctx.p(`/activities?sport=${st.sport}`));
@@ -93,15 +93,16 @@ export async function mount(el, ctx) {
       cb.addEventListener('change', () => { cb.checked ? checked.add(a.id) : checked.delete(a.id); noteChecked(); });
       return h('span', { class: 'm-cb', onclick: (ev) => ev.stopPropagation() }, cb, h('label', { for: id }, ''));
     };
+    // Flags and exclusion reasons are long: a one-character mark here, the text in its tooltip.
+    const mark = (a) => (a.exclude ? '×' : a.flags_str ? '!' : '');
+    const why = (a) => (a.exclude ? `Excluded: ${a.reason || 'yes'}` : '') + (a.flags_str ? `${a.exclude ? '\n' : ''}Left out by the selection rules: ${a.flags_str}` : '');
     const cols = [
       { key: 'cb', title: '', width: '22px', render: box },
-      { key: 'date_str', title: 'Date', width: '108px' },
-      { key: 'type_str', title: 'Type', width: '84px' },
-      { key: 'distance_str', title: 'Distance', align: 'right', width: '64px' },
-      { key: 'duration_str', title: 'Time', align: 'right', width: '58px' },
-      { key: 'avg_hr_str', title: 'Avg HR', align: 'right', width: '56px' },
-      { key: 'flags_str', title: 'Flags', tip: (a) => a.flags_str },
-      { key: 'reason', title: 'Excluded', render: (a) => (a.exclude ? a.reason || 'yes' : ''), tip: (a) => a.reason || '' },
+      { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}` },
+      { key: 'type_str', title: 'Type', width: '64px' },
+      { key: 'duration_str', title: 'Time', align: 'right', width: '52px' },
+      { key: 'avg_hr_str', title: 'HR', align: 'right', width: '52px' },
+      { key: 'mark', title: '!', width: '16px', render: mark, tip: why },
     ];
     const t = renderTable(cols, rows, {
       selected: selectedAid,
@@ -142,28 +143,30 @@ export async function mount(el, ctx) {
     ]);
   }
 
-  // ---- right: fit form -----------------------------------------------------------------------------------
-  const modelSel = h('select', { name: 'model' });
+  // ---- fit form ------------------------------------------------------------------------------------------
+  const modelSel = h('select', { name: 'model', class: 'm-wide' });
   modelSel.addEventListener('change', () => { st.model = modelSel.value; keep(); });
   const daysIn = input('days', { type: 'number', min: 1, step: 'any', class: 'm-num', placeholder: '91' });
   const untilIn = input('until', { type: 'date', class: 'm-date' });
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
   const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
-  const runOpts = h('span', { class: 'm-opts' }, h('label', {}, 'Surface '), surfaceSel);
-  const rideOpts = h('span', { class: 'm-opts' }, h('label', {}, 'Cadence term '), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
+  const lab = (text) => h('label', { class: 'm-lab' }, text);
+  const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel);
+  const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
-  const jobLine = h('span', { class: 'm-jobline' });
+  const jobLine = h('div', { class: 'm-jobline' });
   const fitBtn = button('Fit', () => startFit('fit'), { class: 'default' });
   const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
   const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
-    h('div', { class: 'm-row' }, h('label', {}, 'Model '), modelSel, runOpts, rideOpts),
-    h('div', { class: 'm-row' }, h('label', {}, 'Window '), windowSel, daysIn, daysLabel, h('label', {}, ' through '), untilIn),
-    h('div', { class: 'm-row' },
-      check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage'),
-      h('label', {}, 'Bootstrap '), bootIn),
-    h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, ' every '), stepIn, h('label', {}, 'days'), jobLine));
+    h('div', { class: 'm-row' }, lab('Model'), modelSel),
+    runOpts, rideOpts,
+    h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
+    h('div', { class: 'm-row' }, lab('Through'), untilIn, h('label', {}, 'Bootstrap'), bootIn),
+    h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage')),
+    h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, 'every'), stepIn, h('label', {}, 'days')),
+    jobLine);
 
   function syncForm() {
     runOpts.hidden = st.sport !== 'run';
@@ -208,12 +211,17 @@ export async function mount(el, ctx) {
     });
   }
 
-  // ---- right: results ------------------------------------------------------------------------------------
+  // ---- results -------------------------------------------------------------------------------------------
   const fitSel = h('select', { class: 'm-fitsel', 'aria-label': 'Result' });
   fitSel.addEventListener('change', () => showFit(fitSel.value));
+  const pickFit = (id) => {
+    fitSel.value = id || '';
+    fitSel.title = fitSel.selectedOptions[0]?.textContent || ''; // the options are wider than the column
+  };
   const currentBtn = button('Set as current', () => setCurrent());
   const deleteBtn = button('Delete', () => deleteFit());
-  const resultBar = h('div', { class: 'toolbar' }, h('label', {}, 'Result '), fitSel, currentBtn, deleteBtn);
+  const resultBox = h('fieldset', { class: 'm-result' }, h('legend', {}, 'Result'),
+    h('div', { class: 'm-row' }, fitSel), h('div', { class: 'm-row' }, currentBtn, deleteBtn));
   const views = tabs([
     { id: 'params', label: 'Parameters' },
     { id: 'sessions', label: 'Sessions' },
@@ -221,8 +229,8 @@ export async function mount(el, ctx) {
     { id: 'curve', label: 'Grade curve' },
     { id: 'calib', label: 'Calibration' },
   ], { cls: 'm-views', onChange: (id) => { if (!ready) return; st.view = id; keep(); renderView(); } });
-  const right = h('div', { class: 'm-right' }, form, resultBar, views.el);
-  clear(el, left, right);
+  const left = h('div', { class: 'm-left' }, form, resultBox, libBar, tableBox, libFoot, rowBar);
+  clear(el, left, views.el);
 
   async function refreshFits(selectId) {
     const r = await ctx.api.get(ctx.p('/fits'));
@@ -233,7 +241,7 @@ export async function mount(el, ctx) {
     clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id },
       `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})`))
       : h('option', { value: '' }, 'No fits yet: press Fit'));
-    fitSel.value = fitId || '';
+    pickFit(fitId);
     currentBtn.disabled = deleteBtn.disabled = !fitId;
     renderView();
   }
@@ -247,7 +255,7 @@ export async function mount(el, ctx) {
 
   function showFit(id) {
     fitId = id;
-    fitSel.value = id;
+    pickFit(id);
     renderView();
   }
 
@@ -314,7 +322,7 @@ export async function mount(el, ctx) {
   async function renderParams(panel, token) {
     const s = await ctx.api.get(ctx.p(`/fits/${fitId}`));
     if (token !== viewToken) return;
-    const resp = plotBox('m-resp');
+    const resp = plotBox('m-resp m-fill');
     clear(panel,
       h('div', { class: 'm-cols' },
         h('div', {}, h('h4', {}, 'Fit'), kv(s.info)),
@@ -334,7 +342,7 @@ export async function mount(el, ctx) {
     if (s.response) {
       const r = s.response;
       const b = banded(r.x, r.mid, r, VGA.navy, 'Steady HR');
-      draw('resp', resp, { ...b, height: 200, x: { label: r.x_label }, y: { label: 'bpm' } });
+      draw('resp', resp, { ...b, x: { label: r.x_label }, y: { label: 'bpm' } });
     }
   }
 
@@ -345,8 +353,8 @@ export async function mount(el, ctx) {
   const resBox = plotBox('m-res');
   const inBox = h('div', { class: 'm-inputs' });
   const perfBox = h('div', { class: 'm-perf' });
-  const sessPane = h('div', { class: 'm-session' }, sessHead, h('div', { class: 'm-sessbody' },
-    h('div', { class: 'm-sessplots' }, hrBox, resBox, inBox), sessNums));
+  const sessPane = h('div', { class: 'm-session' },
+    h('div', { class: 'm-sessplots' }, hrBox, resBox, inBox), h('div', { class: 'm-sessside' }, sessHead, sessNums));
   let perfRows = [];
   let perfFor = null;
 
@@ -412,7 +420,7 @@ export async function mount(el, ctx) {
       const fid = current[selectedSport] || fits.find((x) => x.sport === selectedSport)?.id;
       if (fid) {
         fitId = fid;
-        fitSel.value = fid;
+        pickFit(fid);
       }
     }
     if (views.current() !== 'sessions') views.select('sessions');
@@ -431,19 +439,20 @@ export async function mount(el, ctx) {
       return;
     }
     if (token !== sessToken) return;
-    clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('div', { class: 'm-statusline' }, s.status_str));
+    clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('p', { class: 'm-statusline' }, s.status_str));
     clear(sessNums, h('fieldset', {}, h('legend', {}, 'This session'), kv(s.numbers)));
     const series = [{ label: 'Measured', color: VGA.black }, { label: s.status === 'in-sample' ? 'Model (in-sample)' : 'Model (out-of-sample)', color: VGA.navy, width: 2 }];
     const data = [s.t_min, s.hr, s.model];
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
     if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
-    draw('hr', hrBox, { series, data, height: ctx.phone ? 200 : 230, group: SESSION_GROUP, legend: true, x: { label: 'minutes' }, y: { label: 'HR, bpm' } });
+    // one shared time axis: only the bottom chart is labelled
+    draw('hr', hrBox, { series, data, group: SESSION_GROUP, legend: true, y: { label: 'HR, bpm' } });
     const rs = [{ label: 'Model − measured', color: VGA.navy }];
     const rd = [s.t_min, s.residual];
     if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }
     rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2] });
     rd.push(s.t_min.map(() => 0));
-    draw('res', resBox, { series: rs, data: rd, height: 100, group: SESSION_GROUP, x: { label: 'minutes' }, y: { label: 'bpm' } });
+    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, y: { label: 'bpm' } });
     const want = s.inputs.filter((i) => i.key !== 'grade');
     const grade = s.inputs.find((i) => i.key === 'grade');
     clear(inBox);
@@ -451,12 +460,12 @@ export async function mount(el, ctx) {
     inBox.append(b1);
     draw('in1', b1, {
       series: want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1 })),
-      data: [s.t_min, ...want.map((i) => i.values)], height: 110, group: SESSION_GROUP, legend: true, x: { label: 'minutes' },
+      data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, legend: true, x: { label: grade ? '' : 'minutes' },
     });
     if (grade) {
       const b2 = plotBox('m-in');
       inBox.append(b2);
-      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive }], data: [s.t_min, grade.values], height: 80, group: SESSION_GROUP, x: { label: 'minutes' } });
+      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: { label: 'minutes' } });
     }
   }
 
@@ -478,7 +487,7 @@ export async function mount(el, ctx) {
       const lvl = h('select', {}, h('option', { value: '68' }, '68 % band'), h('option', { value: '95' }, '95 % band'), h('option', { value: 'both' }, 'Both bands'));
       lvl.value = st.level;
       lvl.addEventListener('change', () => { st.level = lvl.value; keep(); renderView(); });
-      const box = plotBox('m-roll');
+      const box = plotBox('m-roll m-fill');
       parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Rolling '), qSel, lvl,
         check('raw', 'Raw parameters', { onchange: () => renderView() })), box,
       legend([['window estimate', VGA.black], ['68 % band', VGA.navy, 'band68'], ['95 % band', VGA.navy, 'band95']]),
@@ -491,10 +500,10 @@ export async function mount(el, ctx) {
         const ch = banded(r.x, q.mid, b, VGA.navy, q.label);
         ch.series[0].label = q.label;
         ch.whiskers = [{ mid: 1 }];
-        setTimeout(() => draw('roll', box, { ...ch, height: 200, x: { time: true }, y: { label: q.unit || q.key } }));
+        setTimeout(() => draw('roll', box, { ...ch, x: { time: true }, y: { label: q.unit || q.key } }));
       }
     }
-    const bbox = plotBox('m-base');
+    const bbox = plotBox('m-base m-fill');
     parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Baselines and trend; bandwidth '), tauIn,
       h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); })),
     bbox, legend([['session baseline', VGA.black, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']]),
@@ -511,7 +520,7 @@ export async function mount(el, ctx) {
       data.push(...b.data.slice(1));
       for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1 });
     }
-    setTimeout(() => draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], height: 200, x: { time: true }, y: { label: 'bpm' } }));
+    setTimeout(() => draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], x: { time: true }, y: { label: 'bpm' } }));
   }
 
   // ---- Grade curve ----
@@ -522,7 +531,7 @@ export async function mount(el, ctx) {
       clear(panel, h('p', { class: 'm-empty' }, c.error));
       return;
     }
-    const fBox = plotBox('m-curve');
+    const fBox = plotBox('m-curve m-fill');
     const mBox = plotBox('m-minutes');
     const pub = c.published.map((p) => h('div', { class: 'm-row' }, `Published as “${p.name}”`,
       button('Set current road', () => setCurve('road', p.id), { disabled: c.current.road === p.id }),
@@ -538,14 +547,14 @@ export async function mount(el, ctx) {
     b.series.push({ label: 'Strava', color: VGA.gray, dash: [4, 3] }, { label: 'Garmin', color: VGA.teal, dash: [2, 2] }, { label: 'Minetti', color: VGA.olive, dash: [6, 2] });
     b.data.push(c.comparators.strava, c.comparators.garmin, c.comparators.minetti);
     setTimeout(() => {
-      draw('curve', fBox, { ...b, height: 240, x: { label: 'grade, %' }, y: { label: 'factor' } });
-      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], height: 110, x: { label: 'grade, %' }, y: { label: 'min' } });
+      draw('curve', fBox, { ...b, x: { label: 'grade, %' }, y: { label: 'factor' } });
+      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], x: { label: 'grade, %' }, y: { label: 'min' } });
     });
   }
 
   async function setCurve(surface, cid) {
     await ctx.api.put(ctx.p('/curves/current'), { [surface]: cid });
-    renderView();
+    ctx.bus.emit('curves-changed');
   }
 
   async function publishDialog(c) {
@@ -566,14 +575,14 @@ export async function mount(el, ctx) {
     if (v !== true) return;
     const r = await ctx.api.post(ctx.p(`/fits/${fitId}/publish`), { name: name.value, surface: surface.value || null, make_current: cur.checked });
     ctx.status(`Published “${r.curve.name}”`);
-    renderView();
+    ctx.bus.emit('curves-changed');
   }
 
   // ---- Calibration ----
   async function renderCalibration(panel, token) {
     const c = await ctx.api.get(ctx.p(`/fits/${fitId}/calibration?tau=${encodeURIComponent(st.tau)}`));
     if (token !== viewToken) return;
-    const zBox = plotBox('m-z');
+    const zBox = plotBox('m-z m-fill');
     const fc = c.forecasts;
     clear(panel,
       h('h4', {}, 'Baseline trend: one-step-ahead forecasts of each session'),
@@ -589,7 +598,7 @@ export async function mount(el, ctx) {
       const x = c.trend.x;
       setTimeout(() => draw('z', zBox, {
         series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2] }, { label: '−1', color: VGA.gray, dash: [2, 2] }],
-        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], height: 180, x: { time: true }, y: { label: 'z' },
+        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], x: { time: true }, y: { label: 'z' },
       }));
     }
   }
@@ -605,9 +614,12 @@ export async function mount(el, ctx) {
     if (v !== true || !file.files.length) return;
     const files = [...file.files];
     const out = { added: [], skipped: [], forecasts: [], refit: null };
-    for (const [i, f] of files.entries()) {
-      ctx.status(`Importing ${i + 1} of ${files.length}: ${f.name}`);
-      const r = await ctx.api.upload(ctx.p('/activities'), { files: f });
+    // several files per request, so the server decodes them in parallel; batches keep the progress line moving
+    const BATCH = 16;
+    for (let i = 0; i < files.length; i += BATCH) {
+      const batch = files.slice(i, i + BATCH);
+      ctx.status(`Importing ${i + 1}–${i + batch.length} of ${files.length}…`);
+      const r = await ctx.api.upload(ctx.p('/activities'), { files: batch });
       out.added.push(...r.added);
       out.skipped.push(...r.skipped);
       out.forecasts.push(...r.forecasts);
@@ -679,6 +691,7 @@ export async function mount(el, ctx) {
     }
   });
   ctx.bus.on('layout', () => renderView());
+  ctx.bus.on('curves-changed', () => views.current() === 'curve' && renderView());
 
   // ---- start -----------------------------------------------------------------------------------------
   syncForm();
