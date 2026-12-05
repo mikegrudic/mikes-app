@@ -236,7 +236,8 @@ class Plan:
     initial_gap_s_per_m: float
     final_gap_s_per_m: float
     fatigue_per_h: float  # effective, after converting split_pct
-    default_time_s: float  # GPX elapsed time, else twice world-record pace over the flat-equivalent distance
+    default_time_s: float  # the recording's elapsed time, else twice world-record pace over the flat-equivalent distance
+    timed: bool  # the track's timestamps are a plausible recording of someone covering it
     outside_support: float  # fraction of the distance at grades the curve has no data for
     technical_m: list  # (start_m, end_m, fraction) as applied along this direction of travel
     waypoint_marks: list  # (distance_m, name), sorted
@@ -557,11 +558,13 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
     factor, seg_factor = factors(raw)
     flat_m = _segment_effort(seg_factor, dist)
 
-    if np.nanmax(profile.time_s, initial=0.0) > 0:
-        default_time_s = float(np.nanmax(profile.time_s))
-    else:
-        flat_mi = flat_m * M_TO_MI
-        default_time_s = 2.0 * world_record_pace_min_per_mi(flat_mi) * flat_mi * 60.0
+    flat_mi = flat_m * M_TO_MI
+    record_s = world_record_pace_min_per_mi(flat_mi) * flat_mi * 60.0
+    elapsed_s = float(np.nanmax(profile.time_s, initial=0.0))
+    # Timestamps are a recording only if nobody could have run the route faster. Route builders stamp every point
+    # with the moment of export, which would otherwise read as a run lasting seconds.
+    timed = elapsed_s >= record_s
+    default_time_s = elapsed_s if timed else 2.0 * record_s
 
     kind, value = s.target if s.target is not None else ("time", default_time_s)
 
@@ -658,7 +661,8 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         waypoint_marks=wp_marks,
         splits=splits,
         steps=steps,
-        overlay=_overlay(profile, factor, edges),
+        overlay=_overlay(profile, factor, edges) if timed else None,
+        timed=timed,
     )
 
     if draws is not None:

@@ -26,6 +26,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.fit_course import course_fit
 from mikes_app.core.gpx import Track, read_gpx, write_gpx
 from mikes_app.server import fmt
+from mikes_app.server.display import thin, thin_index
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_curves import curve_out, support_str
 from mikes_app.store import curves as curve_store
@@ -369,6 +370,9 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
         else:
             parts = [(x, model)] + ([actual] if actual is not None else [])
             xs, ys = _join(parts + ([(x, band[0]), (x, band[1])] if band is not None else []))
+            idx = thin_index(len(xs))
+            if idx is not None:
+                xs, ys = np.asarray(xs)[idx], [np.asarray(v)[idx] for v in ys]
         series = [{"label": "Plan", "y": ys[0], "step": is_step}]
         if actual is not None or (is_step and actual_steps is not None):
             series.append({"label": "Actual (GPX)", "y": ys[1], "step": is_step})
@@ -437,6 +441,11 @@ def map_colour(c: Ctx, mode: str) -> dict | None:
             legend.append({"color": col, "label": mmss(v * 60.0 / c.unit_m, c.units)})
         return {"label": f"Planned pace (/{c.unit})", "scalar": pace, "stops": stops, "legend": legend}
     return None
+
+
+def _thin_colour(colour: dict | None) -> dict | None:
+    """The colouring's per-point values, thinned the same way as the track they colour."""
+    return colour and thin(colour, len(colour["scalar"]))
 
 
 def _interp_segment(dist, values, a, b):
@@ -570,12 +579,12 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "smoothing_str": f"{c.smoothing_m:g} m",
         "as_searched": as_searched_out(c),
         "searchable": c.searchable is not None and bool(c.route.get("metadata", {}).get("search")),
-        "has_times": bool(np.any(np.isfinite(prof.time_s))),
+        "has_times": p.timed,
         "targets": targets(c, body),
         "default_target": {"field": "time", "text": hms(p.default_time_s)},
         "metrics": metrics(c),
         "notes": notes(c, body),
-        "track": {
+        "track": thin({
             "lat": prof.lat,
             "lon": prof.lon,
             "dist_disp": c.x(prof.distance),
@@ -584,11 +593,11 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
             "ele_unit": c.ele_unit,
             "x_format": fmt.hint("num", c.unit, 2),
             "y_format": fmt.hint("num", c.ele_unit, 0),
-        },
+        }, len(prof.distance)),
         "technical_bands": [[a / c.unit_m, b / c.unit_m] for a, b, _ in p.technical_m],
         "strips": strips(c, body),
         "splits": splits(c),
-        "map_colour": map_colour(c, body.colour),
+        "map_colour": _thin_colour(map_colour(c, body.colour)),
         "segment": segment(c, *body.range) if body.range else None,
     })  # fmt: skip
 

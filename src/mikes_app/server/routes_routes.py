@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from mikes_app.core.pacing import UNIT_M
 from mikes_app.server import fmt
+from mikes_app.server.display import thin
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.store import routes as store
 from mikes_app.store.profiles import get_profile, get_settings
@@ -63,7 +64,7 @@ def display_track(track: dict, units: str) -> dict:
     """Adds dist_disp / ele_disp in the given units (mi and ft, or km and m) to the stored per-point arrays."""
     imperial = units == "imperial"
     unit = "mi" if imperial else "km"
-    return {
+    out = {
         **track,
         "dist_disp": track["dist_m"] / UNIT_M[unit],
         "ele_disp": track["ele_m"] / fmt.M_PER_FT if imperial else track["ele_m"],
@@ -72,6 +73,7 @@ def display_track(track: dict, units: str) -> dict:
         "x_format": fmt.hint("num", unit, 2),
         "y_format": fmt.hint("num", "ft" if imperial else "m", 0),
     }
+    return thin(out, len(track["dist_m"]))
 
 
 @router.get("/api/p/{pid}/routes/{rid}")
