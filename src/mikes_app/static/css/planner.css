@@ -55,6 +55,12 @@
 .plan-strips { display: flex; flex-direction: column; gap: 3px; }
 .plan-strip-plot { min-width: 0; height: 90px; }
 body.phone .plan-strip-plot { height: 72px; }
+/* the heart-rate strip's place when there is no forecast to draw */
+.plan-hr-msg {
+  display: flex; align-items: center; box-sizing: border-box; padding: 0 8px; background: #fff;
+  box-shadow: inset -1px -1px var(--hi), inset 1px 1px var(--shadow), inset -2px -2px var(--face), inset 2px 2px #0a0a0a;
+}
+.plan-hr-note { padding: 1px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plan-splits { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .plan-splits-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
 .plan-splits-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

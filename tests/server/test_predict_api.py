@@ -208,3 +208,42 @@ def test_predict_route_uses_the_saved_plan(client):
         and p["steps"][0]["target_str"].endswith("/mi")
     )
     assert p["intensity"]["label"] == "Pace (/mi)"
+
+
+def test_plan_hr_strip_is_the_route_forecast(client):
+    seed_fit(client.root, "me")
+    rid = route_store.add_route(client.root, "me", (DATA / "Escarpment_Race.gpx").read_bytes())["id"]
+    settings = {"target": {"field": "time", "text": "5:30:00"}, "fatigue_pct": 4, "reverse": True}
+    assert client.put(f"/api/p/me/routes/{rid}/plan/settings", json=settings).status_code == 200
+    p = client.post("/api/p/me/predict", json={"source": {"kind": "route", "rid": rid}}).json()
+    s = client.post(f"/api/p/me/routes/{rid}/plan/hr", json=settings).json()
+    assert s["ok"] and s["levels"] == p["levels"] == [68, 95]
+    c = p["chart"]
+    assert s["t"] == c["t"] and s["median"] == c["median"] and s["bands"] == c["bands"]  # the same numbers exactly
+    plan = client.post(f"/api/p/me/routes/{rid}/plan", json=settings).json()
+    x = np.array(s["x"])
+    assert x[0] == 0 and x[-1] == pytest.approx(plan["strips"][0]["x"][-1]) and np.all(np.diff(x) >= 0)
+    assert s["x_format"] == plan["strips"][0]["x_format"] and s["y_format"]["unit"] == "bpm"
+    assert (
+        s["notes"][0] == f"Baseline {p['baseline']['str']}, the Predict tab's default: the {p['baseline']['detail']}."
+    )
+    assert s["notes"][-1] == p["excluded"]
+    faster = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={**settings, "target": None}).json()
+    assert faster["t"][-1] < s["t"][-1] and faster["median"] != s["median"]
+
+
+def test_plan_hr_without_a_usable_fit(client, monkeypatch):
+    rid = route_store.add_route(client.root, "me", (DATA / "Escarpment_Race.gpx").read_bytes())["id"]
+    r = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={})
+    assert r.status_code == 200 and r.json() == {"ok": False, "message": no_fit_message()}
+    seed_fit(client.root, "me")
+    monkeypatch.setattr(RunGapModel, "version", RUN.version + 1)
+    m = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={}).json()
+    assert not m["ok"] and "cannot forecast" in m["message"] and f"v{RUN.version}" in m["message"]
+    assert m["message"].endswith("Fit the model again on the Model tab.")
+    bad = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={"target": {"field": "time", "text": "x"}})
+    assert bad.status_code == 400  # a plan error is an error, as for the plan itself
+
+
+def no_fit_message():
+    return "There is no run fit yet. Fit the model on the Model tab first."

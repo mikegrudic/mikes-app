@@ -15,7 +15,9 @@ The compute runs in a Python process on your own machine; the browser tab is its
 
 Under the map, **Plots** and **Splits** are tabs. Each plot has a checkbox that shows or hides it and a button that
 fills the screen with it; for a route recorded with times, **Actual (GPX times)** draws the recorded pace over the
-plan's and adds the recorded times and GAP to the splits. The split table sorts by any column and saves as CSV. The
+plan's and adds the recorded times and GAP to the splits. **Heart rate** (off until ticked, and computed only while
+shown) is the Predict tab's forecast for the plan on screen, with its defaults: the current run fit and the trend
+baseline for today. The split table sorts by any column and saves as CSV. The
 thin bars under and beside the map fold the lower half and the side panel away, leaving the map.
 
 **Profile → Settings…** holds the profile's smoothing lengths: the route elevation smoothing (planner and route

@@ -17,7 +17,10 @@ const STRIPS = [
   { key: 'elapsed', label: 'Elapsed' },
   { key: 'vspeed', label: 'Vert. speed' },
   { key: 'gap', label: 'GAP' },
+  { key: 'hr', label: 'Heart rate' }, // fetched on its own, only while shown
 ];
+// Settings that change only the display, not the plan, so not the heart-rate forecast either.
+const DISPLAY_ONLY = ['colour', 'overlay', 'step_averages'];
 
 const KINDS = { builtin: 'Built-in', imported: 'Imported', fitted: 'Fitted' };
 const SURFACES = ['road', 'trail'];
@@ -50,6 +53,8 @@ export function mount(el, ctx) {
   let curves = [];
   let shownStrips = load('plan-strips', { pace: true, elapsed: true });
   const charts = [];
+  // Heart-rate strip: the forecast for plan `key`, null until it arrives; seq drops superseded answers.
+  const hr = { key: null, res: null, seq: 0, el: null, chart: null };
 
   // ---- controls ----
   const error = h('div', { class: 'error-text plan-error' });
@@ -520,6 +525,8 @@ export function mount(el, ctx) {
 
   function renderStrips(res) {
     while (charts.length) charts.pop().destroy();
+    hr.chart?.destroy();
+    hr.chart = hr.el = null;
     const nodes = [];
     for (const s of res.strips) {
       if (!shownStrips[s.key]) continue;
@@ -543,10 +550,69 @@ export function mount(el, ctx) {
       nodes.push(strip);
       charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, series, bands, x: { format: s.x_format }, y, data } });
     }
+    if (shownStrips.hr) nodes.push((hr.el = h('div', { class: 'strip', 'data-strip': 'hr' })));
     clear(stripsEl, nodes);
     if (!ctx.slots.strips.contains(stripsEl)) ctx.slots.strips.append(stripsEl);
     // uPlot measures its container, so build the charts once they are in the document.
     for (let i = 0; i < charts.length; i++) charts[i] = chart(charts[i].plot, charts[i].opts);
+    if (hr.el) {
+      const key = hrKey(res);
+      if (key !== hr.key) requestHr(key, res.settings);
+      drawHr();
+    }
+  }
+
+  function hrKey(res) {
+    const s = { ...res.settings };
+    for (const k of DISPLAY_ONLY) delete s[k];
+    return JSON.stringify([rid, res.smoothing_m, s]);
+  }
+
+  async function requestHr(key, body) {
+    const my = ++hr.seq;
+    hr.key = key;
+    hr.res = null;
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p(`/routes/${rid}/plan/hr`), body, { quiet: true });
+    } catch (e) {
+      r = { ok: false, message: e.message };
+      if (my === hr.seq) hr.key = null; // ask again next time
+    }
+    if (my !== hr.seq) return;
+    hr.res = r;
+    if (hr.el) drawHr();
+  }
+
+  // The forecast as a strip with its bands, or one line saying why there is none (or that it is on its way).
+  function drawHr() {
+    hr.chart?.destroy();
+    hr.chart = null;
+    const r = hr.res;
+    const plot = h('div', { class: 'plan-strip-plot' });
+    const keys = [];
+    const tip = r?.ok ? r.notes.join('\n') : null;
+    if (r?.ok) {
+      keys.push(h('span', { class: 'plan-key' }, h('i', { style: { background: VGA.navy } }), 'median'));
+      for (const lv of r.levels) keys.push(h('span', { class: 'plan-key band' }, h('i', { class: `stipple-${lv}` }), `${lv} %`));
+    } else {
+      plot.classList.add('plan-hr-msg');
+      plot.textContent = r ? r.message : 'Forecasting heart rate…';
+    }
+    clear(hr.el,
+      h('div', { class: 'strip-head', title: tip }, h('span', {}, r?.label || 'Heart rate (bpm)', fullscreenButton(hr.el)), h('span', { class: 'plan-keys' }, keys)),
+      plot,
+      r?.ok ? h('div', { class: 'plan-hr-note muted', title: tip }, r.notes.join(' ')) : null);
+    if (!r?.ok) return;
+    const series = [{ label: 'Median', color: VGA.navy }];
+    const data = [r.x, r.median];
+    const bands = [];
+    for (const lv of r.levels) {
+      series.push({ label: `${lv} % low`, line: false, spanGaps: true }, { label: `${lv} % high`, line: false, spanGaps: true });
+      data.push(r.bands[lv][0], r.bands[lv][1]);
+      bands.push({ lower: data.length - 2, upper: data.length - 1, level: lv, color: VGA.navy, of: 1 });
+    }
+    hr.chart = chart(plot, { group: ctx.chartGroup, zoom: true, series, bands, x: { format: r.x_format }, y: { format: r.y_format }, data });
   }
 
   // A header click sorts by that column: ascending, then descending, then back to the order along the route.
@@ -613,6 +679,8 @@ export function mount(el, ctx) {
   function clearOutputs() {
     last = null;
     while (charts.length) charts.pop().destroy();
+    hr.chart?.destroy();
+    hr.chart = hr.el = null;
     metricsEl.remove();
     stripsEl.remove();
     splitsEl.remove();
@@ -648,6 +716,14 @@ export function mount(el, ctx) {
   });
   ctx.bus.on('settings-changed', () => {
     if (rid && last) run();
+  });
+  ctx.bus.on('job-finished', (job) => {
+    if (!/fit/.test(job.kind)) return;
+    hr.key = null; // a new fit can change the forecast
+    if (hr.el && last) {
+      requestHr(hrKey(last), last.settings);
+      drawHr();
+    }
   });
   ctx.bus.on('range-selected', (r) => {
     rangeX = r ? [r.x0, r.x1] : null;

@@ -1,4 +1,5 @@
-"""HR prediction for a workout or a route's pacing plan, from a stored fit; the per-profile prediction settings."""
+"""HR prediction for a workout or a route's pacing plan, from a stored fit; the per-profile prediction settings; the
+same forecast as a strip of the Pacing Plan."""
 
 import datetime as dt
 import re
@@ -13,6 +14,7 @@ from mikes_app.core import workouts as wk
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
 from mikes_app.server.routes_workouts import intensity, pace_unit, step_rows, subsample, totals, units_of
 from mikes_app.store import routes as route_store
 from mikes_app.store import workouts as store
@@ -209,13 +211,39 @@ def _num(iv: dict) -> dict:
     return {"mid": float(iv["mid"]), "lo": None if lo is None else float(lo), "hi": None if hi is None else float(hi)}
 
 
-def _route_plan(root, pid, rid, units):
-    from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
+def forecast_hr(fc: FitCtx, session, when: dt.date, baseline: BaselineIn) -> tuple[dict, pr.Prediction]:
+    """(the baseline as shown, the prediction) of a planned session under every draw of the fit."""
+    if baseline.mode == "manual":
+        if baseline.bpm is None:
+            raise ValueError("Enter the baseline in bpm, or use the trend forecast.")
+        base = {"mean": baseline.bpm, "sd": 0.0, "str": f"{baseline.bpm:.0f} bpm",
+                "detail": "entered by hand; the same for every parameter draw"}  # fmt: skip
+        return base, pr.predict_hr(fc.model, fc.fit, session, when, baseline=baseline.bpm)
+    return fc.forecast(when), pr.predict_hr(fc.model, fc.fit, session, when, trend=fc.trend)
 
+
+def hr_chart(pred: pr.Prediction) -> tuple[np.ndarray, dict]:
+    """(sample indices, {"mid": median, level: (lo, hi)}) of the chart: the prediction subsampled for drawing."""
+    idx = subsample(len(pred.t))
+    return idx, pr.interval(pred.draws[:, idx], pred.levels)
+
+
+def bands_note(pred: pr.Prediction, info: dict) -> str:
+    K, lv = len(pred.draws), pred.levels
+    if not lv:
+        return f"The fit has {K} parameter draws, too few for intervals; medians only."
+    return (f"Bands: {' and '.join(f'{k} %' for k in lv)} over {K} {info['method']} draws of the fit's parameters, "
+            "each with its own baseline.")  # fmt: skip
+
+
+def saved_plan(root, pid, rid):
+    """(Ctx, saved): the route planned with the settings last saved for it, or the defaults when there are none."""
     saved = SAVED in route_store.list_plans(root, pid, rid)
-    c = Ctx(
-        root, pid, rid, PlanSettingsIn(**route_store.load_plan(root, pid, rid, SAVED)) if saved else PlanSettingsIn()
-    )
+    s = PlanSettingsIn(**route_store.load_plan(root, pid, rid, SAVED)) if saved else PlanSettingsIn()
+    return Ctx(root, pid, rid, s), saved
+
+
+def _route_plan(c, saved, units):
     session, bounds = pr.plan_from_route(c.plan)
     p = c.plan
     rows = []
@@ -251,24 +279,14 @@ def predict(pid: str, body: PredictIn, request: Request):
         if not src.rid:
             raise ValueError("Choose a route.")
         sport = "run"
-        session, bounds, rows, tot, title, note = _route_plan(root, pid, src.rid, units)
+        session, bounds, rows, tot, title, note = _route_plan(*saved_plan(root, pid, src.rid), units)
         notes.append(note)
 
     fc = FitCtx(root, pid, sport, body.fit or None)
-    when = body.date or dt.date.today()
-    if body.baseline.mode == "manual":
-        if body.baseline.bpm is None:
-            raise ValueError("Enter the baseline in bpm, or use the trend forecast.")
-        base = {"mean": body.baseline.bpm, "sd": 0.0, "str": f"{body.baseline.bpm:.0f} bpm",
-                "detail": "entered by hand; the same for every parameter draw"}  # fmt: skip
-        pred = pr.predict_hr(fc.model, fc.fit, session, when, baseline=body.baseline.bpm)
-    else:
-        base = fc.forecast(when)
-        pred = pr.predict_hr(fc.model, fc.fit, session, when, trend=fc.trend)
+    base, pred = forecast_hr(fc, session, body.date or dt.date.today(), body.baseline)
 
     lv = pred.levels
-    idx = subsample(len(pred.t))
-    band = pr.interval(pred.draws[:, idx], lv)
+    idx, band = hr_chart(pred)
     rms = fc.heldout_rms
     outer = None
     if body.outer and rms and lv:
@@ -286,12 +304,8 @@ def predict(pid: str, body: PredictIn, request: Request):
         text = fmt.duration(iv["mid"]) if same else fmt.duration_interval(iv["mid"], lo, hi)
         threshold = {"bpm": body.threshold_bpm, "seconds": _num(iv), "str": text}
 
-    K, info = len(pred.draws), fc.info()
-    if lv:
-        notes.insert(0, f"Bands: {' and '.join(f'{k} %' for k in lv)} over {K} {info['method']} draws of the fit's "
-                        f"parameters, each with its own baseline. Ranges in the table: {TABLE_LEVEL} %.")  # fmt: skip
-    else:
-        notes.insert(0, f"The fit has {K} parameter draws, too few for intervals; medians only.")
+    info = fc.info()
+    notes.insert(0, bands_note(pred, info) + (f" Ranges in the table: {TABLE_LEVEL} %." if lv else ""))
     if outer:
         notes.append(f"Outer band: adds the fit's held-out scatter (sd {rms:.1f} bpm); it is where a single reading "
                      "is expected to fall.")  # fmt: skip
@@ -314,5 +328,43 @@ def predict(pid: str, body: PredictIn, request: Request):
         "threshold": threshold,
         "totals": tot,
         "excluded": EXCLUDED,
+        "notes": notes,
+    })  # fmt: skip
+
+
+@router.post("/api/p/{pid}/routes/{rid}/plan/hr")
+def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
+    """The Predict tab's forecast with its defaults (current run fit, today, trend baseline) along the plan these
+    settings give, against distance. A fit that cannot predict comes back as ok false with the reason."""
+    root = request.app.state.root
+    c = Ctx(root, pid, rid, body)
+    session, _ = pr.plan_from_route(c.plan)
+    if _fits().get_current(root, pid, "run") is None:
+        return {"ok": False, "message": no_fit("run")}
+    try:
+        fc = FitCtx(root, pid, "run")
+        base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn())
+    except ValueError as e:
+        why = str(e).rstrip(".")
+        return {"ok": False, "message": f"The current run fit cannot forecast heart rate for this plan. "
+                                        f"{why[:1].upper() + why[1:]}. Fit the model again on the Model tab."}  # fmt: skip
+    idx, band = hr_chart(pred)
+    info = fc.info()
+    notes = [
+        f"Baseline {base['str']}, the Predict tab's default: the {base['detail']}.",
+        f"Fit: {info['label']}, the current run fit.",
+        bands_note(pred, info),
+        EXCLUDED,
+    ]
+    return NumpyJSONResponse({
+        "ok": True,
+        "label": "Heart rate (bpm)",
+        "t": pred.t[idx] / 60.0,
+        "x": c.x(np.interp(pred.t[idx], c.plan.elapsed_s, c.plan.profile.distance)),
+        "median": band["mid"],
+        "levels": pred.levels,
+        "bands": {str(k): list(band[k]) for k in pred.levels},
+        "x_format": fmt.hint("num", c.unit, 2),
+        "y_format": fmt.hint("num", "bpm", 0),
         "notes": notes,
     })  # fmt: skip
