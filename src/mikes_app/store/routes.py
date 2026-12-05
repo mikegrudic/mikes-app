@@ -3,7 +3,9 @@
 ``route.gpx`` is the file as given; ``meta.json`` holds name, source, created, distance, gain, waypoints and a
 free metadata dict; ``track.npz`` caches the per-point profile (lat, lon, dist_m, ele_m) so the GPX is parsed
 once, at upload, at the default smoothing. Saved planner settings live in ``plans/<name>.json``. A route a search
-found also keeps ``searched.npz``: the points with the elevation the search scored and which are on roads.
+found also keeps ``searched.npz``: the points with the elevation the search scored and which are on roads. A route
+made from a recorded activity (source "activity") is its GPS track with the recorded times; ``metadata.activity``
+holds the activity id.
 """
 
 import functools
@@ -154,6 +156,48 @@ def load_searched(root: Path, pid: str, rid: str) -> dict[str, np.ndarray] | Non
         return None
     with np.load(p) as z:
         return {k: z[k] for k in ("lat", "lon", "ele_m", "road")}
+
+
+def activity_track(root: Path, pid: str, aid: str):
+    """A gpx.Track of a recorded activity, from its cached decode: every record with a GPS fix, its elevation
+    (gaps filled along time) and its time. The whole recording, flagged stretches included: those are left out of
+    the HR model, not off the ground covered. Raises ValueError for an activity without GPS or elevation."""
+    from hrmodel import sessions as S
+
+    from mikes_app.core.gpx import Track
+    from mikes_app.store import activities as A
+
+    summary, cols = S.decode_cached(A.raw_path(root, pid, aid), A.session_cache(root, pid))
+    lat, lon = cols.get("position_lat"), cols.get("position_long")
+    if lat is None or lon is None or summary.get("sub_sport") in A.INDOOR:
+        raise ValueError("This activity has no GPS track (indoor or virtual), so it cannot be a route.")
+    lat, lon = lat * A.DEG_PER_SEMICIRCLE, lon * A.DEG_PER_SEMICIRCLE
+    with np.errstate(invalid="ignore"):
+        fix = (np.abs(lat) <= 90) & (np.abs(lon) <= 180) & ((lat != 0) | (lon != 0))  # NaN fails; 0, 0 is no fix
+    if fix.sum() < 2:
+        raise ValueError("This activity has no GPS track (indoor or virtual), so it cannot be a route.")
+    ele = cols.get("enhanced_altitude")
+    if ele is None or not np.isfinite(ele[fix]).any():
+        ele = cols.get("altitude")
+    t = cols["timestamp"][fix]
+    ele = None if ele is None else ele[fix]
+    if ele is None or not np.isfinite(ele).any():
+        raise ValueError("This activity recorded no elevation, so it cannot be planned as a route.")
+    ok = np.isfinite(ele)
+    ele = np.interp(t, t[ok], ele[ok])
+    return Track(lat=lat[fix], lon=lon[fix], ele=ele, time=t)
+
+
+def find_activity_route(root: Path, pid: str, aid: str) -> dict | None:
+    """The route made from activity ``aid``, if there is one."""
+    parent = routes_dir(root, pid)
+    if parent.is_dir():
+        for d in sorted(parent.iterdir()):
+            if (d / "meta.json").is_file():
+                m = _meta(d)
+                if m["source"] == "activity" and m.get("metadata", {}).get("activity") == aid:
+                    return m
+    return None
 
 
 def gpx_path(root: Path, pid: str, rid: str) -> Path:

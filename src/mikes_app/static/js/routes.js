@@ -10,6 +10,21 @@ const GROUP = 'route'; // cursor-sync group for the profile and any strips under
 
 // The selected route's files. The timed ones GET the plan the route's saved settings give, which is the plan the
 // Pacing Plan panel shows, so they work with any side tab open.
+// Show route rid on the Routes and Planning tab, with `note` in the status bar once it is selected. Remembered
+// too, so a tab that mounts only now opens it.
+export function openRoute(ctx, rid, note = null) {
+  if (note) {
+    const off = ctx.bus.on('route-selected', (det) => {
+      if (det?.id !== rid) return;
+      off();
+      ctx.status(note); // after the route's own line
+    });
+  }
+  save('route:' + ctx.pid, rid);
+  ctx.refreshRoutes?.(rid);
+  ctx.showTab('routes');
+}
+
 function exportItems(ctx, prefix = '') {
   const rid = ctx.route?.id;
   const get = (file) => () => planner.downloadFile(ctx, `/routes/${rid}/${file}`);

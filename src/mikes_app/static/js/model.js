@@ -6,11 +6,13 @@ import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, 
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces } from './places.js';
+import { openRoute } from './routes.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
 const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
 const DEFAULT_DAYS = { run: 91, ride: 120 };
+const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
@@ -85,6 +87,7 @@ export async function mount(el, ctx) {
     button('Exclude…', () => excludeSelected(), { id: `m-exclude-${uid}`, class: 'm-exclude' }),
     button('Include', () => annotate(selectedAid, { exclude: false })),
     button('Surface…', (ev) => surfaceMenu(ev)),
+    button('To routes', () => sendToRoutes(selectedAid), { class: 'm-toroutes', title: SEND_TIP }),
     h('span', { class: 'm-grow' }),
     button('Clear ticks', () => { checked.clear(); renderActivities(); }));
   const libFoot = h('div', { class: 'm-libfoot' }, countEl, checkedNote);
@@ -148,6 +151,18 @@ export async function mount(el, ctx) {
     if (!aid) return messageBox('Select an activity in the table first.');
     await ctx.api.patch(ctx.p(`/activities/${aid}`), patch);
     await refreshActivities();
+  }
+
+  // The activity's GPS track, with its times, as a route; then the Routes and Planning tab with it selected.
+  async function sendToRoutes(aid) {
+    if (!aid) return messageBox('Select an activity in the table first.');
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p('/routes/from-activity'), { aid });
+    } catch {
+      return; // the message box has the reason
+    }
+    openRoute(ctx, r.id, r.existing ? `${r.name} was already in the route list.` : `${r.name} added to the route list.`);
   }
 
   async function excludeSelected() {
@@ -466,7 +481,8 @@ export async function mount(el, ctx) {
       return;
     }
     if (token !== statsToken) return;
-    clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), s.note ? h('p', { class: 'm-note' }, s.note) : null));
+    clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), s.note ? h('p', { class: 'm-note' }, s.note) : null,
+      h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-sendroute', title: SEND_TIP, onclick: () => sendToRoutes(aid) }, 'Send to routes'))));
   }
 
   function drawPerf() {

@@ -1,16 +1,21 @@
-"""Route library: upload, list, detail with track, rename, delete, GPX download."""
+"""Route library: upload, a route from a recorded activity, list, detail with track, rename, delete, GPX
+download."""
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from mikes_app.core.gpx import write_gpx
 from mikes_app.core.pacing import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.display import thin
 from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_activities import date_str, type_str
+from mikes_app.store import activities
 from mikes_app.store import routes as store
 from mikes_app.store.profiles import get_profile, get_settings
 
@@ -19,6 +24,10 @@ router = APIRouter()
 
 class RoutePatch(BaseModel):
     name: str
+
+
+class FromActivity(BaseModel):
+    aid: str
 
 
 def summary(route: dict, units: str) -> dict:
@@ -58,6 +67,24 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
         fallback_name=fallback or "Route",
     )
     return summary(route, units)
+
+
+@router.post("/api/p/{pid}/routes/from-activity")
+def route_from_activity(pid: str, body: FromActivity, request: Request):
+    """The activity's GPS track with its recorded times as a route, named by date, type and place. An activity
+    already in the list gives its route (``existing``) instead of a copy."""
+    root, units = request.app.state.root, _units(request, pid)
+    row = activities.get_activity(root, pid, body.aid)
+    route = store.find_activity_route(root, pid, body.aid)
+    if route is not None:
+        return {**summary(route, units), "existing": True}
+    track = store.activity_track(root, pid, body.aid)
+    when = date_str(row["start"])
+    name = f"{when[:10]} {type_str(row)}" + (f", {row['place']}" if row.get("place") else "")
+    info = [{"label": "From activity", "value": f"{when} {type_str(row)}"}]
+    route = store.add_route(root, pid, write_gpx(replace(track, name=name)), name=name, source="activity",
+                            metadata={"activity": body.aid, "info": info})  # fmt: skip
+    return {**summary(route, units), "existing": False}
 
 
 def display_track(track: dict, units: str) -> dict:
