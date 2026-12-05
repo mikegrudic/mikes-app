@@ -1,5 +1,511 @@
-"""HR model fits: results, series, per-session HR and the current fit."""
+"""Stored fits: list, summary, the series behind each result view, per-session inspection, publishing the
+grade curve, which fit is current; and the models a fit can use."""
 
-from fastapi import APIRouter
+from datetime import datetime
+
+import numpy as np
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
+
+from mikes_app.core.curves import GradeCurve
+from mikes_app.core.fit import Fit
+from mikes_app.core.trend import fit_trend
+from mikes_app.server import fmt
+from mikes_app.server.jsonutil import NumpyJSONResponse
+from mikes_app.server.routes_activities import activity_out, date_str, forecast_out, speed_disp
+from mikes_app.store import activities as A
+from mikes_app.store import curves as curve_store
+from mikes_app.store import fits as F
+from mikes_app.store.fs import read_json, write_json
+from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
+
+APPROX = "Bands are approximate: with a few dozen sessions their width is itself uncertain by 15-20 %."
+LABELS = {
+    "HR_10": ("Steady HR at 10:00 /mi GAP", "bpm"),
+    "HR_8": ("Steady HR at 8:00 /mi GAP", "bpm"),
+    "rise": ("Rise between the two", "bpm"),
+    "fast": ("Fraction of the rise on the fast timescale", ""),
+    "f_up5": ("f(+5 %)", ""),
+    "f_dn5": ("f(−5 %)", ""),
+    "f_up10": ("f(+10 %)", ""),
+    "f_dn10": ("f(−10 %)", ""),
+    "HR_150": ("Steady HR at 150 W", "bpm"),
+    "HR_200": ("Steady HR at 200 W", "bpm"),
+    "HR_250": ("Steady HR at 250 W", "bpm"),
+}
+PARAM_LABELS = {
+    "k": "HR per unit effort",
+    "tau": "Fast time constant (s)",
+    "d": "Slow-stage gain",
+    "p_d": "Slow-stage threshold",
+    "tau_w": "Slow time constant (s)",
+    "a": "Grade, linear term",
+    "b": "Grade, uphill curvature",
+    "c": "Grade, downhill curvature",
+    "c_cad": "Cadence cost (W per rpm)",
+    "c_cad2": "Cadence cost, quadratic",
+}
+Z = {68: 1.0, 95: 1.959964}
+
+
+class CurrentPut(BaseModel):
+    sport: str
+    fid: str
+
+
+class Publish(BaseModel):
+    name: str
+    surface: str | None = None
+    make_current: bool = False
+
+
+def _root(request):
+    return request.app.state.root
+
+
+def _units(request, pid):
+    return get_profile(_root(request), pid)["units"]
+
+
+def num(v, spec=".4g", unit="") -> str:
+    if v is None or not np.isfinite(v):
+        return fmt.MISSING
+    return f"{v:{spec}}" + (f" {unit}" if unit else "")
+
+
+def bpm(v, spec=".1f") -> str:
+    return num(v, spec, "bpm")
+
+
+def window_str(w: dict) -> str:
+    days = f"{w['days']:g}"
+    kind = {"single": "every session", "boxcar": f"{days}-day boxcar", "exp": f"exponential, τ = {days} d"}
+    return f"{kind[w['kind']]} through {w['until']}"
+
+
+def fit_row(m: dict, current: dict) -> dict:
+    return {
+        "id": m["id"],
+        "name": m["name"],
+        "sport": m["sport"],
+        "kind": m.get("kind", "fit"),
+        "created": m["created"],
+        "created_str": date_str(m["created"]),
+        "n_sessions": m["n_sessions"],
+        "heldout_rms": m["heldout_rms"],
+        "heldout_str": bpm(m["heldout_rms"], ".2f"),
+        "window_str": window_str(m["window"]),
+        "estimator": m.get("estimator"),
+        "current": current.get(m["sport"]) == m["id"],
+    }
+
+
+def _current(root, pid):
+    return {s: F.get_current(root, pid, s) for s in F.SPORTS}
+
+
+@router.get("/api/models")
+def models(request: Request):
+    return {"models": F.list_models(_root(request))}
+
+
+@router.get("/api/p/{pid}/fits")
+def list_fits(pid: str, request: Request, sport: str | None = None):
+    root = _root(request)
+    cur = _current(root, pid)
+    return {"fits": [fit_row(m, cur) for m in F.list_fits(root, pid, sport)], "current": cur}
+
+
+@router.put("/api/p/{pid}/fits/current")
+def set_current(pid: str, body: CurrentPut, request: Request):
+    F.set_current(_root(request), pid, body.sport, body.fid)
+    return _current(_root(request), pid)
+
+
+@router.delete("/api/p/{pid}/fits/{fid}")
+def delete_fit(pid: str, fid: str, request: Request):
+    F.delete_fit(_root(request), pid, fid)
+    return {"ok": True}
+
+
+def _levels(ens) -> list[int]:
+    out = []
+    for level in (68, 95):
+        try:
+            ens.band(np.zeros((len(ens.draws), 1)), level / 100)
+            out.append(level)
+        except ValueError:
+            pass
+    return out
+
+
+def _band(ens, samples, level):
+    """(lo, hi) or (None, None) when the ensemble cannot support the level."""
+    try:
+        return ens.band(samples, level / 100)
+    except ValueError:
+        return None, None
+
+
+def _load(request, pid, fid):
+    root = _root(request)
+    d = F.fit_dir(root, pid, fid)
+    return d, Fit.load(d), read_json(d / "meta.json")
+
+
+def response_curve(model, fit: Fit, units: str):
+    """Steady-state HR against effort (flat-ground speed for runs, power for rides) at the typical baseline,
+    with ensemble bands; built-in dynamics only."""
+    if fit.model_name not in F.BUILTIN_NAMES:
+        return None
+    ens = fit.ensemble
+    run = fit.model_name == "run_gap"
+    P = np.linspace(1.5, 5.0, 71) if run else np.linspace(0.5, 3.5, 61)
+
+    def ss(th, h):
+        k, _, d, p_d, tau_w = th[:5]
+        return h + k * P + d * tau_w * np.maximum(0.0, P - p_d)
+
+    out = {"mid": ss(fit.theta, fit.h_typ)}
+    if run:
+        out["x"], out["x_label"] = speed_disp(P, units)
+        out["x_label"] = f"Flat-ground (GAP) speed, {out['x_label']}"
+    else:
+        out["x"], out["x_label"] = P * 100, "Power, W (cadence 80 rpm)"
+    if ens is not None:
+        draws = np.array([ss(th, h) for th, h in zip(ens.draws, ens.h_typ)])
+        for level in (68, 95):
+            out[f"lo{level}"], out[f"hi{level}"] = _band(ens, draws, level)
+    return out
+
+
+@router.get("/api/p/{pid}/fits/{fid}")
+def summary(pid: str, fid: str, request: Request):
+    """Parameters ± ensemble sd with a 68 % interval, derived quantities, held-out error and the fixed-curve
+    comparison, the steady-state response, and facts about the fit."""
+    d, fit, meta = _load(request, pid, fid)
+    units = _units(request, pid)
+    model = F.model_for(fit)
+    ens = fit.ensemble
+    levels = _levels(ens) if ens is not None else []
+    sd = ens.draws.std(0) if ens is not None else np.full(len(fit.names), np.nan)
+    lo, hi = _band(ens, ens.draws, 68) if 68 in levels else (None, None)
+    params = []
+    for j, name in enumerate(fit.names):
+        free = name in fit.free
+        params.append({
+            "name": name,
+            "label": PARAM_LABELS.get(name, ""),
+            "value": fit.theta[j],
+            "value_str": num(fit.theta[j]),
+            "sd_str": "held" if not free else num(sd[j], ".2g"),
+            "interval_str": f"{num(lo[j])} – {num(hi[j])}" if lo is not None and free else "",
+            "free": free,
+        })  # fmt: skip
+    derived = []
+    if fit.derived:
+        der = ens.derived(model) if ens is not None and hasattr(model, "derived") else {}
+        for k, v in fit.derived.items():
+            label, unit = LABELS.get(k, (k, ""))
+            spec = ".1f" if unit == "bpm" else ".3f"
+            dl, dh = _band(ens, der[k], 68) if k in der and 68 in levels else (None, None)
+            derived.append({
+                "key": k,
+                "label": label,
+                "value_str": num(v, spec, unit),
+                "sd_str": num(np.std(der[k]), ".2g") if k in der else fmt.MISSING,
+                "interval_str": f"{num(dl, spec)} – {num(dh, spec)}" if dl is not None else "",
+            })  # fmt: skip
+    comp = meta.get("comparison") or []
+    base = comp[0]["rms"] if comp else None
+    comparison = [
+        {
+            "label": c["label"],
+            "rms_str": bpm(c["rms"], ".2f"),
+            "median_str": bpm(c["median_abs"], ".2f"),
+            "delta_str": "" if i == 0 else f"{c['rms'] - base:+.2f} bpm",
+        }
+        for i, c in enumerate(comp)
+    ]
+    info = [
+        {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
+        {"label": "Sport", "value": "Runs" + (f" ({meta['surface']})" if meta.get("surface") else "")
+         if meta["sport"] == "run" else "Rides"},
+        {"label": "Window", "value": window_str(meta["window"])},
+        {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"},
+        {"label": "Effective sessions", "value": f"{fit.ess:.1f}"},
+        {"label": "Loss", "value": "soft-L1 (robust)" if fit.options.get("robust") else "least squares"},
+        {"label": "Held fixed", "value": ", ".join(f"{k} = {v:g}" for k, v in fit.options.get("fix", {}).items())
+         or "nothing"},
+        {"label": "Ensemble", "value": f"{meta.get('estimator')}, {meta.get('n_draws', 0)} draws"
+         if ens is not None else "none"},
+        {"label": "Held-out error", "value": bpm(meta.get("heldout_rms"), ".2f") + " RMS"
+         if meta.get("heldout_rms") is not None else "not cross-validated"},
+    ]  # fmt: skip
+    if meta.get("skipped"):
+        info.append({"label": "Skipped", "value": "; ".join(f"{s['id']}: {s['reason']}" for s in meta["skipped"])})
+    return NumpyJSONResponse({
+        "id": fid,
+        "meta": meta,
+        "params": params,
+        "derived": derived,
+        "comparison": comparison,
+        "heldout_str": bpm(meta.get("heldout_rms"), ".2f"),
+        "info": info,
+        "levels": levels,
+        "band_note": APPROX if levels else "The ensemble is too small for a band.",
+        "response": response_curve(model, fit, units),
+        "has_curve": (d / "curve.npz").is_file(),
+        "has_rolling": (d / "rolling.json").is_file(),
+        "current": _current(_root(request), pid).get(meta["sport"]) == fid,
+    })  # fmt: skip
+
+
+def trend_out(dates, h, tau):
+    if len(h) < 3:
+        return None, "A trend needs at least three sessions."
+    tr = fit_trend(dates, h, None if tau in (None, "auto") else float(tau))
+    x = tr.t * 86400
+    sd = np.sqrt(tr.smooth_var)
+    out = {"x": x, "mid": tr.smooth_mean, "tau_days": tr.tau_days,
+           "tau_str": f"{tr.tau_days:.1f} days" + (" (maximum likelihood)" if tau in (None, "auto") else ""),
+           "scatter_str": f"{np.sqrt(tr.s2):.1f} bpm per session"}  # fmt: skip
+    for level in (68, 95):
+        out[f"lo{level}"], out[f"hi{level}"] = tr.smooth_mean - Z[level] * sd, tr.smooth_mean + Z[level] * sd
+    m, v = tr.forecast(datetime.now().astimezone())
+    out["forecast_str"] = f"{m:.1f} ± {np.sqrt(v):.1f} bpm"
+    return (out, tr), None
+
+
+@router.get("/api/p/{pid}/fits/{fid}/trends")
+def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
+    """Rolling windows (derived quantities and raw parameters, 68 and 95 % jackknife bands where the window
+    has enough sessions) and per-session baselines with their smoothed trend. tau: "auto" or days."""
+    d, fit, meta = _load(request, pid, fid)
+    rolling = None
+    if (d / "rolling.json").is_file():
+        wins = read_json(d / "rolling.json")["windows"]
+        x = [datetime.fromisoformat(w["date"]).timestamp() + 43200 for w in wins]
+
+        def series(get_mid, get_band):
+            s = {"mid": [get_mid(w) for w in wins]}
+            for level in ("68", "95"):
+                b = [get_band(w["bands"][level]) if w["bands"] and level in w["bands"] else None for w in wins]
+                s[f"lo{level}"] = [v[0] if v else None for v in b]
+                s[f"hi{level}"] = [v[1] if v else None for v in b]
+            return s
+
+        derived = [
+            {"key": k, "label": LABELS.get(k, (k, ""))[0], "unit": LABELS.get(k, (k, ""))[1],
+             **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
+            for k in (wins[0]["derived"] if wins else {})
+        ]  # fmt: skip
+        names = wins[0]["names"] if wins else []
+        params = [
+            {"key": n, "label": PARAM_LABELS.get(n, n), "unit": "",
+             **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
+            for j, n in enumerate(names)
+        ]  # fmt: skip
+        rolling = {
+            "x": x,
+            "derived": derived,
+            "params": params,
+            "ess": [w["ess"] for w in wins],
+            "note": "Jackknife bands, drawn only where a window holds at least 10 effective sessions. " + APPROX,
+        }
+    b = read_json(d / "baselines.json")
+    dates = [datetime.fromisoformat(s) for s in b["dates"]]
+    tr, note = trend_out(dates, np.array(b["h"]), tau)
+    return NumpyJSONResponse({
+        "rolling": rolling,
+        "baselines": {"x": [t.timestamp() for t in dates], "h": b["h"], "ids": b["ids"]},
+        "trend": tr[0] if tr else None,
+        "trend_note": note or "Smoothed level of the per-session baselines (local-level model); "
+        "band from the smoother, approximate.",
+    })  # fmt: skip
+
+
+@router.get("/api/p/{pid}/fits/{fid}/curve")
+def curve(pid: str, fid: str, request: Request):
+    """The fitted grade curve with 68 / 95 % bands over the ensemble, the minutes of data per grade, the
+    built-in curves for comparison, and where it has been published."""
+    root = _root(request)
+    d, fit, meta = _load(request, pid, fid)
+    p = d / "curve.npz"
+    if not p.is_file():
+        raise ValueError("this fit's model has no grade factor")
+    with np.load(p) as z:
+        tab = {k: z[k] for k in z.files}
+    g = tab["grade_pct"]
+    out = {"grade": g, "f": tab["f"], "f_sd": tab["f_sd"], "minutes": tab["minutes"]}
+    for level in (68, 95):
+        out[f"lo{level}"], out[f"hi{level}"] = _band(fit.ensemble, tab["draws"], level) if len(g) else (None, None)
+    # the published curves for comparison, a few grades past the fitted range
+    gg = np.arange(max(-30.0, (g[0] if len(g) else 0) - 8), min(30.0, (g[-1] if len(g) else 0) + 8) + 1, 1.0)
+    out["comparators"] = {"grade": gg, **{c: GradeCurve.load(c)(gg) for c in ("strava", "garmin", "minetti")}}
+    out["support_str"] = f"{g[0]:+.0f}% to {g[-1]:+.0f}%" if len(g) else "no grade with enough data"
+    out["estimator_str"] = f"{meta.get('estimator')}, {meta.get('n_draws')} draws. {APPROX}"
+    out["published"] = meta.get("published", [])
+    out["current"] = curve_store.get_current(root, pid)
+    out["surface"] = meta.get("surface") if meta.get("surface") in ("road", "trail") else None
+    return NumpyJSONResponse(out)
+
+
+@router.post("/api/p/{pid}/fits/{fid}/publish")
+def publish(pid: str, fid: str, body: Publish, request: Request):
+    """Store the fit's grade curve, with its ensemble draws, in the curve library; optionally make it the
+    profile's current curve for its surface."""
+    root = _root(request)
+    d, fit, meta = _load(request, pid, fid)
+    p = d / "curve.npz"
+    if not p.is_file():
+        raise ValueError("this fit's model has no grade factor")
+    with np.load(p) as z:
+        tab = {k: z[k] for k in z.files}
+    if len(tab["grade_pct"]) < 2:
+        raise ValueError("too few grades have enough data for a curve")
+    if body.surface not in (None, "road", "trail"):
+        raise ValueError("surface must be road, trail or empty")
+    gc = GradeCurve(
+        grade=tab["grade_pct"],
+        f=tab["f"],
+        sd=tab["f_sd"],
+        minutes=tab["minutes"],
+        draws=tab["draws"],
+        meta={"athlete": pid, "surface": body.surface, "model": fit.model_name, "model_version": fit.model_version,
+              "fit_id": fid, "window": meta["window"], "n_sessions": fit.n_sessions,
+              "estimator": meta.get("estimator")},
+    )  # fmt: skip
+    c = curve_store.add_curve(root, pid, gc, body.name, "fitted", surface=body.surface)
+    meta["published"] = [*meta.get("published", []), {"id": c["id"], "name": c["name"], "surface": body.surface}]
+    write_json(d / "meta.json", meta)
+    cur = curve_store.get_current(root, pid)
+    if body.make_current and body.surface:
+        cur = curve_store.set_current(root, pid, **{body.surface: c["id"]})
+    return {"curve": c, "current": cur}
+
+
+# --- per-session inspection ---------------------------------------------------------------------------------
+
+
+@router.get("/api/p/{pid}/fits/{fid}/sessions")
+def sessions(pid: str, fid: str, request: Request):
+    """Every session of the fit's sport under the fit: its own sessions (in-sample, with the held-out error
+    where cross-validation ran) and every other eligible activity (baseline fitted with the parameters held:
+    out-of-sample)."""
+    units = _units(request, pid)
+    rows = []
+    for p in F.performance(_root(request), pid, fid):
+        a = activity_out(p["row"], units)
+        rows.append({
+            "id": p["id"],
+            "start": a["start"],
+            "date_str": a["date_str"],
+            "type_str": a["type_str"],
+            "timer_s": a["timer_s"],
+            "duration_str": a["duration_str"],
+            "rms": p["rms"],
+            "rms_str": num(p["rms"], ".2f"),
+            "rms_heldout": p["rms_heldout"],
+            "rms_heldout_str": num(p["rms_heldout"], ".2f") if p["rms_heldout"] is not None else "",
+            "mean": p["mean"],
+            "mean_str": num(p["mean"], "+.2f"),
+            "baseline": p["baseline"],
+            "baseline_str": num(p["baseline"], ".1f"),
+            "weight": p["weight"],
+            "status": "in-sample" if p["in_fit"] else "out-of-sample",
+        })  # fmt: skip
+    return NumpyJSONResponse({"sessions": rows})
+
+
+@router.get("/api/p/{pid}/fits/{fid}/sessions/{aid}")
+def session(pid: str, fid: str, aid: str, request: Request):
+    """One activity under the fit: measured HR, modeled HR (in-sample if the session was in the fit, else with
+    its baseline fitted under the fit's parameters: out-of-sample), the held-out prediction from cross-
+    validation, residuals, the model's inputs, and the errors."""
+    units = _units(request, pid)
+    v = F.session_under_fit(_root(request), pid, fid, A.check_aid(aid))
+    s, model, fit = v["session"], v["model"], v["fit"]
+    row = activity_out(A.get_activity(_root(request), pid, aid), units)
+    status = "in-sample" if v["in_fit"] else "out-of-sample"
+    out = {
+        "id": aid,
+        "date_str": row["date_str"],
+        "type_str": row["type_str"],
+        "status": status,
+        "status_str": {
+            "in-sample": "In the fit: modeled with its own fitted baseline (in-sample)"
+            + ("; the held-out line refits the parameters without this session (cross-validation)."
+               if v["heldout"] is not None else "."),
+            "out-of-sample": "Not in the fit: only its baseline was fitted, with the fit's parameters held "
+            "(out-of-sample).",
+        }[status],
+        "t_min": s.t / 60,
+        "hr": s.hr,
+        "model": v["pred"],
+        "heldout": v["heldout"],
+        "residual": v["pred"] - s.hr,
+        "residual_heldout": v["heldout"] - s.hr if v["heldout"] is not None else None,
+        "no_slow": None,
+    }  # fmt: skip
+    if fit.model_name in F.BUILTIN_NAMES and fit.theta[2] > 0:
+        th = fit.theta.copy()
+        th[2] = 0.0
+        out["no_slow"] = model.predict(th, v["h"][s.seg], s)
+    inputs = []
+    if "v" in s.channels:
+        sp, unit = speed_disp(s.channels["v"], units)
+        inputs.append({"key": "speed", "label": f"Speed, {unit}", "values": sp})
+        if hasattr(model, "grade_factor"):
+            gap, _ = speed_disp(s.channels["v"] * model.grade_factor(fit.theta, s.channels["g"]), units)
+            inputs.append({"key": "gap", "label": f"Grade-adjusted speed, {unit}", "values": gap})
+        inputs.append({"key": "grade", "label": "Grade, %", "values": s.channels["g"]})
+    if "w" in s.channels:
+        inputs.append({"key": "power", "label": "Power, W", "values": s.channels["w"]})
+        inputs.append({"key": "cadence", "label": "Cadence, rpm", "values": s.channels["cad"]})
+    out["inputs"] = inputs
+    rms, mean = v["errors"]
+    h = v["h"]
+    numbers = [
+        {"label": "Status", "value": status},
+        {"label": "RMS error", "value": bpm(rms, ".2f")},
+        {"label": "Mean error (model − measured)", "value": num(mean, "+.2f", "bpm")},
+    ]
+    if v["heldout_errors"]:
+        numbers += [
+            {"label": "Held-out RMS error", "value": bpm(v["heldout_errors"][0], ".2f")},
+            {"label": "Held-out mean error", "value": num(v["heldout_errors"][1], "+.2f", "bpm")},
+        ]
+    numbers += [
+        {"label": "Baseline" if len(h) == 1 else "Baselines (per hour)", "value": ", ".join(f"{x:.1f}" for x in h)
+         + " bpm"},
+        {"label": "Weight in the fit", "value": f"{v['weight']:.3g}"},
+        {"label": "Scored", "value": "after the first 2 min"},
+    ]  # fmt: skip
+    out["numbers"] = numbers
+    return NumpyJSONResponse(out)
+
+
+@router.get("/api/p/{pid}/fits/{fid}/calibration")
+def calibration(pid: str, fid: str, request: Request, tau: str = "auto"):
+    """How well the baseline trend forecast each session before seeing it (one-step-ahead z-scores and 68 %
+    coverage), and the forecast errors recorded when new activities arrived."""
+    d, fit, meta = _load(request, pid, fid)
+    b = read_json(d / "baselines.json")
+    dates = [datetime.fromisoformat(s) for s in b["dates"]]
+    tr, note = trend_out(dates, np.array(b["h"]), tau)
+    out = {"trend": None, "note": note, "forecasts": []}
+    if tr:
+        t = tr[1]
+        z = t.z
+        out["trend"] = {
+            "x": (t.t[1:] * 86400),
+            "z": z,
+            "z_sd_str": f"{t.z_sd:.2f} (1 if calibrated)",
+            "coverage_str": f"{100 * t.coverage68:.0f} % of {len(z)} sessions inside their 68 % interval",
+            "tau_str": tr[0]["tau_str"],
+        }
+    out["forecasts"] = [forecast_out(r) for r in F.list_forecasts(_root(request), pid, meta["sport"])]
+    return NumpyJSONResponse(out)

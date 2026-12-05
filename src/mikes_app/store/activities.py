@@ -1,0 +1,386 @@
+"""Activity library: ``profiles/<pid>/activities/``.
+
+- ``raw/<aid>_ACTIVITY.fit``  the files as Garmin exports them; the only thing here that is not regenerable.
+- ``annotations.json``        {aid: {"exclude": bool, "reason": str, "surface": "road" | "trail"}}, set by hand.
+- ``garmin.json``             {"use_default_key": bool}
+
+Derived and deletable, under ``profiles/<pid>/cache/``: ``sessions/<aid>_ACTIVITY.npz`` (decoded records, see
+``core.sessions.decode_cached``) and ``activities.json`` (one summary row per raw file, valid while the file's
+size and mtime are unchanged).
+"""
+
+import io
+import re
+import threading
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+
+from mikes_app.core import sessions as S
+from mikes_app.store.fs import NotFound, new_id, profile_dir, read_json, write_bytes, write_json
+
+SPORTS = {"running": "run", "cycling": "ride"}  # FIT sport -> model sport
+SURFACES = ("road", "trail")
+MIN_MINUTES = 15.0
+INDEX_VERSION = 1
+_AID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+_lock = threading.Lock()  # the server lists and uploads from several threads; the index is read-modify-write
+
+
+def check_aid(aid: str) -> str:
+    if not isinstance(aid, str) or not _AID_RE.fullmatch(aid):
+        raise NotFound(f"no activity {aid!r}")
+    return aid
+
+
+def activities_dir(root: Path, pid: str) -> Path:
+    return profile_dir(root, pid) / "activities"
+
+
+def raw_dir(root: Path, pid: str) -> Path:
+    return activities_dir(root, pid) / "raw"
+
+
+def cache_dir(root: Path, pid: str) -> Path:
+    return profile_dir(root, pid) / "cache"
+
+
+def session_cache(root: Path, pid: str) -> Path:
+    return cache_dir(root, pid) / "sessions"
+
+
+def raw_path(root: Path, pid: str, aid: str) -> Path:
+    p = raw_dir(root, pid) / f"{check_aid(aid)}_ACTIVITY.fit"
+    if not p.is_file():
+        raise NotFound(f"no activity {aid!r}")
+    return p
+
+
+# --- summaries ----------------------------------------------------------------------------------------------
+
+
+def _summary_row(path: Path, cache: Path) -> dict:
+    """What the library shows of one file, from its decoded records."""
+    summary, cols = S.decode_cached(path, cache)
+    t = cols["timestamp"]
+
+    def finite(k):
+        v = cols.get(k)
+        return v is not None and bool(np.isfinite(v).any())
+
+    timer = summary["total_timer_time"]
+    if not timer and len(t):
+        timer = float(t[-1] - t[0])
+    dist = cols.get("distance")
+    avg_hr = summary["avg_heart_rate"]
+    if not avg_hr and finite("heart_rate"):
+        avg_hr = float(np.nanmean(cols["heart_rate"]))
+    start = summary["start_time"]
+    if start is None and len(t):
+        start = datetime.fromtimestamp(t[0], UTC)
+    return {
+        "id": S.session_id(path),
+        "start": start.isoformat() if start else None,
+        "fit_sport": summary["sport"],
+        "sub_sport": summary["sub_sport"],
+        "timer_s": float(timer or 0.0),
+        "distance_m": float(np.nanmax(dist)) if dist is not None and np.isfinite(dist).any() else None,
+        "avg_hr": float(avg_hr) if avg_hr else None,
+        "has_hr": finite("heart_rate"),
+        "has_altitude": finite("enhanced_altitude"),
+        "has_power": finite("power") and bool(np.nanmax(cols["power"]) > 0),
+    }
+
+
+def _refresh_index(root: Path, pid: str) -> dict:
+    """{file name: row} for every raw file, decoding only files that are new or changed since the last call."""
+    rd, cd = raw_dir(root, pid), cache_dir(root, pid)
+    ip = cd / "activities.json"
+    with _lock:
+        try:
+            index = read_json(ip)
+            if index.get("version") != INDEX_VERSION:
+                index = {}
+        except (NotFound, ValueError):
+            index = {}
+        old = index.get("files", {})
+        files, changed = {}, False
+        for p in sorted(rd.glob("*_ACTIVITY.fit")) if rd.is_dir() else []:
+            st = p.stat()
+            e = old.get(p.name)
+            if e and e["size"] == st.st_size and e["mtime_ns"] == st.st_mtime_ns:
+                files[p.name] = e
+                continue
+            try:
+                row = _summary_row(p, cd / "sessions")
+            except Exception as ex:  # a file fitparse cannot read stays listed, flagged
+                row = {"id": S.session_id(p), "start": None, "error": f"{type(ex).__name__}: {ex}"}
+            files[p.name] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "row": row}
+            changed = True
+        if changed or set(files) != set(old):
+            write_json(ip, {"version": INDEX_VERSION, "files": files})
+        return {k: e["row"] for k, e in files.items()}
+
+
+def read_annotations(root: Path, pid: str) -> dict:
+    try:
+        return read_json(activities_dir(root, pid) / "annotations.json")
+    except NotFound:
+        return {}
+
+
+def effective_surface(row: dict, note: dict | None = None) -> str | None:
+    """Road or trail for runs: the hand-set override, else from the FIT sub-sport."""
+    if SPORTS.get(row.get("fit_sport")) != "run":
+        return None
+    if note and note.get("surface") in SURFACES:
+        return note["surface"]
+    return "road" if row.get("sub_sport") in S.ROAD else "trail" if row.get("sub_sport") in S.RUN_ALL else None
+
+
+def flags(row: dict) -> list[str]:
+    """Why an activity would be left out of a fit by the selection rules (exclusion aside)."""
+    if row.get("error"):
+        return ["unreadable"]
+    out = []
+    sport = SPORTS.get(row.get("fit_sport"))
+    if sport is None:
+        out.append("not a run or ride")
+    if not row.get("has_hr"):
+        out.append("no HR")
+    if sport == "run" and not row.get("has_altitude"):
+        out.append("no altitude")
+    if sport == "ride" and not row.get("has_power"):
+        out.append("no power")
+    if row.get("timer_s", 0) < 60 * MIN_MINUTES:
+        out.append("short")
+    return out
+
+
+def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict]:
+    """One row per activity, newest first: id, start (ISO), sport ("run" | "ride" | None), fit_sport, sub_sport,
+    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, surface, flags, exclude, reason."""
+    notes = read_annotations(root, pid)
+    out = []
+    for row in _refresh_index(root, pid).values():
+        note = notes.get(row["id"], {})
+        r = {
+            **row,
+            "sport": SPORTS.get(row.get("fit_sport")),
+            "surface": effective_surface(row, note),
+            "surface_override": note.get("surface"),
+            "flags": flags(row),
+            "exclude": bool(note.get("exclude")),
+            "reason": note.get("reason") or None,
+        }
+        if sport is None or r["sport"] == sport:
+            out.append(r)
+    out.sort(key=lambda r: (r["start"] or "", r["id"]), reverse=True)
+    return out
+
+
+def get_activity(root: Path, pid: str, aid: str) -> dict:
+    check_aid(aid)
+    for r in list_activities(root, pid):
+        if r["id"] == aid:
+            return r
+    raise NotFound(f"no activity {aid!r}")
+
+
+def load_session(root: Path, pid: str, aid: str) -> S.Session:
+    """The parsed, cached session, cleaned for the model of its sport."""
+    p = raw_path(root, pid, aid)
+    summary, _ = S.decode_cached(p, session_cache(root, pid))
+    sport = SPORTS.get(summary["sport"])
+    if sport == "run":
+        return S.load_run(p, session_cache(root, pid))
+    if sport == "ride":
+        return S.load_ride(p, session_cache(root, pid))
+    raise ValueError(f"activity {aid} is a {summary['sport']} activity, not a run or ride")
+
+
+# --- selection ----------------------------------------------------------------------------------------------
+
+
+def eligible(rows: list[dict], sport: str, surface: str = "road") -> list[dict]:
+    """Rows the selection rules of the fit scripts admit, minus excluded ones, oldest first. Runs need HR,
+    altitude, 15 minutes and the surface ("road" | "trail" | "both"); rides need HR, power and 15 minutes."""
+    want = {"road": ("road",), "trail": ("trail",), "both": SURFACES}[surface] if sport == "run" else None
+    out = []
+    for r in rows:
+        if r.get("sport") != sport or r["exclude"] or r.get("error") or not r["start"]:
+            continue
+        if not r["has_hr"] or r["timer_s"] < 60 * MIN_MINUTES:
+            continue
+        if sport == "run" and (not r["has_altitude"] or r["surface"] not in want):
+            continue
+        if sport == "ride" and not r["has_power"]:
+            continue
+        out.append(r)
+    return sorted(out, key=lambda r: r["start"])
+
+
+def fingerprint(root: Path, pid: str, aid: str) -> list:
+    """(aid, size, mtime_ns) of the raw file: changes whenever the session's contents can."""
+    st = raw_path(root, pid, aid).stat()
+    return [aid, st.st_size, st.st_mtime_ns]
+
+
+# --- adding files -------------------------------------------------------------------------------------------
+
+
+def _aid_from_name(name: str) -> str:
+    """Garmin's activity ID from ``<id>_ACTIVITY.fit``; otherwise the file name reduced to a safe id."""
+    stem = Path(name or "").name.rsplit(".", 1)[0].split("_")[0]
+    aid = re.sub(r"[^A-Za-z0-9-]+", "-", stem).strip("-")[:64]
+    return aid if aid and _AID_RE.fullmatch(aid) else ""
+
+
+def _expand(name: str, data: bytes) -> list[tuple[str, bytes]]:
+    """A zip (as Garmin Connect's "Export Original" gives) becomes its .fit members."""
+    if data[:2] != b"PK":
+        return [(name, data)]
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            members = [m for m in zf.namelist() if m.lower().endswith(".fit")]
+            base = _aid_from_name(name)
+            return [(m if _aid_from_name(m) else f"{base}-{k}.fit", zf.read(m)) for k, m in enumerate(members)] or [
+                (name, b"")
+            ]
+    except zipfile.BadZipFile:
+        return [(name, data)]
+
+
+def add_files(root: Path, pid: str, files: list[tuple[str, bytes]]) -> dict:
+    """Store FIT files (or zips of them). Returns {"added": [row], "skipped": [{"name", "reason"}]}. A file whose
+    activity ID is already present, or whose start time and sport match a stored activity, is skipped."""
+    rd = raw_dir(root, pid)
+    rd.mkdir(parents=True, exist_ok=True)
+    added, skipped = [], []
+    for name, data in (x for n, d in files for x in _expand(n, d)):
+        aid = _aid_from_name(name) or f"upload-{new_id()}"
+        target = rd / f"{aid}_ACTIVITY.fit"
+        if target.exists():
+            skipped.append({"name": name, "reason": "already in the library"})
+            continue
+        if data[8:12] != b".FIT":
+            skipped.append({"name": name, "reason": "not a FIT file"})
+            continue
+        write_bytes(target, data)
+        rows = {r["id"]: r for r in list_activities(root, pid)}
+        row = rows[aid]
+        dup = next(
+            (
+                r
+                for r in rows.values()
+                if r["id"] != aid and r["start"] and r["start"] == row["start"] and r["fit_sport"] == row["fit_sport"]
+            ),
+            None,
+        )
+        reason = row.get("error") and f"unreadable: {row['error']}"
+        if dup:
+            reason = f"same activity as {dup['id']}"
+        if reason:
+            target.unlink()
+            (session_cache(root, pid) / f"{aid}_ACTIVITY.npz").unlink(missing_ok=True)
+            skipped.append({"name": name, "reason": reason})
+            continue
+        added.append(row)
+    if skipped:
+        _refresh_index(root, pid)  # drop index entries of files removed again
+    return {"added": added, "skipped": skipped}
+
+
+def add_raw(root: Path, pid: str, aid: str, data: bytes) -> Path:
+    """Write one downloaded file as ``<aid>_ACTIVITY.fit`` (no checks; for Garmin sync)."""
+    p = raw_dir(root, pid) / f"{check_aid(aid)}_ACTIVITY.fit"
+    write_bytes(p, data)
+    return p
+
+
+def present_ids(root: Path, pid: str) -> set[str]:
+    rd = raw_dir(root, pid)
+    return {p.name.split("_")[0] for p in rd.glob("*_ACTIVITY*.fit")} if rd.is_dir() else set()
+
+
+# --- annotations --------------------------------------------------------------------------------------------
+
+_UNSET = object()
+
+
+def annotate(root: Path, pid: str, aid: str, exclude=_UNSET, reason=_UNSET, surface=_UNSET) -> dict:
+    """Change an activity's exclusion, its reason, or its surface override (None = from the FIT file)."""
+    raw_path(root, pid, aid)
+    if surface is not _UNSET and surface not in (None, *SURFACES):
+        raise ValueError(f"surface must be one of {SURFACES} or null, not {surface!r}")
+    with _lock:
+        notes = read_annotations(root, pid)
+        n = dict(notes.get(aid, {}))
+        if exclude is not _UNSET:
+            n["exclude"] = bool(exclude)
+            if not exclude:
+                n.pop("reason", None)
+        if reason is not _UNSET:
+            n["reason"] = (reason or "").strip()
+        if surface is not _UNSET:
+            n["surface"] = surface
+        n = {k: v for k, v in n.items() if v not in (None, "", False)}
+        if n:
+            notes[aid] = n
+        else:
+            notes.pop(aid, None)
+        write_json(activities_dir(root, pid) / "annotations.json", notes)
+    return get_activity(root, pid, aid)
+
+
+# --- Garmin settings ----------------------------------------------------------------------------------------
+
+
+def secrets_dir(root: Path, pid: str) -> Path:
+    return profile_dir(root, pid) / "secrets"
+
+
+def garmin_settings(root: Path, pid: str) -> dict:
+    """{"has_key", "use_default_key"}; never the key itself."""
+    try:
+        s = read_json(activities_dir(root, pid) / "garmin.json")
+    except NotFound:
+        s = {}
+    return {
+        "has_key": (secrets_dir(root, pid) / "garmin_api_key").is_file(),
+        "use_default_key": bool(s.get("use_default_key")),
+    }
+
+
+def set_garmin_key(root: Path, pid: str, key: str | None) -> dict:
+    """Store (or with None remove) the profile's Garmin Personal API key, readable by the owner only."""
+    p = secrets_dir(root, pid) / "garmin_api_key"
+    if key is None:
+        p.unlink(missing_ok=True)
+    else:
+        key = key.strip()
+        if not key or any(c.isspace() for c in key):
+            raise ValueError("the key must be one line with no spaces")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.parent.chmod(0o700)
+        write_bytes(p, (key + "\n").encode())
+        p.chmod(0o600)
+    return garmin_settings(root, pid)
+
+
+def set_garmin_default(root: Path, pid: str, use_default_key: bool) -> dict:
+    write_json(activities_dir(root, pid) / "garmin.json", {"use_default_key": bool(use_default_key)})
+    return garmin_settings(root, pid)
+
+
+def garmin_key(root: Path, pid: str) -> str | None:
+    """The stored key; None means use the client library's own key discovery. ValueError when the profile has
+    neither."""
+    p = secrets_dir(root, pid) / "garmin_api_key"
+    if p.is_file():
+        return p.read_text().strip()
+    if garmin_settings(root, pid)["use_default_key"]:
+        return None
+    raise ValueError("This profile has no Garmin key. Set one under Sync Garmin… first.")

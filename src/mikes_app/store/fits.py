@@ -1,0 +1,544 @@
+"""Stored fits, ``profiles/<pid>/fits/``, and what the fit jobs, the upload path and the server share.
+
+One directory per fit, ``fits/<fid>/``:
+
+- ``result.json``, ``samples.npz``  written by ``core.fit.Fit.save``
+- ``meta.json``       id, sport, created, name, window, surface, heldout_rms, model, params (the job's request),
+                      n_sessions, estimator, comparison; written last, so a directory without it is incomplete
+- ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
+                      parameters; for a rolling fit, every session in the grid's span
+- ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
+- ``curve.npz``       ``core.fit.grade_curve_table`` output, for models with a grade factor
+- ``rolling.json``    rolling fits only: one entry per window
+- ``perf.json``       cache of per-session errors under this fit (deletable)
+
+``fits/current.json`` = {"run": fid, "ride": fid}; ``fits/forecasts.json`` = {aid: record} holds each new
+activity's forecast error under the fit that was current when it arrived.
+"""
+
+import fcntl
+import json
+import re
+import shutil
+import threading
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from mikes_app.core.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
+from mikes_app.core.models import CAD_FORMS, HRModel, RidePowerModel, RunGapModel, check_model, load_model
+from mikes_app.core.sessions import split_segments
+from mikes_app.store import activities as A
+from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
+
+SPORTS = ("run", "ride")
+WINDOWS = ("single", "boxcar", "exp")
+DEFAULT_DAYS = {"run": 91.0, "ride": 120.0}  # the legacy scripts' windows
+SPORT_CHANNELS = {"run": ("v", "g"), "ride": ("w", "cad")}
+BUILTIN_NAMES = ("run_gap", "ride_power")
+F_SCALE = 4.0  # bpm, soft-L1 scale of the robust loss
+STRIDE = 5
+_MODEL_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.py")
+_lock = threading.Lock()
+
+
+# --- layout -------------------------------------------------------------------------------------------------
+
+
+def fits_dir(root: Path, pid: str) -> Path:
+    return profile_dir(root, pid) / "fits"
+
+
+def fit_dir(root: Path, pid: str, fid: str) -> Path:
+    d = fits_dir(root, pid) / check_id(fid, "fit id")
+    if not (d / "meta.json").is_file():
+        raise NotFound(f"no fit {fid!r}")
+    return d
+
+
+def read_meta(root: Path, pid: str, fid: str) -> dict:
+    return read_json(fit_dir(root, pid, fid) / "meta.json")
+
+
+def list_fits(root: Path, pid: str, sport: str | None = None) -> list[dict]:
+    """meta.json of every complete fit, newest first."""
+    d = fits_dir(root, pid)
+    out = []
+    for sub in sorted(d.iterdir(), reverse=True) if d.is_dir() else []:
+        if (sub / "meta.json").is_file():
+            m = read_json(sub / "meta.json")
+            if sport is None or m.get("sport") == sport:
+                out.append(m)
+    return out
+
+
+def load_fit(root: Path, pid: str, fid: str) -> Fit:
+    return Fit.load(fit_dir(root, pid, fid))
+
+
+def new_fit_dir(root: Path, pid: str) -> tuple[str, Path]:
+    return make_unique_dir(fits_dir(root, pid))
+
+
+def delete_fit(root: Path, pid: str, fid: str) -> None:
+    d = fit_dir(root, pid, fid)
+    (d / "meta.json").unlink()
+    shutil.rmtree(d)
+    cur = _read_current(root, pid)
+    if fid in cur.values():
+        write_json(fits_dir(root, pid) / "current.json", {k: v for k, v in cur.items() if v != fid})
+
+
+def _read_current(root, pid):
+    try:
+        return read_json(fits_dir(root, pid) / "current.json")
+    except NotFound:
+        return {}
+
+
+def get_current(root: Path, pid: str, sport: str) -> str | None:
+    fid = _read_current(root, pid).get(sport)
+    try:
+        return fid if fid and fit_dir(root, pid, fid) else None
+    except NotFound:
+        return None
+
+
+def set_current(root: Path, pid: str, sport: str, fid: str) -> None:
+    if sport not in SPORTS:
+        raise ValueError(f"sport must be one of {SPORTS}")
+    if read_meta(root, pid, fid)["sport"] != sport:
+        raise ValueError(f"fit {fid} is not a {sport} fit")
+    with _locked(fits_dir(root, pid) / ".current.lock"):
+        cur = _read_current(root, pid)
+        cur[sport] = fid
+        write_json(fits_dir(root, pid) / "current.json", cur)
+
+
+@contextmanager
+def _locked(path: Path):
+    """Exclusive lock across threads and processes (the server and job workers write the same files)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _lock, open(path, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+# --- models -------------------------------------------------------------------------------------------------
+
+
+def models_dir(root: Path) -> Path:
+    return Path(root) / "models"
+
+
+def list_models(root: Path) -> list[dict]:
+    """Built-ins, then the .py files in the data root's models/ with check_model's verdict."""
+    out = [
+        {"id": "builtin", "name": "Built-in (running GAP / cycling power)", "sport": None, "problems": []},
+    ]
+    d = models_dir(root)
+    for p in sorted(d.glob("*.py")) if d.is_dir() else []:
+        try:
+            m = load_model(p)
+            problems = check_model(m)
+            sport = next((s for s, ch in SPORT_CHANNELS.items() if set(m.channels) <= set(ch)), None)
+            if sport is None:
+                problems.append(f"channels {m.channels} match neither runs {SPORT_CHANNELS['run']} nor rides")
+            out.append(
+                {"id": p.name, "name": f"{p.name} ({m.name} v{m.version})", "sport": sport, "problems": problems}
+            )
+        except Exception as e:
+            out.append({"id": p.name, "name": p.name, "sport": None, "problems": [f"{type(e).__name__}: {e}"]})
+    return out
+
+
+def build_model(root: Path, params: dict) -> HRModel:
+    """The model a (normalized) fit request names."""
+    sport = params["sport"]
+    if params["model"] == "builtin":
+        if sport == "run":
+            return RunGapModel()
+        cad = params["cad_form"]
+        return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"])
+    name = params["model"]
+    if not _MODEL_FILE.fullmatch(name) or not (models_dir(root) / name).is_file():
+        raise ValueError(f"no model file {name!r} in {models_dir(root)}")
+    m = load_model(models_dir(root) / name)
+    problems = check_model(m)
+    if problems:
+        raise ValueError(f"{name}: " + "; ".join(problems))
+    if not set(m.channels) <= set(SPORT_CHANNELS[sport]):
+        raise ValueError(f"{name} reads {m.channels}; a {sport} has {SPORT_CHANNELS[sport]}")
+    return m
+
+
+def model_for(fit: Fit) -> HRModel:
+    """Rebuilds the model a fit was made with; ValueError when that model is gone or its version changed."""
+    if fit.model_name == "run_gap":
+        m = RunGapModel()
+    elif fit.model_name == "ride_power":
+        m = RidePowerModel(**fit.model_options)
+    elif fit.options.get("model_path"):
+        m = load_model(fit.options["model_path"])
+    else:
+        raise ValueError(f"cannot rebuild model {fit.model_name!r}")
+    if m.name != fit.model_name or m.version != fit.model_version:
+        raise ValueError(f"the fit used {fit.model_name} v{fit.model_version}; the model is now {m.name} v{m.version}")
+    return m
+
+
+# --- fit requests -------------------------------------------------------------------------------------------
+
+
+def normalize(params: dict) -> dict:
+    """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
+    {kind, days, until}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
+    name."""
+    p = dict(params or {})
+    sport = p.get("sport", "run")
+    if sport not in SPORTS:
+        raise ValueError(f"sport must be one of {SPORTS}")
+    win = dict(p.get("window") or {})
+    kind = win.get("kind", "boxcar")
+    if kind not in WINDOWS:
+        raise ValueError(f"window kind must be one of {WINDOWS}")
+    days = win.get("days") or DEFAULT_DAYS[sport]
+    if not float(days) > 0:
+        raise ValueError("window days must be positive")
+    until = win.get("until") or None
+    if until is not None:
+        date.fromisoformat(until)
+    cad = p.get("cad_form", "linear")
+    if cad not in (*CAD_FORMS, None, "none"):
+        raise ValueError(f"cad_form must be one of {CAD_FORMS} or none")
+    ids = p.get("ids")
+    if ids is not None and (not isinstance(ids, list) or not ids):
+        raise ValueError("ids must be a non-empty list of activity ids, or null")
+    surface = p.get("surface", "road")
+    if surface not in ("road", "trail", "both"):
+        raise ValueError("surface must be road, trail or both")
+    n_boot = int(p.get("n_boot", 200))
+    if not 0 <= n_boot <= 2000:
+        raise ValueError("n_boot must be between 0 and 2000")
+    return {
+        "sport": sport,
+        "model": p.get("model") or "builtin",
+        "ids": [A.check_aid(str(i)) for i in ids] if ids else None,
+        "surface": surface if sport == "run" else None,
+        "window": {"kind": kind, "days": float(days), "until": until},
+        "robust": bool(p.get("robust", False)),
+        "hourly": bool(p.get("hourly", False)),
+        "slow": bool(p.get("slow", True)),
+        "cad_form": cad if sport == "ride" else None,
+        "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
+        "n_boot": n_boot,
+        "cv": bool(p.get("cv", True)),
+        "compare": bool(p.get("compare", True)),
+        "workers": p.get("workers"),
+        "start_from": p.get("start_from"),
+        "name": (p.get("name") or "").strip() or None,
+    }
+
+
+def window_end(until: str | None) -> datetime:
+    """The (exclusive) end of a window that runs through local date ``until`` (default today)."""
+    d = date.fromisoformat(until) if until else datetime.now().astimezone().date()
+    return datetime(d.year, d.month, d.day).astimezone() + timedelta(days=1)
+
+
+def window_span(window: dict, at: datetime) -> datetime | None:
+    """Oldest start time a window ending at ``at`` gives any weight."""
+    if window["kind"] == "boxcar":
+        return at - timedelta(days=window["days"])
+    if window["kind"] == "exp":
+        return at - timedelta(days=EXP_CUT * window["days"])
+    return None
+
+
+def window_weights(dates, window: dict, at: datetime) -> np.ndarray:
+    if window["kind"] == "single":
+        return (np.array([d.timestamp() for d in dates], float) < at.timestamp()).astype(float)
+    return kernel_weights(dates, at, window["kind"], window["days"])
+
+
+def fix_for(model: HRModel, params: dict) -> dict:
+    """Held parameters: the slow stage off means d = 0 with p_d and tau_w, then unidentified, at x0."""
+    if params["slow"]:
+        return {}
+    x0 = {p.name: p.x0 for p in model.params}
+    if "d" not in x0:
+        raise ValueError(f"model {model.name} has no slow stage (no parameter d) to switch off")
+    return {"d": 0.0, **{k: x0[k] for k in ("p_d", "tau_w") if k in x0}}
+
+
+def fit_kwargs(model: HRModel, params: dict) -> dict:
+    return dict(robust=params["robust"], f_scale=F_SCALE, stride=STRIDE, fix=fix_for(model, params))
+
+
+def candidate_rows(root: Path, pid: str, params: dict, since: datetime | None, at: datetime) -> list[dict]:
+    """Activity rows a request covers, oldest first: its explicit ids, or the rows the selection rules admit
+    with since <= start < at."""
+    rows = A.list_activities(root, pid)
+    if params["ids"]:
+        by_id = {r["id"]: r for r in rows}
+        missing = [i for i in params["ids"] if i not in by_id]
+        if missing:
+            raise ValueError(f"no activities {missing}")
+        out = [by_id[i] for i in params["ids"]]
+        wrong = [r["id"] for r in out if r["sport"] != params["sport"]]
+        if wrong:
+            raise ValueError(f"activities {wrong} are not {params['sport']}s")
+        return sorted(out, key=lambda r: r["start"] or "")
+    out = A.eligible(rows, params["sport"], params["surface"] or "both")
+    lo = since.timestamp() if since else -np.inf
+    return [r for r in out if lo <= datetime.fromisoformat(r["start"]).timestamp() < at.timestamp()]
+
+
+def prepare(session, params: dict):
+    """Session as fitted: split into hour-long baseline segments when the request asks for them."""
+    return split_segments(session, 3600.0) if params.get("hourly") else session
+
+
+def load_sessions(root: Path, pid: str, rows: list[dict], params: dict, log=print):
+    """(sessions, skipped [(aid, reason)]) for the rows, prepared for the fit."""
+    out, skipped = [], []
+    for r in rows:
+        try:
+            out.append(prepare(A.load_session(root, pid, r["id"]), params))
+        except ValueError as e:
+            skipped.append((r["id"], str(e)))
+            log(f"skipping {r['id']}: {e}")
+    return out, skipped
+
+
+def session_baseline(h: np.ndarray) -> float:
+    """One number per session for trends: the mean over its segments."""
+    return float(np.mean(h))
+
+
+def write_baselines(d: Path, ids, dates, hs) -> None:
+    write_json(
+        d / "baselines.json",
+        {"ids": list(ids), "dates": [x.isoformat() for x in dates], "h": [session_baseline(h) for h in hs]},
+    )
+
+
+def save_heldout(d: Path, preds) -> None:
+    np.savez(d / "heldout.npz", pred=np.concatenate(preds), offsets=np.r_[0, np.cumsum([len(p) for p in preds])])
+
+
+def read_heldout(d: Path) -> list[np.ndarray] | None:
+    p = d / "heldout.npz"
+    if not p.is_file():
+        return None
+    with np.load(p) as z:
+        o = z["offsets"]
+        return [z["pred"][o[i] : o[i + 1]] for i in range(len(o) - 1)]
+
+
+def write_meta(d: Path, meta: dict) -> dict:
+    """meta.json, last: the fit becomes visible."""
+    meta = {"id": d.name, "created": now_iso(), **meta}
+    write_json(d / "meta.json", meta)
+    return meta
+
+
+# --- one session under a fit --------------------------------------------------------------------------------
+
+
+def errors(session, pred) -> tuple[float, float]:
+    """(RMS, mean) of modeled minus measured HR, skipping the first 2 min as the fit's scoring does."""
+    e = scored(session, pred)
+    return (float(np.sqrt(np.mean(e**2))), float(np.mean(e))) if len(e) else (np.nan, np.nan)
+
+
+def _status(fit: Fit, aid: str):
+    try:
+        return fit.session_ids.index(aid)
+    except ValueError:
+        return None
+
+
+def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
+    """One activity under a fit: modeled HR with its own baseline (from the fit if the session was in it, else
+    fitted with the fit's parameters held, which makes it out-of-sample), the held-out prediction from
+    cross-validation where there is one, and the errors."""
+    d = fit_dir(root, pid, fid)
+    fit, meta = Fit.load(d), read_json(d / "meta.json")
+    model = model_for(fit)
+    s = prepare(A.load_session(root, pid, aid), meta["params"])
+    i = _status(fit, aid)
+    o = fit.options
+    if i is not None:
+        h = fit.h[i]
+        w = float(fit.w[i])
+    else:
+        (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
+        w = 0.0
+    pred = model.predict(fit.theta, h[s.seg], s)
+    held = read_heldout(d)
+    held = held[i] if held is not None and i is not None else None
+    return {"session": s, "model": model, "fit": fit, "meta": meta, "h": h, "weight": w, "in_fit": i is not None,
+            "pred": pred, "heldout": held, "errors": errors(s, pred),
+            "heldout_errors": errors(s, held) if held is not None else None}  # fmt: skip
+
+
+def performance(root: Path, pid: str, fid: str) -> list[dict]:
+    """Errors of every session of the fit's sport under the fit: its own sessions and every activity the
+    selection rules admit. Out-of-sample baselines are fitted with the parameters held. Cached in perf.json,
+    keyed by each raw file's size and mtime."""
+    d = fit_dir(root, pid, fid)
+    fit, meta = Fit.load(d), read_json(d / "meta.json")
+    params = meta["params"]
+    rows = {r["id"]: r for r in A.list_activities(root, pid, sport=meta["sport"])}
+    want = list(
+        dict.fromkeys(fit.session_ids + [r["id"] for r in A.eligible(list(rows.values()), meta["sport"], "both")])
+    )
+    want = [a for a in want if a in rows]
+    perf_path = d / "perf.json"
+    try:
+        cache = read_json(perf_path)
+    except (NotFound, ValueError):
+        cache = {}
+    fps = {a: A.fingerprint(root, pid, a) for a in want}
+    todo = [a for a in want if cache.get(a, {}).get("fp") != fps[a]]
+    if todo:
+        model = model_for(fit)
+        held = read_heldout(d)
+        sessions, skipped = load_sessions(root, pid, [rows[a] for a in todo], params, log=lambda m: None)
+        bad = {a for a, _ in skipped}
+        todo = [a for a in todo if a not in bad]
+        out_ids = [a for a in todo if _status(fit, a) is None]
+        by_id = dict(zip(todo, sessions))
+        hs = {}
+        if out_ids:
+            o = fit.options
+            for a, h in zip(out_ids, baselines(model, fit.theta, [by_id[a] for a in out_ids], robust=o["robust"],
+                                              f_scale=o["f_scale"], stride=o["stride"])):  # fmt: skip
+                hs[a] = h
+        for a in todo:
+            s, i = by_id[a], _status(fit, a)
+            h = fit.h[i] if i is not None else hs[a]
+            rms, mean = errors(s, model.predict(fit.theta, h[s.seg], s))
+            hrms = errors(s, held[i])[0] if held is not None and i is not None else None
+            cache[a] = {"fp": fps[a], "rms": rms, "mean": mean, "rms_heldout": hrms, "baseline": session_baseline(h),
+                        "in_fit": i is not None, "weight": float(fit.w[i]) if i is not None else 0.0}  # fmt: skip
+        for a, reason in skipped:
+            cache[a] = {"fp": fps[a], "error": reason}
+        write_json(perf_path, cache)
+    out = []
+    for a in want:
+        c = cache.get(a, {})
+        if "error" in c:
+            continue
+        out.append({**{k: v for k, v in c.items() if k != "fp"}, "id": a, "row": rows[a]})
+    return out
+
+
+# --- new activities -----------------------------------------------------------------------------------------
+
+
+def forecasts_path(root: Path, pid: str) -> Path:
+    return fits_dir(root, pid) / "forecasts.json"
+
+
+def list_forecasts(root: Path, pid: str, sport: str | None = None) -> list[dict]:
+    try:
+        recs = read_json(forecasts_path(root, pid))
+    except NotFound:
+        return []
+    out = [r for r in recs.values() if sport is None or r["sport"] == sport]
+    return sorted(out, key=lambda r: r["date"] or "")
+
+
+def _trend_forecast(fit_d: Path, fit: Fit, when: datetime) -> tuple[float, float]:
+    """(mean, sd) of a new session's baseline from the trend of the fit's baselines."""
+    from mikes_app.core.trend import fit_trend
+
+    b = read_json(fit_d / "baselines.json")
+    dates = [datetime.fromisoformat(x) for x in b["dates"]]
+    if len(dates) >= 3:
+        try:
+            m, v = fit_trend(dates, b["h"]).forecast(when)
+            return m, float(np.sqrt(v))
+        except (ValueError, FloatingPointError):
+            pass
+    return fit.h_typ, float(np.std(b["h"])) if len(b["h"]) > 1 else np.nan
+
+
+def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
+    """For new activities: under the current fit of each one's sport, fit the session's baseline with the
+    parameters held and record the forecast error, before the session is used in any fit: modeled HR with the
+    baseline the trend forecasts (the true forecast) and with the session's own fitted baseline. Returns
+    {"forecasts": [record], "refit": {sport: fit request} for each sport that got a new session}. A refit is
+    offered, never started."""
+    out, refit = [], {}
+    rows = {r["id"]: r for r in A.list_activities(root, pid)}
+    with _locked(fits_dir(root, pid) / ".forecasts.lock"):
+        try:
+            recs = read_json(forecasts_path(root, pid))
+        except NotFound:
+            recs = {}
+        for aid in aids:
+            r = rows.get(aid)
+            if not r or not r["sport"] or aid in recs or r["exclude"] or r["flags"]:
+                continue
+            fid = get_current(root, pid, r["sport"])
+            if fid is None:
+                continue
+            d = fit_dir(root, pid, fid)
+            meta = read_json(d / "meta.json")
+            if r["sport"] == "run" and meta["params"]["surface"] not in ("both", r["surface"]):
+                continue
+            try:
+                fit = Fit.load(d)
+                if aid in fit.session_ids:
+                    continue
+                model = model_for(fit)
+                s = prepare(A.load_session(root, pid, aid), meta["params"])
+                o = fit.options
+                (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
+                when = datetime.fromisoformat(r["start"])
+                hm, hsd = _trend_forecast(d, fit, when)
+                rms_f, mean_f = errors(s, model.predict(fit.theta, np.full(len(s.t), hm), s))
+                rms_b, mean_b = errors(s, model.predict(fit.theta, h[s.seg], s))
+            except (ValueError, NotFound) as e:
+                log(f"no forecast for {aid}: {e}")
+                continue
+            hb = session_baseline(h)
+            rec = {
+                "id": aid,
+                "sport": r["sport"],
+                "date": r["start"],
+                "fit_id": fid,
+                "recorded": now_iso(),
+                "baseline": hb,
+                "baseline_forecast": hm,
+                "baseline_sd": hsd,
+                "z": (hb - hm) / hsd if hsd and np.isfinite(hsd) else None,
+                "rms_forecast": rms_f,
+                "mean_forecast": mean_f,
+                "rms_fitted_baseline": rms_b,
+                "mean_fitted_baseline": mean_b,
+            }
+            recs[aid] = rec
+            out.append(rec)
+            if meta["params"]["ids"] is None:
+                refit[r["sport"]] = refit_request(meta)
+        if out:
+            write_json(forecasts_path(root, pid), recs)
+    return {"forecasts": out, "refit": refit or None}
+
+
+def refit_request(meta: dict) -> dict:
+    """The fit request that refits a fit's newest window, warm-started from its parameters, with the fast
+    jackknife band instead of the bootstrap."""
+    p = json.loads(json.dumps(meta["params"]))
+    p["window"]["until"] = None
+    p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None)
+    return p
