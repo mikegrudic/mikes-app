@@ -418,7 +418,8 @@ NOT_OPTIONS = {"on_route", "stop", "quiet", "verbose", "closures", "_target_gain
 
 # On the panel itself; everything else goes in the Advanced dialog.
 COMMON = ["start", "distance", "time", "pace", "gap", "gain_target", "topology", "end", "end_trailheads", "roads",
-          "roads_only", "max_road_fraction", "minimize", "time_limit_s", "road_curve", "trail_curve", "sicko"]  # fmt: skip
+          "roads_only", "max_road_fraction", "minimize", "time_limit_s", "road_curve", "trail_curve", "sicko",
+          "repeat_min"]  # fmt: skip
 ADVANCED = [f for f in SearchOptions.model_fields if f not in COMMON]
 
 
@@ -569,6 +570,7 @@ def finder_schema(units: Literal["imperial", "metric"] = "imperial"):
         "units": {"dist": u.dist, "climb": u.elev, "short": u.elev, "pace": f"/{u.dist}"},
         "chart": {"x_format": fmt.hint("num", "s", 1), "y_format": fmt.hint("num", u.elev, 0)},
         "max_road_fraction": VM_DEFAULTS["max_road_fraction"],
+        "repeat_min": round(VM_DEFAULTS["repeat_min_mi"] * MI / (MI if units == "imperial" else 1000.0), 2),
         "search_smooth_default": SETTINGS["search_smooth_m"],
         "spurify": SpurifyOptions.model_json_schema(),
     }

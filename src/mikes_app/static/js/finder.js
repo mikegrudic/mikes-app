@@ -14,7 +14,7 @@ const LATLON = /^\s*(-?\d+(?:\.\d*)?)\s*[,\s]\s*(-?\d+(?:\.\d*)?)\s*$/;
 
 const DEFAULTS = {
   starts: [''], budget: 'distance', distance: '', time: '', gap: '', pace: '', climb: '',
-  topology: 'lollipop', endMode: 'point', end: '', surface: 'trails', maxRoad: '', minimize: false, sicko: false,
+  topology: 'lollipop', repeatMin: '', endMode: 'point', end: '', surface: 'trails', maxRoad: '', minimize: false, sicko: false,
   timeLimit: '', roadCurve: '', trailCurve: '', advanced: {}, more: false, spurMode: 'extra', spurAmount: '',
 };
 
@@ -142,9 +142,17 @@ export async function mount(el, ctx) {
     showShape();
   };
   const takesEnd = () => topo[st.topology].takes_end;
+  // Shown with the repeat shape only. An earlier version kept it among the advanced options.
+  if (st.advanced.repeat_min != null && !st.repeatMin) st.repeatMin = String(st.advanced.repeat_min);
+  delete st.advanced.repeat_min;
+  const repeatRow = h('div', { class: 'field-row finder-repeat', title: schema.schema.properties.repeat_min.description },
+    h('label', {}, 'Shortest stretch'),
+    numField('repeatMin', { class: 'finder-num', placeholder: String(schema.repeat_min), 'aria-label': 'Shortest stretch to lap' }),
+    h('span', {}, u.dist));
   function showShape() {
     const t = topo[st.topology];
     topoDesc.textContent = t.description;
+    repeatRow.hidden = st.topology !== 'repeat';
     endBox.hidden = !t.takes_end;
     endSel.querySelector('option[value=none]').hidden = st.topology !== 'any';
     if (st.topology !== 'any' && st.endMode === 'none') endSel.value = st.endMode = 'point';
@@ -154,7 +162,7 @@ export async function mount(el, ctx) {
   }
   topoSel.addEventListener('change', () => { st.topology = topoSel.value; keep(); showShape(); });
   endSel.addEventListener('change', () => { st.endMode = endSel.value; keep(); showShape(); });
-  const shapeBox = h('fieldset', {}, h('legend', {}, 'Shape'), h('div', { class: 'field-row' }, topoSel), topoDesc, endBox);
+  const shapeBox = h('fieldset', {}, h('legend', {}, 'Shape'), h('div', { class: 'field-row' }, topoSel), topoDesc, repeatRow, endBox);
 
   // ---- surface ----
   const maxRoad = numField('maxRoad', { max: 1, step: 0.05, class: 'finder-num', placeholder: String(schema.max_road_fraction), 'aria-label': 'Max road fraction' });
@@ -279,6 +287,7 @@ export async function mount(el, ctx) {
       b[paceKey()] = st[paceKey()].trim() || null;
     }
     b.topology = st.topology;
+    if (st.topology === 'repeat') b.repeat_min = num(st.repeatMin);
     if (takesEnd() && st.endMode === 'point') b.end = st.end.trim() ? [st.end] : null;
     if (takesEnd() && st.endMode === 'trailhead') b.end_trailheads = true;
     b.roads = st.surface === 'roads';

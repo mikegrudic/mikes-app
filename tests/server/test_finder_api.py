@@ -63,7 +63,8 @@ def test_schema_lists_every_option_once_with_units(client):
     fields = set(s["schema"]["properties"])
     assert set(s["common"]) | set(s["advanced"]) == fields
     assert not set(s["common"]) & set(s["advanced"])
-    assert {"start", "distance", "topology", "sicko", "road_curve"} <= set(s["common"])
+    assert {"start", "distance", "topology", "sicko", "road_curve", "repeat_min"} <= set(s["common"])
+    assert s["repeat_min"] == 0.1 and client.get("/api/finder/schema?units=metric").json()["repeat_min"] == 0.16
     assert {"dem", "smooth", "turn_penalty", "max_sac", "both_sides"} <= set(s["advanced"])
     props = s["schema"]["properties"]
     assert props["distance"]["title"] == "Distance (mi)" and props["turn_penalty"]["title"] == "Turn penalty (ft)"

@@ -302,3 +302,18 @@ def test_phone_leads_with_location_budget_and_search(phone):
     assert search.bounding_box()["height"] >= 44
     find.get_by_role("button", name="More options ▾").click()
     assert find.get_by_label("Shape").is_visible()
+
+
+def test_repeat_minimum_is_on_the_panel_for_the_repeat_shape(app):
+    fake = FakeSearch(app)
+    find = open_find(app)
+    fill_basic(find)
+    shortest = find.get_by_label("Shortest stretch to lap")
+    assert not shortest.is_visible()
+    find.get_by_label("Shape").select_option("repeat")
+    assert shortest.is_visible() and shortest.get_attribute("placeholder") == "0.1"
+    shortest.fill("0.25")
+    find.get_by_role("button", name="Search").click()
+    app.wait_for_function("document.querySelector('#route-find .finder-progress').hidden === false")
+    body = fake.posted("/finder/search")[0]
+    assert body["topology"] == "repeat" and body["repeat_min"] == 0.25
