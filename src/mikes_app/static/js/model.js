@@ -3,7 +3,7 @@
 // Every number and string shown comes from the server; this module only lays out and draws.
 
 import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
-import { chart, VGA } from './chart.js';
+import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
@@ -104,6 +104,7 @@ export async function mount(el, ctx) {
       { key: 'type_str', title: 'Type', width: '64px' },
       { key: 'duration_str', title: 'Time', align: 'right', width: '52px' },
       { key: 'avg_hr_str', title: 'HR', align: 'right', width: '52px' },
+      { key: 'bad', title: '', width: '14px', render: badMark, tip: (a) => a.bad_str },
       { key: 'mark', title: '!', width: '16px', render: mark, tip: why },
     ];
     const t = renderTable(cols, rows, {
@@ -117,6 +118,9 @@ export async function mount(el, ctx) {
       + (activities.length > rows.length ? ` (${activities.length - rows.length} excluded hidden)` : '');
     noteChecked();
   }
+
+  // A hatched square, as the plots shade them, for an activity with stretches flagged as bad data.
+  const badMark = (a) => (a.bad?.length || a.n_bad ? h('i', { class: 'm-badmark' }) : '');
 
   function noteChecked() {
     checkedNote.textContent = checked.size ? `Fit uses the ${checked.size} ticked` : 'Fit uses the selection rules';
@@ -359,6 +363,7 @@ export async function mount(el, ctx) {
   // ---- Sessions: performance table and one session's plot ----
   const sessHead = h('div', { class: 'm-sesshead' });
   const sessNums = h('div', { class: 'm-sessnums' });
+  const sessBad = h('div', { class: 'm-sessbad' });
   // Each plot is a strip: a heading line with its keys, then the chart; only the bottom chart labels the time axis.
   const strip = (cls, plot) => {
     const head = h('div', { class: 'm-plothead' });
@@ -373,7 +378,7 @@ export async function mount(el, ctx) {
   const sideHandle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', onclick: () => { st.sessSide = !sideOpen(); keep(); foldSide(); } });
   const sideOpen = () => st.sessSide !== false;
   const sessPane = h('div', { class: 'm-session' },
-    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessNums));
+    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessNums, sessBad));
   function foldSide() {
     sessPane.classList.toggle('m-side-folded', !sideOpen());
     sideHandle.textContent = sideOpen() ? '▶' : '◀';
@@ -399,7 +404,10 @@ export async function mount(el, ctx) {
     drawPerf();
     const f = fits.find((x) => x.id === fitId);
     if (selectedAid && f && f.sport === selectedSport) await drawSession(selectedAid, fitId);
-    else clear(sessHead, h('p', { class: 'muted' }, 'Select a session in either table to plot it under this fit.'));
+    else {
+      clear(sessHead, h('p', { class: 'muted' }, 'Select a session in either table to plot it under this fit.'));
+      clear(sessBad);
+    }
   }
 
   function drawPerf() {
@@ -411,7 +419,9 @@ export async function mount(el, ctx) {
       { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
       { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px' },
       { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px' },
-      { key: 'status', title: 'Sample' },
+      { key: 'n_bad', title: 'Bad', render: (r) => (r.n_bad ? [badMark(r), ` ${r.n_bad}`] : ''), tip: (r) => r.bad_str, width: '36px' },
+      { key: 'status', title: 'Sample', render: (r) => [r.status, r.bad_mark ? h('span', { class: 'm-differs' }, ` · ${r.bad_mark}`) : null],
+        tip: (r) => (r.bad_differs ? 'Its flagged stretches are not the ones this fit left out: refit to apply them.' : null) },
     ];
     const k = perfSort.key;
     const rows = [...perfRows].sort((a, b) => {
@@ -453,6 +463,8 @@ export async function mount(el, ctx) {
   }
 
   let sessToken = 0;
+  let shown = null; // the session drawn, as the server sent it
+  const SESSION_CHARTS = ['hr', 'res', 'in1', 'in2'];
   async function drawSession(aid, fid) {
     const token = ++sessToken;
     clear(sessHead, h('span', { class: 'muted' }, 'Loading session…'));
@@ -464,8 +476,11 @@ export async function mount(el, ctx) {
       return;
     }
     if (token !== sessToken) return;
-    clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('p', { class: 'm-statusline' }, s.status_str));
+    shown = s;
+    clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('p', { class: 'm-statusline' }, s.status_str),
+      s.bad_note ? h('p', { class: 'm-statusline m-badnote' }, s.bad_note) : null);
     clear(sessNums, h('fieldset', {}, h('legend', {}, 'This session'), kv(s.numbers)));
+    drawBadList(s);
     const series = [{ label: 'Measured', color: VGA.black }, { label: s.status === 'in-sample' ? 'Model (in-sample)' : 'Model (out-of-sample)', color: VGA.navy, width: 2 }];
     const data = [s.t_min, s.hr, s.model];
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
@@ -477,7 +492,8 @@ export async function mount(el, ctx) {
     const grade = s.inputs.find((i) => i.key === 'grade');
     const in1Series = want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format }));
     // every strip in place before any chart measures its box
-    clear(hrStrip.head, h('span', { class: 'm-plottitle' }, 'Heart rate, bpm'), keys(series.map(keyOf)));
+    const badKey = s.bad.length ? [['flagged as bad data', VGA.gray, 'hatch']] : [];
+    clear(hrStrip.head, h('span', { class: 'm-plottitle' }, 'Heart rate, bpm'), keys([...series.map(keyOf), ...badKey]));
     clear(resStrip.head, h('span', { class: 'm-plottitle' }, 'Error, bpm'), rs.length > 1 ? keys(rs.map(keyOf)) : null);
     const in1 = strip('m-s-in', plotBox('m-in'));
     clear(in1.head, want.length === 1 ? h('span', { class: 'm-plottitle' }, want[0].label) : keys(in1Series.map(keyOf)));
@@ -489,14 +505,64 @@ export async function mount(el, ctx) {
     }
     clear(inBox, in1.el, in2?.el);
 
+    // a drag on any of them selects a stretch, offering to zoom to it or flag it
+    const common = { group: SESSION_GROUP, spans: s.bad.map((b) => [b.from_min, b.to_min]), onSelect: pickStretch };
     const x = { format: s.t_format, bare: true };
     const bottom = { label: 'minutes', format: s.t_format };
-    draw('hr', hrBox, { series, data, group: SESSION_GROUP, x, y: { format: s.hr_format } });
+    draw('hr', hrBox, { ...common, series, data, x, y: { format: s.hr_format } });
     rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2], tip: false });
     rd.push(s.t_min.map(() => 0));
-    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, x, y: { format: s.residual_format } });
-    draw('in1', in1.el.lastChild, { series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, x: grade ? x : bottom });
-    if (in2) draw('in2', in2.el.lastChild, { series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: bottom });
+    draw('res', resBox, { ...common, series: rs, data: rd, x, y: { format: s.residual_format } });
+    draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom });
+    if (in2) draw('in2', in2.el.lastChild, { ...common, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom });
+  }
+
+  // ---- stretches flagged as bad data ----
+  let lastUp = null; // where the last drag ended: the menu opens there
+  document.addEventListener('mouseup', (ev) => { lastUp = { x: ev.clientX, y: ev.clientY }; }, true);
+  const clearSelections = () => SESSION_CHARTS.forEach((k) => charts.get(k)?.clearSelect());
+
+  function pickStretch(x0, x1) {
+    const s = shown;
+    if (x0 == null || !s?.t_min.length) return;
+    const lo = Math.max(x0, s.t_min[0]), hi = Math.min(x1, s.t_min[s.t_min.length - 1]);
+    if (!(hi > lo)) return clearSelections();
+    const range = `${fmtValue(lo, s.t_format)}–${fmtValue(hi, s.t_format)}`;
+    const at = lastUp || { x: innerWidth / 2, y: innerHeight / 2 };
+    popupMenu(at.x, at.y, [
+      { label: `Zoom to ${range}`, onClick: () => charts.get('hr')?.zoomTo(lo, hi) },
+      { label: 'Flag as bad data…', onClick: () => flagStretch(s, lo, hi, range) },
+    ], { onClose: clearSelections });
+  }
+
+  async function flagStretch(s, lo, hi, range) {
+    const reason = h('input', { type: 'text', class: 'wide', placeholder: 'strap dropout, GPS under trees, …' });
+    const v = await dialog({
+      title: 'Flag as bad data',
+      body: h('div', {},
+        h('p', { class: 'm-dlgtext' }, `Leave ${range} of this session out of every fit made from now on. Fits already made keep what they used until you refit.`),
+        h('div', { class: 'field-row-stacked' }, h('label', {}, 'Reason (optional)'), reason)),
+      buttons: [{ label: 'Flag', value: true, default: true }, { label: 'Cancel', value: false }],
+    }).result;
+    if (v !== true) return;
+    await setBad(s, [...s.bad, { from: lo * 60, to: hi * 60, reason: reason.value.trim() }]);
+  }
+
+  async function setBad(s, bad) {
+    await ctx.api.patch(ctx.p(`/activities/${s.id}`), { bad: bad.map(({ from, to, reason }) => ({ from, to, reason })) });
+    perfFor = null;
+    await refreshActivities();
+    if (views.current() === 'sessions') await renderView();
+  }
+
+  function drawBadList(s) {
+    const rows = s.bad.map((b) => h('tr', {},
+      h('td', { class: 'm-badrange' }, h('i', { class: 'm-badmark' }), ` ${b.range_str}`, h('span', { class: 'muted' }, ` (${b.length_str})`),
+        b.reason ? h('div', { class: 'm-badreason' }, b.reason) : null),
+      h('td', {}, h('button', { type: 'button', class: 'm-badremove', title: 'Use this stretch again in fits made from now on', onclick: () => setBad(s, s.bad.filter((x) => x !== b)) }, 'Remove'))));
+    clear(sessBad, h('fieldset', {}, h('legend', {}, 'Flagged as bad data'),
+      rows.length ? h('table', { class: 'm-badlist' }, h('tbody', {}, rows)) : h('p', { class: 'muted m-badnone' }, 'Nothing flagged.'),
+      ctx.phone ? null : h('p', { class: 'm-note' }, 'Drag across a plot to select a stretch, then zoom to it or flag it. Double-click a plot to see all of it.')));
   }
 
   // ---- Trends ----

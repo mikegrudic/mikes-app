@@ -170,3 +170,16 @@ def test_session_plots_stay_legible(model, size):
     )
     model.locator(".m-sidehandle").click()
     expect(model.locator(".m-sessside")).to_be_visible()
+
+
+def test_session_tips_give_each_unit_once(model):
+    model.set_viewport_size({"width": 1400, "height": 900})
+    model.get_by_role("tab", name="Sessions").click()
+    model.locator(".m-perf tbody tr", has_text="in-sample").first.click()
+    model.locator(".m-sessplots .uplot").nth(3).wait_for()
+    model.wait_for_timeout(300)
+    point(model, ".m-s-in .m-in", 0.5)
+    speeds = tip(model, ".m-s-in .m-in")
+    expect(speeds).to_have_text(re.compile(r"^\d+:\d\d\nSpeed \d+\.\d\d mph\nGrade-adjusted speed \d+\.\d\d mph$"))
+    expect(tip(model, ".m-s-grade .m-in")).to_have_text(re.compile(r"^\d+:\d\d\nGrade −?\d+\.\d %$"))
+    expect(tip(model, ".m-hr")).to_contain_text(re.compile(r"\nMeasured \d+ bpm\n"))

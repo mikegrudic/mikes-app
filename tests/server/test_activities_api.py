@@ -92,8 +92,9 @@ def activity_fit(
     return out + struct.pack("<H", _crc(out))
 
 
-def synth_run(seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_sport="generic"):
-    """FIT bytes of a run whose HR follows the running model at theta with baseline h, over rolling hills."""
+def synth_run(seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_sport="generic", corrupt=None):
+    """FIT bytes of a run whose HR follows the running model at theta with baseline h, over rolling hills.
+    corrupt(t, hr, v) -> (hr, v) spoils the recording after the model has made the HR (a strap or GPS fault)."""
     rng = np.random.default_rng(seed)
     t = np.arange(0, minutes * 60, step)
     ph = rng.uniform(0, 2 * np.pi)
@@ -105,6 +106,8 @@ def synth_run(seed, start, minutes=20, h=100.0, theta=RUN_THETA, step=2.0, sub_s
     s = make_session(t, hr, {"v": v, "g": g})
     hr = RunGapModel().predict(theta, np.full(len(t), h), s) + rng.normal(0, 0.5, len(t))
     hr[0] = 115.0
+    if corrupt is not None:
+        hr, v = corrupt(t, hr.copy(), v.copy())
     return activity_fit(t, hr, start=start, sport="running", sub_sport=sub_sport, speed=v, altitude=alt)
 
 

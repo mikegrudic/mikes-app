@@ -19,6 +19,7 @@ from hrmodel.fit import bootstrap, cross_validate, fit, grade_curve_table, jackk
 from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
+from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.profiles import get_settings
 
@@ -39,20 +40,22 @@ def window_label(p, until):
 
 
 def select(ctx, p):
-    """Model, fit options, the sessions with positive weight and their weights, and the window's end."""
+    """Model, fit options, the sessions with positive weight and their weights, the window's end, the sessions
+    skipped, and the flagged stretches the sessions were loaded without."""
     root, pid = ctx.data_root, ctx.pid
     model = F.build_model(root, p)
     kw = F.fit_kwargs(model, p)
     at = F.window_end(p["window"]["until"])
     rows = F.candidate_rows(root, pid, p, F.eligible_since(p["window"], at), at)
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
-    sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log)
+    bad = A.bad_spans(root, pid)
+    sessions, skipped = F.load_sessions(root, pid, rows, p, log=ctx.log, bad=bad)
     w = F.window_weights([s.start for s in sessions], p["window"], at) if sessions else np.zeros(0)
     sessions = [s for s, wi in zip(sessions, w) if wi > 0]
     w = w[w > 0]
     if len(sessions) < 2:
         raise ValueError(f"{len(sessions)} session(s) in the window; a fit needs at least two")
-    return model, kw, sessions, w, at, skipped
+    return model, kw, sessions, w, at, skipped, F.bad_used(sessions, bad)
 
 
 def cv_summary(err):
@@ -68,7 +71,7 @@ def fixed_curve_model(name):
 def run(ctx):
     p = F.normalize(ctx.params, get_settings(ctx.data_root, ctx.pid))
     root, pid = ctx.data_root, ctx.pid
-    model, kw, sessions, w, at, skipped = select(ctx, p)
+    model, kw, sessions, w, at, skipped, bad = select(ctx, p)
     n = len(sessions)
     until = (at - timedelta(days=1)).date().isoformat()
     ctx.log(f"{n} sessions, model {model.name} v{model.version}, {p['window']}")
@@ -150,6 +153,7 @@ def run(ctx):
             "estimator": ens.method,
             "n_draws": len(ens.draws),
             "skipped": [{"id": a, "reason": r} for a, r in skipped],
+            "bad": bad,
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:

@@ -85,6 +85,7 @@ def test_model_readout_drag_zoom_and_trend_dates(app, tmp_path):
 
     full = x_range(app, ".m-hr")
     drag(app, ".m-hr", 0.2, 0.5)
+    app.locator(".popup-menu li", has_text="Zoom to").click()  # a drag selects; zoom is one of its choices
     lo, hi = x_range(app, ".m-hr")
     assert full[0] < lo < hi < full[1]
     assert x_range(app, ".m-res") == [lo, hi]  # the session's charts zoom together

@@ -21,6 +21,7 @@ class ActivityPatch(BaseModel):
     exclude: bool | None = None
     reason: str | None = None
     surface: str | None = "unset"  # "road" | "trail" | null (from the FIT file); absent leaves it
+    bad: list[dict] | None = None  # [{"from", "to" (s from the first record), "reason"}]: replaces the list
 
 
 class GarminKey(BaseModel):
@@ -52,10 +53,29 @@ def hr_str(v) -> str:
     return fmt.MISSING if v is None or not np.isfinite(v) else f"{v:.0f} bpm"
 
 
+def bad_out(bad: list[dict]) -> list[dict]:
+    """Flagged stretches with their times in minutes (the session plots' x) and as text."""
+    return [
+        {**r, "from_min": r["from"] / 60, "to_min": r["to"] / 60,
+         "range_str": f"{fmt.duration(r['from'])}–{fmt.duration(r['to'])}",
+         "length_str": fmt.duration(r["to"] - r["from"])}
+        for r in bad or []
+    ]  # fmt: skip
+
+
+def bad_str(bad: list[dict]) -> str:
+    """``2 stretches flagged as bad data: 12:30–14:05 (strap), 40:00–41:10``, or empty."""
+    if not bad:
+        return ""
+    items = ", ".join(r["range_str"] + (f" ({r['reason']})" if r["reason"] else "") for r in bad_out(bad))
+    return f"{len(bad)} {'stretch' if len(bad) == 1 else 'stretches'} flagged as bad data: {items}"
+
+
 def activity_out(row: dict, units: str) -> dict:
     """Activity: the stored row plus display strings."""
     return {
         **row,
+        "bad_str": bad_str(row.get("bad")),
         "date_str": date_str(row.get("start")),
         "type_str": type_str(row),
         "duration_str": fmt.duration(row.get("timer_s")),
@@ -111,6 +131,8 @@ def annotate(pid: str, aid: str, body: ActivityPatch, request: Request):
         kw["reason"] = body.reason
     if body.surface != "unset":
         kw["surface"] = body.surface
+    if body.bad is not None:
+        kw["bad"] = body.bad
     row = A.annotate(request.app.state.root, pid, aid, **kw)
     return NumpyJSONResponse(activity_out(row, _units(request, pid)))
 

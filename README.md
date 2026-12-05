@@ -10,7 +10,11 @@ The compute runs in a Python process on your own machine; the browser tab is its
   as the search scored it (the search's elevation, its road and trail curves, and the GAP or pace of a time budget).
 - **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
   error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the
-  planner and the route finder.
+  planner and the route finder. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
+  to flag as bad data (a strap dropout, a GPS spike); flagged stretches are hatched, listed beside the plots and
+  kept with the activity, and every fit made afterwards leaves them out, restarting the modeled heart rate at the
+  measured value after each. A fit records the stretches it left out; a session whose flags have changed since is
+  marked "flags differ" until you refit.
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
 
 Under the map, **Plots** and **Splits** are tabs. Each plot has a checkbox that shows or hides it and a button that
@@ -24,8 +28,8 @@ thin bars under and beside the map fold the lower half and the side panel away, 
 list), the vertmaxxer search smoothing, and the running model's grade window; and the running model's speed source,
 the change in distance over ±2 s or the watch's own speed, which lags grade by a few seconds. A stored fit keeps the
 grade window and speed source it was made with (fits from before the choice existed used the watch's speed). Every chart shows the values under its cursor in a tooltip beside it, with the
-interval where the chart draws a band; on the Model and Predict charts a drag zooms and a double-click shows
-everything again.
+interval where the chart draws a band; on the Model and Predict charts a drag zooms (on a session's plots, from
+the menu the drag opens) and a double-click shows everything again.
 
 ## Install
 

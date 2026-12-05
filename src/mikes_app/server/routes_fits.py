@@ -12,7 +12,7 @@ from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
-from mikes_app.server.routes_activities import activity_out, date_str, forecast_out, speed_disp
+from mikes_app.server.routes_activities import activity_out, bad_out, date_str, forecast_out, speed_disp
 from mikes_app.server.routes_meta import SPEED_STR
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
@@ -487,7 +487,8 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
 def sessions(pid: str, fid: str, request: Request):
     """Every session of the fit's sport under the fit: its own sessions (in-sample, with the held-out error
     where cross-validation ran) and every other eligible activity (baseline fitted with the parameters held:
-    out-of-sample)."""
+    out-of-sample); how many stretches each has flagged as bad data, and whether those of a session in the fit
+    differ from the ones the fit left out."""
     units = _units(request, pid)
     rows = []
     for p in F.performance(_root(request), pid, fid):
@@ -509,20 +510,44 @@ def sessions(pid: str, fid: str, request: Request):
             "baseline_str": num(p["baseline"], ".1f"),
             "weight": p["weight"],
             "status": "in-sample" if p["in_fit"] else "out-of-sample",
+            "n_bad": p["n_bad"],
+            "bad_str": a["bad_str"],
+            "bad_differs": p["bad_differs"],
+            "bad_mark": "flags differ" if p["bad_differs"] else "",
         })  # fmt: skip
     return NumpyJSONResponse({"sessions": rows})
+
+
+def spans_str(sp) -> str:
+    return ", ".join(f"{fmt.duration(a)}–{fmt.duration(b)}" for a, b in sp) or "nothing"
 
 
 @router.get("/api/p/{pid}/fits/{fid}/sessions/{aid}")
 def session(pid: str, fid: str, aid: str, request: Request):
     """One activity under the fit: measured HR, modeled HR (in-sample if the session was in the fit, else with
     its baseline fitted under the fit's parameters: out-of-sample), the held-out prediction from cross-
-    validation, residuals, the model's inputs, and the errors."""
+    validation, residuals, the model's inputs, and the errors. Every series covers every record; the modeled
+    ones are null across the stretches left out. ``bad`` lists the stretches flagged now; ``bad_note`` says
+    when they are not the ones the fit left out of this session."""
     units = _units(request, pid)
     v = F.session_under_fit(_root(request), pid, fid, A.check_aid(aid))
-    s, model, fit = v["session"], v["model"], v["fit"]
+    s, full, keep, model, fit = v["session"], v["full"], v["keep"], v["model"], v["fit"]
     row = activity_out(A.get_activity(_root(request), pid, aid), units)
     status = "in-sample" if v["in_fit"] else "out-of-sample"
+
+    def spread(x):
+        """Values on the modeled samples, onto every record (null between)."""
+        if x is None or len(x) != keep.sum():
+            return None
+        out = np.full(len(keep), np.nan)
+        out[keep] = x
+        return out
+
+    pred, held = spread(v["pred"]), spread(v["heldout"])
+    bad_note = None
+    if v["in_fit"] and v["bad"] != v["bad_used"]:
+        bad_note = (f"Flags differ from the fit's: it left out {spans_str(v['bad_used'])}; flagged now: "
+                    f"{spans_str(v['bad'])}. The model shown is the fit's; refit to apply the flags.")  # fmt: skip
     out = {
         "id": aid,
         "date_str": row["date_str"],
@@ -535,13 +560,15 @@ def session(pid: str, fid: str, aid: str, request: Request):
             "out-of-sample": "Not in the fit: only its baseline was fitted, with the fit's parameters held "
             "(out-of-sample).",
         }[status],
-        "t_min": s.t / 60,
-        "hr": s.hr,
-        "model": v["pred"],
-        "heldout": v["heldout"],
-        "residual": v["pred"] - s.hr,
-        "residual_heldout": v["heldout"] - s.hr if v["heldout"] is not None else None,
+        "t_min": full.t / 60,
+        "hr": full.hr,
+        "model": pred,
+        "heldout": held,
+        "residual": pred - full.hr,
+        "residual_heldout": held - full.hr if held is not None else None,
         "no_slow": None,
+        "bad": bad_out(row["bad"]),
+        "bad_note": bad_note,
         "t_format": fmt.hint("clock", scale=60.0),
         "hr_format": fmt.hint("num", "bpm", 0),
         "residual_format": fmt.hint("num", "bpm", 1),
@@ -549,23 +576,20 @@ def session(pid: str, fid: str, aid: str, request: Request):
     if fit.model_name in F.BUILTIN_NAMES and fit.theta[2] > 0:
         th = fit.theta.copy()
         th[2] = 0.0
-        out["no_slow"] = model.predict(th, v["h"][s.seg], s)
+        out["no_slow"] = spread(model.predict(th, v["h"][s.seg], s))
     inputs = []
-    if "v" in s.channels:
-        sp, unit = speed_disp(s.channels["v"], units)
+    ch = full.channels
+    if "v" in ch:
+        sp, unit = speed_disp(ch["v"], units)
         inputs.append({"key": "speed", "label": f"Speed, {unit}", "values": sp, "format": fmt.hint("num", unit, 2)})
         if hasattr(model, "grade_factor"):
-            gap, _ = speed_disp(s.channels["v"] * model.grade_factor(fit.theta, s.channels["g"]), units)
+            gap, _ = speed_disp(ch["v"] * model.grade_factor(fit.theta, ch["g"]), units)
             inputs.append({"key": "gap", "label": f"Grade-adjusted speed, {unit}", "values": gap,
                            "format": fmt.hint("num", unit, 2)})  # fmt: skip
-        inputs.append(
-            {"key": "grade", "label": "Grade, %", "values": s.channels["g"], "format": fmt.hint("num", "%", 1)}
-        )
-    if "w" in s.channels:
-        inputs.append(
-            {"key": "power", "label": "Power, W", "values": s.channels["w"], "format": fmt.hint("num", "W", 0)}
-        )
-        inputs.append({"key": "cadence", "label": "Cadence, rpm", "values": s.channels["cad"],
+        inputs.append({"key": "grade", "label": "Grade, %", "values": ch["g"], "format": fmt.hint("num", "%", 1)})
+    if "w" in ch:
+        inputs.append({"key": "power", "label": "Power, W", "values": ch["w"], "format": fmt.hint("num", "W", 0)})
+        inputs.append({"key": "cadence", "label": "Cadence, rpm", "values": ch["cad"],
                        "format": fmt.hint("num", "rpm", 0)})  # fmt: skip
     out["inputs"] = inputs
     rms, mean = v["errors"]
@@ -584,7 +608,8 @@ def session(pid: str, fid: str, aid: str, request: Request):
         {"label": "Baseline" if len(h) == 1 else "Baselines (per hour)", "value": ", ".join(f"{x:.1f}" for x in h)
          + " bpm"},
         {"label": "Weight in the fit", "value": f"{v['weight']:.3g}"},
-        {"label": "Scored", "value": "after the first 2 min"},
+        {"label": "Scored", "value": "after the first 2 min"
+         + (f", without {spans_str(v['bad_used'])}" if v["bad_used"] else "")},
     ]  # fmt: skip
     out["numbers"] = numbers
     return NumpyJSONResponse(out)

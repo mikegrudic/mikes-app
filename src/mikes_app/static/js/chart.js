@@ -28,6 +28,18 @@ export function stipple(color, level = 68) {
   return g.createPattern(c, 'repeat');
 }
 
+// Fill pattern for a marked stretch of x: a one-pixel diagonal hatch, like a Windows hatch brush.
+export function hatch(color) {
+  const r = Math.max(1, Math.round(uPlot.pxRatio));
+  const n = 6;
+  const c = document.createElement('canvas');
+  c.width = c.height = n * r;
+  const g = c.getContext('2d');
+  g.fillStyle = color;
+  for (let i = 0; i < n; i++) g.fillRect(i * r, (n - 1 - i) * r, r, r);
+  return g.createPattern(c, 'repeat');
+}
+
 /*
  * chart(el, opts) draws into el and returns {u, setData, setCursor, clearSelect, resize, destroy}.
  *
@@ -37,6 +49,7 @@ export function stipple(color, level = 68) {
  * opts.bands:    [{lower, upper, level: 68 | 95, color, of}]  data indices of the edges; filled with a stipple.
  *                of: the data index of the series the band surrounds, whose cursor value then carries the interval.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
+ * opts.spans:    [[x0, x1], ...]  stretches of x hatched behind the series, edged in gray.
  * opts.x / y:    {label, format}; x.time for unix-second x values; y.log for a log axis; range [min, max];
  *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks;
  *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
@@ -85,6 +98,8 @@ export function chart(el, opts = {}) {
     ...(side === 2 && x.bare ? { values: (u, splits) => splits.map(() => '') } : {}),
   });
 
+  const spans = opts.spans || [];
+  let spanFill = null;
   let quiet = false; // set while the cursor is moved from code, so onCursor only reports the user's moves
   let selected = false;
   let dragging = false; // a drag started on this chart (not one synced from another)
@@ -118,6 +133,7 @@ export function chart(el, opts = {}) {
         const b = u.bbox;
         u.ctx.fillStyle = '#fff';
         u.ctx.fillRect(b.left, b.top, b.width, b.height);
+        if (spans.length) drawSpans(u, spans, (spanFill ||= hatch(VGA.gray)));
       }],
       draw: [(u) => {
         drawWhiskers(u, whiskers, colors);
@@ -175,8 +191,10 @@ export function chart(el, opts = {}) {
     const lines = [fmtValue(xs[i], formats.x, x.time)];
     series.forEach((sr, k) => {
       if (bandEdges.has(k + 1) || sr.tip === false) return;
-      const label = series.length > 1 || !y.label ? sr.label : null;
       const f = sr.format || formats.y;
+      let label = series.length > 1 || !y.label ? sr.label : null;
+      // "Speed, mph" over a value in mph: the unit once, after the value
+      if (label && f?.unit && label.endsWith(`, ${f.unit}`)) label = label.slice(0, -(f.unit.length + 2));
       let v = fmtValue(u.data[k + 1]?.[i], f);
       const own = bandsOf(k + 1);
       const ranges = own.map((b) => {
@@ -300,6 +318,7 @@ export function chart(el, opts = {}) {
     xRange() {
       return [u.scales.x.min, u.scales.x.max];
     },
+    spans: () => spans,
     tip,
     // Move the cursor to the data point nearest x, or hide it with null.
     setCursor(xv) {
@@ -385,6 +404,24 @@ function drawBevel(u) {
   edge('#ffffff', R + r, T - 2 * r, r, b.height + 4 * r);
   edge('#dfdfdf', L - r, B, b.width + 2 * r, r);
   edge('#dfdfdf', R, T - r, r, b.height + 2 * r);
+}
+
+function drawSpans(u, spans, fill) {
+  const { ctx, bbox: b } = u;
+  const r = Math.max(1, Math.round(uPlot.pxRatio));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.left, b.top, b.width, b.height);
+  ctx.clip();
+  for (const [x0, x1] of spans) {
+    const a = Math.round(u.valToPos(x0, 'x', true)), z = Math.round(u.valToPos(x1, 'x', true));
+    ctx.fillStyle = fill;
+    ctx.fillRect(a, b.top, Math.max(r, z - a), b.height);
+    ctx.fillStyle = VGA.gray;
+    ctx.fillRect(a, b.top, r, b.height);
+    ctx.fillRect(z, b.top, r, b.height);
+  }
+  ctx.restore();
 }
 
 function drawWhiskers(u, whiskers, colors) {

@@ -1,13 +1,16 @@
 """Activity library: ``profiles/<pid>/activities/``.
 
 - ``raw/<aid>_ACTIVITY.fit``  the files as Garmin exports them; the only thing here that is not regenerable.
-- ``annotations.json``        {aid: {"exclude": bool, "reason": str, "surface": "road" | "trail"}}, set by hand.
+- ``annotations.json``        {aid: {"exclude": bool, "reason": str, "surface": "road" | "trail", "bad": [{"from",
+                              "to", "reason"}]}}, set by hand. ``bad`` lists stretches flagged as bad data, in
+                              seconds from the first record, sorted and not overlapping; fits leave them out.
 
 Derived and deletable, under ``profiles/<pid>/cache/``: ``sessions/<aid>_ACTIVITY.npz`` (decoded records, see
 ``hrmodel.sessions.decode_cached``) and ``activities.json`` (one summary row per raw file, valid while the file's
 size and mtime are unchanged).
 """
 
+import dataclasses
 import io
 import os
 import re
@@ -193,7 +196,7 @@ def flags(row: dict) -> list[str]:
 
 def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict]:
     """One row per activity, newest first: id, start (ISO), sport ("run" | "ride" | None), fit_sport, sub_sport,
-    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, surface, flags, exclude, reason."""
+    timer_s, distance_m, avg_hr, has_hr, has_altitude, has_power, surface, flags, exclude, reason, bad."""
     notes = read_annotations(root, pid)
     out = []
     for row in _refresh_index(root, pid).values():
@@ -206,6 +209,7 @@ def list_activities(root: Path, pid: str, sport: str | None = None) -> list[dict
             "flags": flags(row),
             "exclude": bool(note.get("exclude")),
             "reason": note.get("reason") or None,
+            "bad": note.get("bad", []),
         }
         if sport is None or r["sport"] == sport:
             out.append(r)
@@ -240,6 +244,92 @@ def load_session(
     if sport == "ride":
         return S.load_ride(p, session_cache(root, pid))
     raise ValueError(f"activity {aid} is a {summary['sport']} activity, not a run or ride")
+
+
+# --- stretches flagged as bad data ----------------------------------------------------------------------------
+
+
+def record_span(root: Path, pid: str, aid: str) -> float:
+    """Seconds from the activity's first record to its last."""
+    _, cols = S.decode_cached(raw_path(root, pid, aid), session_cache(root, pid))
+    t = cols["timestamp"]
+    return float(t[-1] - t[0]) if len(t) else 0.0
+
+
+def clean_bad(ranges, span: float) -> list[dict]:
+    """Flagged stretches checked, sorted and merged: [{"from", "to", "reason"}], seconds from the first record,
+    within [0, span]. Overlapping or touching stretches become one, keeping each reason."""
+    out = []
+    for r in ranges or []:
+        try:
+            a, b = float(r["from"]), float(r["to"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("a flagged stretch needs numbers from and to, in seconds from the start") from None
+        if not (np.isfinite(a) and np.isfinite(b) and round(a, 1) < round(b, 1)):
+            raise ValueError(f"a flagged stretch must end after it starts, not {a:g} to {b:g} s")
+        if b <= span + 1.0:  # a second's slack for a drag that ends on the last record
+            b = min(b, span)
+        if a < 0 or b > span or a >= b:
+            raise ValueError(f"a flagged stretch must lie within the activity (0 to {span:g} s), not {a:g} to {b:g} s")
+        a, b = round(a, 1), round(b, 1)
+        out.append({"from": a, "to": b, "reason": str(r.get("reason") or "").strip()})
+    merged = []
+    for r in sorted(out, key=lambda r: (r["from"], r["to"])):
+        m = merged[-1] if merged else None
+        if m is None or r["from"] > m["to"]:
+            merged.append(r)
+            continue
+        m["to"] = max(m["to"], r["to"])
+        if r["reason"] and r["reason"] not in m["reason"].split("; "):
+            m["reason"] = "; ".join(x for x in (m["reason"], r["reason"]) if x)
+    return merged
+
+
+def spans(bad: list[dict]) -> list[list[float]]:
+    """[[from, to], ...] of flagged stretches: what a fit depends on (their reasons do not count)."""
+    return [[r["from"], r["to"]] for r in bad or []]
+
+
+def bad_spans(root: Path, pid: str) -> dict:
+    """{aid: [[from, to], ...]} for every activity with flagged stretches."""
+    return {aid: spans(n["bad"]) for aid, n in read_annotations(root, pid).items() if n.get("bad")}
+
+
+def bad_mask(t: np.ndarray, sp) -> np.ndarray:
+    """True for the samples at times t (s from the first record) inside any of the spans."""
+    out = np.zeros(len(t), bool)
+    for a, b in sp or []:
+        out |= (t >= a) & (t <= b)
+    return out
+
+
+def drop_bad(s: S.Session, sp) -> S.Session:
+    """The session without its samples inside the spans, which then reach neither residuals nor the model's
+    state. The first sample after a dropped stretch restarts the heart rate at the measured value, as after a
+    pause, but the slow stage carries over unchanged (decaying only over real pauses inside the stretch): the
+    effort is taken to have gone on, while the stretch's own inputs, possibly bad, never enter. Times keep their
+    place on the activity's clock."""
+    out = bad_mask(s.t, sp)
+    if not out.any():
+        return s
+    keep = ~out
+    if not np.isfinite(s.hr[keep]).any():
+        raise ValueError("every sample with heart rate is flagged as bad")
+    idx = np.flatnonzero(keep)
+    after = np.r_[False, out[:-1]][idx]  # kept samples that follow a dropped one
+    dropped_gap = np.cumsum(np.where(out, s.gap, 0.0))[idx]
+    gap = s.gap[idx] + np.diff(dropped_gap, prepend=0.0)  # real pauses inside a stretch still count
+    reset = s.reset[idx] | after
+    return dataclasses.replace(
+        s,
+        t=s.t[idx],
+        dt=np.where(reset, 0.0, s.dt[idx]),
+        gap=np.where(reset, gap, 0.0),
+        reset=reset,
+        hr=s.hr[idx],
+        channels={k: v[idx] for k, v in s.channels.items()},
+        seg=None,
+    )
 
 
 # --- selection ----------------------------------------------------------------------------------------------
@@ -358,11 +448,14 @@ def present_ids(root: Path, pid: str) -> set[str]:
 _UNSET = object()
 
 
-def annotate(root: Path, pid: str, aid: str, exclude=_UNSET, reason=_UNSET, surface=_UNSET) -> dict:
-    """Change an activity's exclusion, its reason, or its surface override (None = from the FIT file)."""
+def annotate(root: Path, pid: str, aid: str, exclude=_UNSET, reason=_UNSET, surface=_UNSET, bad=_UNSET) -> dict:
+    """Change an activity's exclusion, its reason, its surface override (None = from the FIT file), or its list
+    of stretches flagged as bad data (replaced whole; see ``clean_bad``)."""
     raw_path(root, pid, aid)
     if surface is not _UNSET and surface not in (None, *SURFACES):
         raise ValueError(f"surface must be one of {SURFACES} or null, not {surface!r}")
+    if bad is not _UNSET:
+        bad = clean_bad(bad, record_span(root, pid, aid))
     with _lock:
         notes = read_annotations(root, pid)
         n = dict(notes.get(aid, {}))
@@ -374,7 +467,9 @@ def annotate(root: Path, pid: str, aid: str, exclude=_UNSET, reason=_UNSET, surf
             n["reason"] = (reason or "").strip()
         if surface is not _UNSET:
             n["surface"] = surface
-        n = {k: v for k, v in n.items() if v not in (None, "", False)}
+        if bad is not _UNSET:
+            n["bad"] = bad
+        n = {k: v for k, v in n.items() if v not in (None, "", False, [])}
         if n:
             notes[aid] = n
         else:

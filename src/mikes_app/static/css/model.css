@@ -54,6 +54,8 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-swatch.dot { width: 5px; height: 5px; background: var(--c); }
 .m-swatch.band68 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 50%) 0 0 / 2px 2px; }
 .m-swatch.band95 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 100%) 0 0 / 4px 4px; }
+.m-swatch.hatch, .m-badmark { border: 1px solid var(--shadow); background: repeating-linear-gradient(135deg, var(--shadow) 0 1px, #fff 1px 4px); }
+.m-badmark { display: inline-block; width: 8px; height: 8px; vertical-align: -1px; }
 
 /* Sessions: a short scrolling error table above one session's plots, the HR plot the largest */
 .m-perf { display: flex; flex-direction: column; }
@@ -67,13 +69,23 @@ th.m-sortable { cursor: pointer; user-select: none; }
 .m-views .m-session.m-side-folded { grid-template-columns: minmax(0, 1fr) 11px; }
 .m-side-folded .m-sessside { display: none; }
 .m-sessplots { min-height: 0; display: flex; flex-direction: column; }
-.m-sessside { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.m-sessside { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .m-sesshead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .m-statusline { flex-basis: 100%; margin: 0; color: var(--shadow); }
 .m-status { padding: 0 4px; border: 1px solid #000; }
 .m-status.in-sample { background: #fff; }
 .m-status.out-of-sample { background: #ffffe1; }
-.m-sessnums fieldset { margin: 0; }
+.m-sessnums fieldset, .m-sessbad fieldset { margin: 0; }
+/* stretches flagged as bad data: in the side column, and marked where a fit no longer matches them */
+.m-badlist { width: 100%; border-collapse: collapse; }
+.m-badlist td { vertical-align: top; padding: 1px 0; }
+.m-badlist td:last-child { text-align: right; }
+.m-badreason { color: var(--shadow); padding-left: 12px; word-break: break-word; }
+.m-badremove { min-width: 0; min-height: 19px; padding: 0 6px; }
+.m-badnone { margin: 2px 0; }
+.m-badnote, .m-differs { color: #800000; }
+tr.highlighted .m-differs { color: #fff; }
+.m-dlgtext { margin: 0 0 8px; max-width: 340px; }
 .m-sessnums .m-kv th { white-space: normal; padding-right: 6px; } /* long labels wrap; the values keep their line */
 .m-inputs { display: contents; }
 /* The HR strip takes what the others leave; theirs are fixed at a legible plot height (heading 14 px, top padding
@@ -113,4 +125,4 @@ body.phone .m-table .table-scroll table { min-width: 410px; }
 body.phone .m-table th:nth-child(1) { width: 30px !important; }
 body.phone .m-table th:nth-child(3) { width: 90px !important; }
 body.phone .m-table th:nth-child(4), body.phone .m-table th:nth-child(5) { width: 66px !important; }
-body.phone .m-table th:nth-child(6) { width: 22px !important; }
+body.phone .m-table th:nth-child(6), body.phone .m-table th:nth-child(7) { width: 22px !important; }

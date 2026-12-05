@@ -7,8 +7,8 @@ window length after the first session. Each window weights whatever sessions its
 Each window is fitted from the previous one's parameters (newest first, multistart only at the newest), and its
 band comes from the linearized jackknife. Results are cached in ``profiles/<pid>/cache/rolling/<key>/`` with the
 key a hash of the model, the fit options, the grade window, the speed source and the (activity, file size, mtime,
-weight) of every session with weight, so a repeat recomputes nothing and a new session recomputes only the windows
-it falls in.
+flagged stretches, weight) of every session with weight, so a repeat recomputes nothing and a new session or a
+changed flag recomputes only the windows it falls in.
 
 Events besides ``progress``: ``{"type": "window", "date", "ess", "n_sessions", "theta", "names", "derived",
 "h_typ", "cost", "bands": {"68": {...}, "95": {...}} | null, "cached"}`` per window, newest first, and finally
@@ -93,11 +93,13 @@ def run(ctx):
     span_start = F.window_span(p["window"], F.window_end(dates_grid[-1].isoformat()))
     rows = [r for r in rows if datetime.fromisoformat(r["start"]) >= span_start]
     ctx.emit({"type": "progress", "fraction": 0.01, "message": f"loading {len(rows)} sessions"})
-    sessions, _ = F.load_sessions(root, pid, rows, p, log=ctx.log)
+    bad = A.bad_spans(root, pid)
+    sessions, _ = F.load_sessions(root, pid, rows, p, log=ctx.log, bad=bad)
     if not sessions:
         raise ValueError("no sessions could be loaded")
     dates = [s.start for s in sessions]
-    fps = [A.fingerprint(root, pid, s.id) for s in sessions]
+    # a session without flags keeps the key it had before flags existed
+    fps = [A.fingerprint(root, pid, s.id) + ([bad[s.id]] if bad.get(s.id) else []) for s in sessions]
     base_key = {"model": model_key(model), "fit": kw, "hourly": p["hourly"], "grade_half_m": p["grade_half_m"]}
     if p["speed"] not in (None, F.LEGACY_SPEED):
         base_key["speed"] = p["speed"]  # absent for the watch's speed, so caches made before the choice still hit
@@ -193,6 +195,7 @@ def run(ctx):
             "n_draws": len(newest.ensemble.draws) if newest.ensemble else 0,
             "n_windows": len(entries),
             "skipped": [],
+            "bad": F.bad_used(sessions, bad),
         },
     )
     if F.get_current(root, pid, p["sport"]) is None:
