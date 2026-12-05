@@ -1,7 +1,7 @@
 /* Plan panel: settings form in the side tab; metrics, strips and splits in the centre. */
 
 .plan-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 6px; }
-.plan-form fieldset { margin: 0; padding: 4px 6px 6px; }
+.plan-form fieldset { margin: 0; padding: 4px 6px 6px; min-width: 0; } /* not widened by a long curve name */
 .plan-form .field-row { margin: 0; }
 .plan-form .field-row + .field-row, .plan-form .plan-row + div, .plan-form div + .plan-row { margin-top: 4px; }
 .plan-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -10,6 +10,7 @@
 .plan-slider-val { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
 .plan-row input[type=range] { flex: 1; min-width: 60px; }
 .plan-row select { flex: 1; min-width: 0; }
+.plan-row button { min-width: 0; padding: 0 8px; }
 .plan-target { width: 72px; font-variant-numeric: tabular-nums; }
 .plan-target.driver { font-weight: bold; }
 .plan-num { width: 56px; }
@@ -75,3 +76,10 @@ body.phone .plan-technical { font-size: 16px; }
 .routes.phone .splits { max-height: none; }
 body.phone .plan-metrics { flex-wrap: nowrap; overflow-x: auto; }
 body.phone .plan-metric { flex: none; }
+
+/* grade-curve library dialog */
+.plan-curves { display: flex; height: 240px; }
+.plan-curves td { white-space: nowrap; }
+.plan-curves-buttons { margin-top: 6px; }
+body.phone .plan-curves { height: 50vh; }
+body.phone .plan-curves table { min-width: 520px; }

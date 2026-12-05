@@ -105,3 +105,47 @@ def test_stale_saved_settings_fall_back(page, app_url):
     expect(page.locator(".plan-error")).to_contain_text("showing the defaults")
     expect(page.locator(".plan-metric[data-key=time] .plan-metric-value")).not_to_have_text("7:00:00")
     expect(page.locator(".plan-curve")).to_have_value("strava")
+
+
+def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
+    setup(app, import_route)
+    app.get_by_role("tab", name="Find", exact=True).click()
+    road = app.locator("#route-find select[aria-label='Road curve'] option").first
+    expect(road).to_have_text("Current (Strava)")
+    app.get_by_role("tab", name="Plan", exact=True).click()
+    table = tmp_path / "hill_table.dat"
+    table.write_text("-10 0.8\n0 1.0\n10 1.3\n")
+    r = httpx.post(
+        app.base + "/api/p/me/curves", files={"file": (table.name, table.read_bytes())}, data={"surface": "road"}
+    )
+    cid = r.json()["id"]
+
+    app.get_by_role("button", name="Curves…").click()
+    rows = app.locator(".plan-curves tbody tr")
+    expect(rows).to_have_count(4)
+    assert [rows.nth(i).locator("td").first.inner_text() for i in range(4)] == [
+        "Strava",
+        "Minetti 2002",
+        "Garmin",
+        "hill_table",
+    ]
+    expect(rows.first).to_contain_text("road, trail")
+    rows.first.click()
+    expect(app.locator(".dialog").get_by_role("button", name="Delete", exact=True)).to_be_disabled()  # built in
+    rows.nth(3).click()
+    app.get_by_role("button", name="Set as current road").click()
+    expect(rows.nth(3)).to_contain_text("road")
+    expect(rows.first).not_to_contain_text("road")
+    assert httpx.get(app.base + "/api/p/me/curves").json()["current"] == {"road": cid, "trail": "strava"}
+    app.locator(".dialog-buttons button").click()
+    # both panels follow without a reload
+    expect(app.locator(f".plan-curve option[value='{cid}']")).to_have_text("hill_table · current road")
+    expect(road).to_have_text("Current (hill_table)")
+
+    app.get_by_role("button", name="Curves…").click()
+    rows.nth(3).click()
+    app.locator(".dialog").get_by_role("button", name="Delete", exact=True).click()
+    app.locator(".dialog .message-text").filter(has_text="hill_table").wait_for()
+    app.get_by_role("button", name="OK").click()
+    expect(rows).to_have_count(3)
+    assert httpx.get(app.base + "/api/p/me/curves").json()["current"]["road"] == "strava"

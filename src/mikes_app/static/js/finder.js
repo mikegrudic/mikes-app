@@ -414,6 +414,7 @@ export async function mount(el, ctx) {
     spurBtn.disabled = !r || !!job;
   };
   ctx.bus.on('route-selected', showRoute);
+  ctx.bus.on('curves-changed', () => loadCurves());
 
   function spurifyDialog() {
     const r = ctx.route;

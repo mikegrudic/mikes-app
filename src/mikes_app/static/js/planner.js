@@ -1,7 +1,7 @@
 // Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
 // Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
-import { h, clear, load, save, dialog, messageBox, promptBox } from './ui.js';
+import { h, clear, load, save, dialog, messageBox, confirmBox, promptBox, renderTable } from './ui.js';
 import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
@@ -18,6 +18,9 @@ const STRIPS = [
   { key: 'vspeed', label: 'Vert. speed' },
   { key: 'gap', label: 'GAP' },
 ];
+
+const KINDS = { builtin: 'Built-in', imported: 'Imported', fitted: 'Fitted' };
+const SURFACES = ['road', 'trail'];
 
 const TARGETS = [
   { field: 'time', label: 'Total time', unit: 'h:mm:ss' },
@@ -104,7 +107,9 @@ export function mount(el, ctx) {
     run();
   });
   const importBtn = h('button', { type: 'button' }, 'Import…');
-  importBtn.addEventListener('click', () => importCurve());
+  importBtn.addEventListener('click', () => importCurve(true));
+  const curvesBtn = h('button', { type: 'button', title: 'Every grade curve, and which are current for roads and trails' }, 'Curves…');
+  curvesBtn.addEventListener('click', () => curvesDialog());
   const levelName = id('level');
   const levelIn = {};
   const levelRow = h('div', { class: 'field-row plan-levels' }, h('span', { class: 'plan-label' }, 'Intervals'),
@@ -182,7 +187,7 @@ export function mount(el, ctx) {
       labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
       labelled('Up/down bias', bias.input, bias.val)),
     h('fieldset', {}, h('legend', {}, 'Grade curve'),
-      h('div', { class: 'field-row plan-row' }, curveSel, importBtn),
+      h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
       levelRow, supportNote, uncNote),
     h('fieldset', {}, h('legend', {}, 'Course'),
       labelled('Smoothing', smooth.input, smooth.val),
@@ -265,20 +270,98 @@ export function mount(el, ctx) {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
-  async function loadCurves(selectId) {
+  // "road", "trail" or "road, trail" for the slots a curve is current in
+  const currentIn = (cur, c) => SURFACES.filter((k) => cur[k] === c.id).join(', ');
+
+  async function loadCurves() {
     const r = await ctx.api.get(ctx.p('/curves'), { quiet: true });
     curves = r.curves;
-    clear(curveSel, curves.map((c) => h('option', { value: c.id, title: `${c.support_str}${c.n_draws ? `, ${c.n_draws} draws` : ''}` },
-      c.kind === 'builtin' ? c.name : `${c.name}${c.n_draws ? ` (${c.n_draws} draws)` : ''}`)));
-    if (selectId) curveSel.value = selectId;
+    clear(curveSel, curves.map((c) => {
+      const cur = currentIn(r.current, c);
+      return h('option', { value: c.id, title: `${c.support_str}${c.n_draws ? `, ${c.n_draws} draws` : ''}` },
+        (c.kind === 'builtin' ? c.name : `${c.name}${c.n_draws ? ` (${c.n_draws} draws)` : ''}`) + (cur ? ` · current ${cur}` : ''));
+    }));
+    if (curves.some((c) => c.id === settings.curve)) curveSel.value = settings.curve;
   }
   const curvesReady = loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
 
-  async function importCurve() {
+  // The curve library: every curve, importing and deleting, and the current road and trail curves.
+  async function curvesDialog() {
+    let picked = null;
+    let list = [];
+    const box = h('div', { class: 'plan-curves' });
+    const btn = (label, onclick) => h('button', { type: 'button', onclick }, label);
+    const delBtn = btn('Delete', async () => {
+      const c = list.find((x) => x.id === picked);
+      if (!c || !(await confirmBox(`Delete the grade curve “${c.name}”?`, { title: 'Delete curve', icon: 'warning' }))) return;
+      await ctx.api.del(ctx.p(`/curves/${c.id}`));
+      picked = null;
+      changed();
+    });
+    const curBtn = (surface) => btn(`Set as current ${surface}`, async () => {
+      await ctx.api.put(ctx.p('/curves/current'), { [surface]: picked });
+      changed();
+    });
+    const roadBtn = curBtn('road');
+    const trailBtn = curBtn('trail');
+    const changed = async () => {
+      ctx.bus.emit('curves-changed');
+      await show();
+    };
+    async function show() {
+      const r = await ctx.api.get(ctx.p('/curves'));
+      list = r.curves;
+      const cols = [
+        { key: 'name', title: 'Name', tip: (c) => c.name },
+        { key: 'kind', title: 'Kind', width: '62px', render: (c) => KINDS[c.kind] || c.kind },
+        { key: 'surface', title: 'Surface', width: '52px', render: (c) => c.surface || '' },
+        { key: 'support_str', title: 'Support', width: '96px' },
+        { key: 'n_draws', title: 'Draws', align: 'right', width: '46px', render: (c) => (c.n_draws ? String(c.n_draws) : '') },
+        { key: 'current', title: 'Current for', width: '76px', render: (c) => currentIn(r.current, c) },
+      ];
+      const sync = () => {
+        const c = list.find((x) => x.id === picked);
+        delBtn.disabled = !c || c.kind === 'builtin';
+        delBtn.title = c?.kind === 'builtin' ? 'Built-in curves cannot be deleted' : '';
+        roadBtn.disabled = !c || r.current.road === c.id;
+        trailBtn.disabled = !c || r.current.trail === c.id;
+      };
+      clear(box, renderTable(cols, r.curves, { selected: picked, onSelect: (c) => { picked = c.id; sync(); } }).el);
+      sync();
+    }
+    const imp = btn('Import…', async () => {
+      const c = await importCurve(false);
+      if (c) {
+        picked = c.id;
+        await show();
+      }
+    });
+    await show();
+    await dialog({
+      title: 'Grade curves',
+      width: 560,
+      body: [box, h('div', { class: 'button-row plan-curves-buttons' }, imp, delBtn, roadBtn, trailBtn)],
+      buttons: [{ label: 'Close', value: true, default: true }],
+    }).result;
+  }
+
+  ctx.bus.on('curves-changed', async () => {
+    await loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
+    // a deleted curve: plan with the current road curve instead
+    if (rid && last && settings.curve && !curves.some((c) => c.id === settings.curve)) {
+      settings.curve = null;
+      settings.level = 68;
+      run();
+    }
+  });
+
+  // Resolves to the imported curve, or null. use: plan with it straight away.
+  async function importCurve(use) {
     const file = h('input', { type: 'file', name: 'file', accept: '.dat,.txt,.csv,.tsv,text/plain' });
     const name = h('input', { type: 'text', name: 'name', placeholder: 'from the file', class: 'wide' });
     const surface = h('select', { name: 'surface' }, h('option', { value: '' }, '(either)'), h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
     const err = h('div', { class: 'error-text' });
+    let imported = null;
     const d = dialog({
       title: 'Import grade curve',
       width: 400,
@@ -297,12 +380,14 @@ export function mount(el, ctx) {
           return false;
         }
         try {
-          const c = await ctx.api.upload(ctx.p('/curves'), { file: file.files[0], name: name.value.trim() || null, surface: surface.value || null }, { quiet: true });
-          await loadCurves(c.id);
-          settings.curve = c.id;
-          settings.level = 68;
-          ctx.status(`Imported grade curve ${c.name}`);
-          run();
+          imported = await ctx.api.upload(ctx.p('/curves'), { file: file.files[0], name: name.value.trim() || null, surface: surface.value || null }, { quiet: true });
+          ctx.status(`Imported grade curve ${imported.name}`);
+          if (use) {
+            settings.curve = imported.id;
+            settings.level = 68;
+          }
+          ctx.bus.emit('curves-changed');
+          if (use) run();
           return true;
         } catch (e) {
           err.textContent = e.message;
@@ -311,6 +396,7 @@ export function mount(el, ctx) {
       },
     });
     await d.result;
+    return imported;
   }
 
   // ---- drawing ----
