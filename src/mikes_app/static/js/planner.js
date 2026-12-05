@@ -103,6 +103,10 @@ export function mount(el, ctx) {
     return { input, val, show };
   };
   const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
+  const biasRow = labelled('Up/down bias', bias.input, bias.val);
+  biasRow.title = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse '
+    + '(added to the grade factor per % grade when allocating time). GAP figures stay in the unbiased grade curve, '
+    + 'so the GAP strip and split GAPs show the shift.';
 
   // Smoothing is the profile's route setting (also under Settings…), not this plan's; moving it here also
   // plans this route ordinarily.
@@ -227,7 +231,7 @@ export function mount(el, ctx) {
     h('fieldset', {}, h('legend', {}, 'Effort'),
       labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
       labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
-      labelled('Up/down bias', bias.input, bias.val)),
+      biasRow),
     h('fieldset', {}, h('legend', {}, 'Grade curve'),
       h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
       levelRow, supportNote, uncNote),
@@ -519,7 +523,7 @@ export function mount(el, ctx) {
 
   function renderMetrics(res) {
     clear(metricsEl, res.metrics.map((m) =>
-      h('div', { class: 'plan-metric', 'data-key': m.key }, h('span', { class: 'plan-metric-label' }, m.label), h('span', { class: 'plan-metric-value' }, m.str))));
+      h('div', { class: 'plan-metric', 'data-key': m.key, title: m.tip || null }, h('span', { class: 'plan-metric-label' }, m.label), h('span', { class: 'plan-metric-value' }, m.str))));
     if (!ctx.slots.metrics.contains(metricsEl)) ctx.slots.metrics.append(metricsEl);
   }
 

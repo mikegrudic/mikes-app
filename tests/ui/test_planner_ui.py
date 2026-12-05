@@ -149,3 +149,36 @@ def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     app.get_by_role("button", name="OK").click()
     expect(rows).to_have_count(3)
     assert httpx.get(app.base + "/api/p/me/curves").json()["current"]["road"] == "strava"
+
+
+GAP_Y = "el => JSON.stringify(el.chart.u.data[1])"
+
+
+def test_bias_moves_the_gap_strip_not_the_flat_equivalent(app, import_route):
+    setup(app, import_route)
+    time_in = app.locator("input.plan-target[name=time]")
+    time_in.fill("6:00:00")
+    time_in.press("Enter")
+    expect(app.locator(".plan-metric[data-key=time] .plan-metric-value")).to_have_text("6:00:00")
+    app.locator("#route-show").get_by_text("GAP", exact=True).click()  # 98.css hides the checkbox: click its label
+    gap_plot = app.locator("[data-strip=gap] .plan-strip-plot")
+    gap_plot.locator("canvas").wait_for()
+    before = gap_plot.evaluate(GAP_Y)
+    flat = app.locator(".plan-metric[data-key=flat] .plan-metric-value").inner_text()
+    avg_gap = app.locator(".plan-metric[data-key=gap] .plan-metric-value").inner_text()
+
+    slider = app.locator("input[name=bias]")
+    assert "climbs and descents" in slider.locator("xpath=..").get_attribute("title")
+    slider.evaluate(
+        "el => { el.value = '0.02'; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); }"
+    )
+    app.wait_for_function(
+        "b => { const el = document.querySelector('[data-strip=gap] .plan-strip-plot');"
+        " return el && el.chart && JSON.stringify(el.chart.u.data[1]) !== b; }",
+        arg=before,
+    )
+    expect(app.locator(".plan-slider-val").first).to_have_text("+0.020")
+    expect(app.locator(".plan-metric[data-key=flat] .plan-metric-value")).to_have_text(flat)
+    expect(app.locator(".plan-metric[data-key=gap] .plan-metric-value")).to_have_text(avg_gap)
+    expect(app.locator(".plan-metric[data-key=time] .plan-metric-value")).to_have_text("6:00:00")
+    assert "bias" in app.locator(".plan-metric[data-key=flat]").get_attribute("title")

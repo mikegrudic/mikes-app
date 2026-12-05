@@ -4,6 +4,10 @@ Effort per meter is a grade factor f(grade) (``curves.GradeCurve``), so an even-
 proportion to the cumulative effort ``E(d) = integral f dd``. A fatigue rate inflates grade-adjusted pace
 exponentially with elapsed time while keeping the total fixed.
 
+The up/down bias is a pacing choice, not a change to the grade model: time is allocated by the factor plus
+``bias * grade``, but every grade-adjusted figure (flat-equivalent distance, GAP, a GAP target's total) is measured
+with the factor without it. Technical sections belong to the terrain and so are in both.
+
 numpy and the standard library only, so the planner can also run in the browser (Pyodide).
 """
 
@@ -130,7 +134,7 @@ class PlanSettings:
     split_pct: float = 0.0
     split_unit: str = "mi"  # "mi" | "km"
     split_mode: str = "distance"  # "distance" | "distance-waypoints" | "waypoints"
-    bias: float = 0.0  # added to the factor per % grade: > 0 eases off uphill, < 0 pushes uphill
+    bias: float = 0.0  # added to the factor per % grade when allocating time: > 0 eases off uphill, < 0 pushes
     technical: tuple[tuple[float, float, float], ...] = ()
     smoothing_m: float = 30.0
     reverse: bool = False
@@ -219,14 +223,15 @@ class Plan:
     settings: PlanSettings
     target_kind: str  # which of time / pace / gap was set (time when the default was taken)
     # per point
-    factor: np.ndarray  # grade factor after bias and technical sections
+    factor: np.ndarray  # grade factor with technical sections: the model every GAP figure is measured in
+    alloc_factor: np.ndarray  # ``factor`` with the up/down bias: what time is allocated by
     elapsed_s: np.ndarray
     pace_s_per_m: np.ndarray
     gap_pace_s_per_m: np.ndarray
     vspeed_m_per_s: np.ndarray
     # totals
     distance_m: float
-    flat_m: float  # flat-equivalent distance, integral of the factor
+    flat_m: float  # flat-equivalent distance, integral of ``factor``
     gain_m: float
     grade_min: float
     grade_max: float
@@ -234,7 +239,7 @@ class Plan:
     avg_pace_s_per_m: float
     avg_speed_m_per_s: float
     avg_gap_s_per_m: float
-    initial_gap_s_per_m: float
+    initial_gap_s_per_m: float  # the fatigue trend at the start and finish: the trend covers flat_m in time_s
     final_gap_s_per_m: float
     fatigue_per_h: float  # effective, after converting split_pct
     default_time_s: (
@@ -522,7 +527,9 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
 
     ``searched`` (a Searched) plans the route as a search scored it, and then ``curve`` may be a (road, trail)
     pair; settings.smoothing_m is not used. The pair's draws go together by index, up to the shorter set; a curve
-    without draws contributes its best estimate to every draw, and with no draws at all there are no intervals."""
+    without draws contributes its best estimate to every draw, and with no draws at all there are no intervals.
+
+    Each draw allocates time by its own biased factor and measures its GAP figures by its own unbiased one."""
     s = settings
     s.validate()
     if searched is None:
@@ -539,8 +546,8 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
 
     if searched is None:
         # factor per point, trapezoid per segment
-        def factors(raw):
-            f = _adjust(raw, profile.grade, dist, s.bias, technical)
+        def factors(raw, bias):
+            f = _adjust(raw, profile.grade, dist, bias, technical)
             return f, 0.5 * (f[:-1] + f[1:])
 
         raw = curve(profile.grade)
@@ -554,8 +561,8 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         seg_mid = 0.5 * (dist[:-1] + dist[1:])
         road = profile.road
 
-        def factors(raw):
-            f = _adjust(raw, seg_grade, seg_mid, s.bias, technical)
+        def factors(raw, bias):
+            f = _adjust(raw, seg_grade, seg_mid, bias, technical)
             return _point_factor(f, dist), f
 
         raw = np.where(road, road_curve(seg_grade), trail_curve(seg_grade))
@@ -563,7 +570,12 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         out = np.where(road, _outside(road_curve, seg_grade), _outside(trail_curve, seg_grade))
         outside = float(np.sum(out * np.diff(dist)) / D)
 
-    factor, seg_factor = factors(raw)
+    def model_and_alloc(raw):
+        """((point, segment) factors of the grade model, the same with the bias for allocating time)."""
+        model = factors(raw, 0.0)
+        return model, factors(raw, s.bias) if s.bias else model
+
+    (factor, seg_factor), (alloc_factor, alloc_seg) = model_and_alloc(raw)
     flat_m = _segment_effort(seg_factor, dist)
 
     flat_mi = flat_m * M_TO_MI
@@ -584,7 +596,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
         return T, fatigue, _elapsed_minutes(seg, dist, T / 60.0, fatigue) * 60.0
 
-    T, fatigue, elapsed = allocate(seg_factor, flat_m)
+    T, fatigue, elapsed = allocate(alloc_seg, flat_m)
 
     pace = np.gradient(elapsed, dist)
     vspeed = np.gradient(profile.elevation, elapsed)
@@ -650,6 +662,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
         settings=s,
         target_kind=kind,
         factor=factor,
+        alloc_factor=alloc_factor,
         elapsed_s=elapsed,
         pace_s_per_m=pace,
         gap_pace_s_per_m=pace / factor,
@@ -679,9 +692,9 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None):
     if draws is not None:
         totals, flats, el_draws, cum_draws, dur_draws = [], [], [], [], []
         for raw_k in draws:
-            _, seg = factors(raw_k)
+            (_, seg), (_, seg_alloc) = model_and_alloc(raw_k)
             flat = _segment_effort(seg, dist)
-            T_k, _, el = allocate(seg, flat)
+            T_k, _, el = allocate(seg_alloc, flat)
             c, du = _mark_times(dist, el, ends)
             totals.append(T_k)
             flats.append(flat)

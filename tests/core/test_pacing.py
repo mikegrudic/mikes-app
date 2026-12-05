@@ -1,5 +1,9 @@
 """Pacing against goldens written by the legacy calculator (tests/tools/make_pacing_goldens.py), plus the
-interval invariants."""
+interval invariants.
+
+The legacy page measured GAP with the biased factor; here the bias only allocates time. So for a configuration
+with a bias, the goldens hold the allocation (elapsed time, pace, splits), and the GAP figures are checked against
+the same configuration without the bias."""
 
 import json
 import subprocess
@@ -13,8 +17,8 @@ import pytest
 
 from mikes_app.core import pacing
 from mikes_app.core.curves import GradeCurve
-from mikes_app.core.gpx import read_gpx
-from mikes_app.core.pacing import PlanSettings, build_profile, plan, total_gain
+from mikes_app.core.gpx import Track, read_gpx
+from mikes_app.core.pacing import PlanSettings, Searched, build_profile, plan, total_gain
 
 DATA = Path(__file__).parent.parent / "data"
 GOLDENS = json.loads((DATA / "pacing_goldens.json").read_text())
@@ -25,6 +29,9 @@ METRICS = (
     "distance_m", "flat_m", "gain_m", "grade_min", "grade_max", "time_s", "avg_pace_s_per_m", "avg_speed_m_per_s",
     "avg_gap_s_per_m", "initial_gap_s_per_m", "final_gap_s_per_m", "fatigue_per_h", "default_time_s",
 )  # fmt: skip
+# Measured in the grade model, which the bias no longer changes
+GAP_SIDE = ("flat_m", "avg_gap_s_per_m", "initial_gap_s_per_m", "final_gap_s_per_m", "default_time_s")
+BIASED = [name for name, g in GOLDENS.items() if g["settings"]["bias"]]
 
 
 @cache
@@ -44,6 +51,26 @@ def golden_plan(name):
     g = GOLDENS[name]
     track, wps = track_of(g["gpx"])
     return plan(track, GradeCurve.load(g["curve"]), settings_of(g), wps)
+
+
+@cache
+def paced_plan(name):
+    """The plan as the legacy page allocated it. A biased configuration whose total the page took from the biased
+    flat-equivalent distance (default or GAP target) gets the page's total as a time target."""
+    g = GOLDENS[name]
+    target = g["settings"]["target"]
+    if not g["settings"]["bias"] or (target and target[0] in ("time", "pace")):
+        return golden_plan(name)
+    track, wps = track_of(g["gpx"])
+    settings = replace(settings_of(g), target=("time", g["expect"]["time_s"]))
+    return plan(track, GradeCurve.load(g["curve"]), settings, wps)
+
+
+@cache
+def unbiased_twin(name):
+    g = GOLDENS[name]
+    track, wps = track_of(g["gpx"])
+    return plan(track, GradeCurve.load(g["curve"]), replace(settings_of(g), bias=0.0), wps)
 
 
 def close(actual, expected, rtol=RTOL):
@@ -79,11 +106,14 @@ def test_factor_and_elapsed_bitwise(gpx, model, fatigue):
 
 @pytest.mark.parametrize("name", list(GOLDENS))
 def test_metrics(name):
-    p, e = golden_plan(name), GOLDENS[name]["expect"]
+    p, e = paced_plan(name), GOLDENS[name]["expect"]
+    biased = name in BIASED
     for key in METRICS:
-        close(getattr(p, key), e[key])
+        if not (biased and key in GAP_SIDE):
+            close(getattr(p, key), e[key])
     # The page's linked fields: average GAP and pace from the target time.
-    close(p.avg_gap_s_per_m, e["linked_gap_s_per_m"])
+    if not biased:
+        close(p.avg_gap_s_per_m, e["linked_gap_s_per_m"])
     close(p.avg_pace_s_per_m, e["linked_pace_s_per_m"])
     assert p.gain_m == total_gain(p.profile)
     assert len(p.technical_m) == len(e["technical_m"])
@@ -93,8 +123,10 @@ def test_metrics(name):
 
 @pytest.mark.parametrize("name", list(GOLDENS))
 def test_per_point(name):
-    p, g = golden_plan(name), GOLDENS[name]
-    assert np.array_equal(p.factor, POINTS[f"{name}/factor"])
+    p, g = paced_plan(name), GOLDENS[name]
+    assert np.array_equal(p.alloc_factor, POINTS[f"{name}/factor"])  # the page's only factor allocated the time
+    if name not in BIASED:
+        assert np.array_equal(p.factor, p.alloc_factor)
     if g["settings"]["target"] and g["settings"]["target"][0] == "time":
         assert np.array_equal(p.elapsed_s, POINTS[f"{name}/elapsed_min"] * 60.0)
     else:  # the total is derived (gap, pace, default) and so differs from the page's in the last bit
@@ -111,7 +143,7 @@ def test_per_point(name):
 
 @pytest.mark.parametrize("name", list(GOLDENS))
 def test_splits(name):
-    p, e = golden_plan(name), GOLDENS[name]["expect"]
+    p, e = paced_plan(name), GOLDENS[name]["expect"]
     assert [(s.kind, s.name) for s in p.splits] == [(r["kind"], r["name"]) for r in e["splits"]]
     for s, r in zip(p.splits, e["splits"]):
         close(s.distance_m, r["distance_m"])
@@ -129,11 +161,12 @@ def test_splits(name):
 
 @pytest.mark.parametrize("name", list(GOLDENS))
 def test_steps_and_overlay(name):
-    p, g = golden_plan(name), GOLDENS[name]
+    p, g = paced_plan(name), GOLDENS[name]
     e = g["expect"]
-    for key in ("edges_m", "factor", "pace_s_per_m", "vspeed_m_per_s"):
+    biased = name in BIASED  # the Effort and GAP averages: test_bias_leaves_gap_figures_unbiased
+    for key in ("edges_m", "pace_s_per_m", "vspeed_m_per_s") + (() if biased else ("factor",)):
         close(getattr(p.steps, key), e["steps"][key])
-    if "gap_pace_s_per_m" in e["steps"]:
+    if "gap_pace_s_per_m" in e["steps"] and not biased:
         # Averages of the per-point GAP pace, so they inherit its gradient roundoff (see test_per_point).
         close(
             p.steps.gap_pace_s_per_m,
@@ -149,6 +182,33 @@ def test_steps_and_overlay(name):
         assert np.array_equal(np.isnan(actual), np.isnan(ref)), key
         ok = ~np.isnan(ref)
         close(actual[ok], ref[ok])
+
+
+@pytest.mark.parametrize("name", BIASED)
+def test_bias_leaves_gap_figures_unbiased(name):
+    """A biased configuration's GAP figures are those of the same configuration without the bias; its total time
+    too, so a default target (twice world-record pace over the flat-equivalent distance) no longer moves."""
+    p, twin = golden_plan(name), unbiased_twin(name)
+    for key in GAP_SIDE + ("time_s", "fatigue_per_h", "outside_support", "timed"):
+        assert getattr(p, key) == getattr(twin, key), key
+    assert np.array_equal(p.factor, twin.factor) and not np.array_equal(p.alloc_factor, twin.factor)
+    assert np.array_equal(p.steps.factor, twin.steps.factor)
+    assert [s.flat_m for s in p.splits] == [s.flat_m for s in twin.splits]
+    close(p.gap_pace_s_per_m, p.pace_s_per_m / twin.factor)
+    edges, dist = p.steps.edges_m, p.profile.distance
+    close(p.steps.gap_pace_s_per_m, pacing._bin_avg_dist_weighted(p.pace_s_per_m / twin.factor, dist, edges))
+
+
+@pytest.mark.parametrize("name", ["bias_up", "bias_down"])
+def test_biased_gap_figures_match_the_unbiased_golden(name):
+    """bias_up and bias_down are the "strava" configuration with a bias: their GAP figures are the page's for "strava"."""
+    p, e = golden_plan(name), GOLDENS["strava"]["expect"]
+    assert {**GOLDENS[name]["settings"], "bias": 0.0} == GOLDENS["strava"]["settings"]
+    for key in GAP_SIDE:
+        close(getattr(p, key), e[key])
+    close(p.avg_gap_s_per_m, e["linked_gap_s_per_m"])
+    close(p.steps.factor, e["steps"]["factor"])
+    assert np.array_equal(p.factor, POINTS["strava/factor"])
 
 
 def test_golden_grid_covers_the_controls():
@@ -242,8 +302,8 @@ def test_gap_target_finish_interval():
     curve = wobbly_curve()
     p = run(curve, target=("gap", gap), level=0.9, bias=-0.01)
     dist = p.profile.distance
-    adjusted = [np.maximum(0.01, f - 0.01 * p.profile.grade) for f in curve.draws_at(p.profile.grade)]
-    flats = np.array([np.sum(0.5 * (f[:-1] + f[1:]) * np.diff(dist)) for f in adjusted])
+    # Each draw's flat-equivalent distance is its own curve's, without the bias.
+    flats = np.array([np.sum(0.5 * (f[:-1] + f[1:]) * np.diff(dist)) for f in curve.draws_at(p.profile.grade)])
     close(p.time_ci, np.percentile(gap * flats, [5.0, 95.0]))
     close(p.elapsed_draws[:, -1], gap * flats)
     width = p.elapsed_hi - p.elapsed_lo
@@ -313,6 +373,130 @@ def test_outside_support_fraction():
     assert run(GradeCurve.load("minetti"), target=("time", 6 * 3600.0)).outside_support < p.outside_support
 
 
+# ---------------------------------------------------------------- the up/down bias: allocation only
+
+
+def hill(L=2000.0, G=10.0, n=201):
+    """Straight up at G % for L m, then straight back down."""
+    d = np.r_[np.linspace(0.0, L, n), np.linspace(L, 2 * L, n)[1:]]
+    ele = 100.0 + np.where(d <= L, d, 2 * L - d) * G / 100.0
+    return Track(lat=42.0 + d / 111_195.0, lon=np.full_like(d, -74.0), ele=ele, time=np.full_like(d, np.nan))
+
+
+BIASES = (-0.03, 0.0, 0.02)
+
+
+@pytest.mark.parametrize("target", [("time", 6 * 3600.0), ("pace", 0.4), None])
+def test_bias_leaves_flat_and_gap_alone(target):
+    curve, tech = GradeCurve.load("strava"), ((3000.0, 6000.0, 0.25),)
+    plans = [run(curve, target=target, fatigue_per_h=0.04, technical=tech, bias=b) for b in BIASES]
+    ref = plans[1]
+    for p in plans:
+        for key in GAP_SIDE + ("time_s", "fatigue_per_h"):
+            assert getattr(p, key) == getattr(ref, key), key
+        assert np.array_equal(p.factor, ref.factor)
+    assert not np.allclose(plans[0].elapsed_s, plans[2].elapsed_s)
+
+
+@pytest.mark.parametrize("bias", [-0.03, 0.02])
+@pytest.mark.parametrize("fatigue", [0.0, 0.04])
+def test_bias_allocates_by_the_biased_factor(bias, fatigue):
+    """Elapsed time and pace are the even-effort allocation over grade factor + bias x grade, then technical."""
+    T, tech = 6 * 3600.0, ((3000.0, 6000.0, 0.25),)
+    curve = GradeCurve.load("strava")
+    p = run(curve, target=("time", T), fatigue_per_h=fatigue, technical=tech, bias=bias)
+    g, d = p.profile.grade, p.profile.distance
+    f = np.maximum(0.01, curve(g) + bias * g)
+    f = np.where((d >= 3000.0) & (d <= 6000.0), f * 1.25, f)
+    assert np.array_equal(p.alloc_factor, f)
+    elapsed = pacing._elapsed_minutes(0.5 * (f[:-1] + f[1:]), d, T / 60.0, fatigue) * 60.0
+    assert np.array_equal(p.elapsed_s, elapsed) and np.array_equal(p.pace_s_per_m, np.gradient(elapsed, d))
+    close(p.gap_pace_s_per_m, p.pace_s_per_m / run(curve, target=("time", T), technical=tech).factor)
+
+
+def test_gap_target_finish_does_not_depend_on_bias():
+    gap = 0.36
+    plans = [run(GradeCurve.load("strava"), target=("gap", gap), bias=b) for b in BIASES]
+    for p in plans:
+        assert p.time_s == plans[1].time_s == gap * plans[1].flat_m
+        close(p.elapsed_s[-1], p.time_s)
+        assert p.avg_gap_s_per_m == pytest.approx(gap, rel=1e-12)
+    assert not np.allclose(plans[0].elapsed_s, plans[2].elapsed_s)
+
+
+@pytest.mark.parametrize("bias", [0.02, -0.03])
+def test_bias_shows_as_gap_on_climbs_and_descents(bias):
+    """Time target, no fatigue: pace = T f_b / E_b with f_b = f + b g, so planned GAP = pace / f
+    = (T / E_b) (1 + b g / f(g)), while average GAP stays T / E_u. On this hill E_b = E_u (the bias integrates to
+    b x net climb, here zero), so the climb's GAP is avg (1 + b G / f(G)) and the descent's avg (1 - b G / f(-G)):
+    a positive bias eases off the climb (slower GAP) and pushes the descent."""
+    curve = GradeCurve.load("strava")
+    p = plan(hill(), curve, PlanSettings(target=("time", 3600.0), smoothing_m=0.0, bias=bias))
+    d, g, gap, avg = p.profile.distance, p.profile.grade, p.gap_pace_s_per_m, p.avg_gap_s_per_m
+    close(pacing._effort(p.alloc_factor, d), p.flat_m, 1e-12)
+    climb, descent = (d > 100.0) & (d < 1900.0), (d > 2100.0) & (d < 3900.0)
+    close(gap[climb], avg * (1.0 + bias * g[climb] / curve(g[climb])), 1e-9)
+    close(gap[descent], avg * (1.0 + bias * g[descent] / curve(g[descent])), 1e-9)
+    G = 10.0
+    expected = avg * bias * G * (1.0 / curve(G) + 1.0 / curve(-G))
+    assert gap[climb].mean() - gap[descent].mean() == pytest.approx(expected, rel=1e-6)
+    assert (gap[climb].mean() > avg > gap[descent].mean()) == (bias > 0)
+    # Split GAPs: the first and last 1 km splits are all climb and all descent.
+    first, last = (sp.duration_s / sp.flat_m for sp in (p.splits[0], p.splits[-1]))
+    close([first, last], [gap[climb].mean(), gap[descent].mean()], 1e-6)
+
+
+def test_no_bias_gap_is_flat_as_before():
+    p = plan(hill(), GradeCurve.load("strava"), PlanSettings(target=("time", 3600.0), smoothing_m=0.0))
+    off = np.abs(p.gap_pace_s_per_m / p.avg_gap_s_per_m - 1.0)
+    # Off only at the summit and its neighbours, where np.gradient flattens the grade: unchanged by this rule.
+    assert np.flatnonzero(off > 1e-9).tolist() == [199, 200, 201]
+    close([sp.duration_s / sp.flat_m for sp in p.splits], np.full(len(p.splits), p.avg_gap_s_per_m), 1e-12)
+
+
+@pytest.mark.parametrize("target", [("time", 6 * 3600.0), ("gap", 0.33)])
+def test_bias_leaves_draw_intervals_on_gap_figures_alone(target):
+    plans = [run(wobbly_curve(), target=target, bias=b) for b in BIASES]
+    for p in plans:
+        assert (p.flat_ci, p.avg_gap_ci, p.time_ci) == (plans[1].flat_ci, plans[1].avg_gap_ci, plans[1].time_ci)
+    assert not np.allclose(plans[0].elapsed_lo, plans[2].elapsed_lo)
+
+
+def test_bias_leaves_recorded_gap_alone():
+    track, wps = track_of("gpx_timed_outback.gpx")
+    curve = GradeCurve.load("strava")
+    p0, p1 = (plan(track, curve, PlanSettings(bias=b), wps) for b in (0.0, 0.02))
+    assert p1.overlay is not None and p1.default_time_s == p0.default_time_s
+    for key in ("gap_pace_s_per_m", "step_gap_pace_s_per_m"):
+        assert np.array_equal(getattr(p1.overlay, key), getattr(p0.overlay, key), equal_nan=True)
+
+
+def searched_hill(road_from=0):
+    track = hill()
+    road = np.arange(len(track.lat)) >= road_from
+    return track, Searched(elevation=track.ele, road=road)
+
+
+@pytest.mark.parametrize("target", [("time", 3600.0), ("gap", 0.33)])
+def test_as_searched_obeys_the_same_rules(target):
+    road, trail = wobbly_curve(40), wobbly_curve(60)
+    track, searched = searched_hill(road_from=150)
+    plans = [plan(track, (road, trail), PlanSettings(target=target, bias=b), searched=searched) for b in BIASES]
+    ref = plans[1]
+    for p in plans:
+        for key in GAP_SIDE + ("time_s", "flat_ci", "avg_gap_ci", "time_ci"):
+            assert getattr(p, key) == getattr(ref, key), key
+        assert np.array_equal(p.factor, ref.factor)
+        close(p.gap_pace_s_per_m, p.pace_s_per_m / ref.factor)
+    # time goes by each segment's own grade factor plus the bias
+    p, bias = plans[2], BIASES[2]
+    d = p.profile.distance
+    seg_g = 100.0 * np.diff(p.profile.elevation) / np.diff(d)
+    f = np.maximum(0.01, np.where(searched.road[:-1], road(seg_g), trail(seg_g)) + bias * seg_g)
+    close(p.elapsed_s, pacing._elapsed_minutes(f, d, p.time_s / 60.0, 0.0) * 60.0, 1e-12)
+    assert not np.allclose(plans[0].elapsed_s, plans[2].elapsed_s)
+
+
 # ---------------------------------------------------------------- settings and plumbing
 
 
@@ -365,7 +549,7 @@ def test_settings_validation():
 
 def test_bias_floor():
     p = run(GradeCurve.load("strava"), target=("time", 20000.0), bias=-0.2)
-    assert p.factor.min() == 0.01
+    assert p.alloc_factor.min() == 0.01 and p.factor.min() > 0.01
 
 
 def test_too_short_track():

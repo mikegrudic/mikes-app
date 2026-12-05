@@ -455,6 +455,44 @@ def test_split_gap_sort_values_and_csv(client):
     assert head[-2:] == ["Cumulative low (95 %)", "Cumulative high (95 %)"]
 
 
+def test_bias_moves_gap_not_flat(client):
+    """The up/down bias shifts time between climbs and descents: the GAP strip and split GAPs show it, while the
+    flat-equivalent distance, average GAP and Effort strip stay in the unbiased model."""
+    rid = add(client)
+    target = {"field": "time", "text": "6:00:00"}
+    j0, j1 = (plan_of(client, rid, target=target, bias=b, technical="3-4 20") for b in (0.0, 0.02))
+    m0, m1 = by_key(j0["metrics"]), by_key(j1["metrics"])
+    for key in ("time", "flat", "gap", "initial_gap", "final_gap", "pace"):
+        assert m1[key] == m0[key], key
+    assert "bias" in m1["flat"]["tip"] and "fatigue trend" in m1["initial_gap"]["tip"]
+    assert j1["targets"]["gap"] == j0["targets"]["gap"]
+
+    tech = ((3 * MI, 4 * MI, 0.2),)
+    p0, p1 = (core(target=("time", 21600.0), bias=b, technical=tech) for b in (0.0, 0.02))
+    s0, s1 = ({s["key"]: s for s in j["strips"]} for j in (j0, j1))
+    assert s1["effort"] == s0["effort"]
+    np.testing.assert_array_equal(arr(s1["effort"]["series"][0]["y"]), p0.factor)
+    np.testing.assert_array_equal(arr(s1["gap"]["series"][0]["y"]), p1.pace_s_per_m / p0.factor * (MI / 60))
+    assert s1["gap"]["series"] != s0["gap"]["series"] and s1["pace"]["series"] != s0["pace"]["series"]
+
+    # Split GAP: the split's planned time over its unbiased flat-equivalent length, slower than even effort on
+    # the climbing splits and faster on the descending ones.
+    rows0, rows1 = j0["splits"]["rows"], j1["splits"]["rows"]
+    gap0, gap1 = (np.array([r["num"]["gap"] for r in rows]) for rows in (rows0, rows1))
+    np.testing.assert_allclose(gap1, [s1.duration_s / s0.flat_m for s1, s0 in zip(p1.splits, p0.splits)], rtol=1e-12)
+    dist, ele = p0.profile.distance, p0.profile.elevation
+    ends = np.r_[0.0, [s.distance_m for s in p0.splits]]
+    climb = np.diff(np.interp(ends, dist, ele))
+    assert (climb > 50).sum() >= 3 and (climb < -50).sum() >= 3
+    assert np.all(np.sign(gap1 - gap0)[np.abs(climb) > 50] == np.sign(climb)[np.abs(climb) > 50])
+    assert np.ptp(gap0) < 1e-9 * gap0.mean() < np.ptp(gap1)
+
+    # Under a GAP target the finish time does not depend on the bias.
+    gap_target = {"field": "gap", "text": "15:00"}
+    t0, t1 = (by_key(plan_of(client, rid, target=gap_target, bias=b)["metrics"])["time"] for b in (0.0, -0.03))
+    assert t1 == t0
+
+
 def test_recorded_times_join_the_splits_and_metrics(client):
     rid = add(client, TIMED)
     plain = plan_of(client, rid)

@@ -68,7 +68,7 @@ class PlanSettingsIn(BaseModel):
     split_pct: float = Field(0.0, gt=-100.0, description="final over initial GAP pace - 1, %; overrides fatigue")
     units: Literal["imperial", "metric"] | None = None  # None: the profile's
     curve: str | None = None  # curve id; None: the profile's current road curve
-    bias: float = Field(0.0, ge=-1.0, le=1.0, description="added to the grade factor per % grade")
+    bias: float = Field(0.0, ge=-1.0, le=1.0, description="added to the grade factor per % grade, for allocating time")
     technical: str = ""
     technical_unit: Literal["mi", "km"] | None = None
     technical_reversed: bool | None = None
@@ -257,12 +257,21 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     return out
 
 
+METRIC_TIPS = {
+    "flat": "Distance weighted by the grade curve and technical sections; the up/down bias does not change it",
+    "gap": "Time over the flat-equivalent distance",
+    "initial_gap": "Where the fatigue trend starts. The trend covers the flat-equivalent distance in the planned time, "
+    "so without fatigue it is the average GAP",
+    "final_gap": "Where the fatigue trend ends: the initial GAP grown by the fatigue rate for the planned time",
+}
+
+
 def metrics(c: Ctx, actual: bool = False) -> list[dict]:
     p, u = c.plan, c.units
     rows = []
 
     def add(key, label, value, text):
-        rows.append({"key": key, "label": label, "value": value, "str": text})
+        rows.append({"key": key, "label": label, "value": value, "str": text, "tip": METRIC_TIPS.get(key)})
 
     def dist_ci(ci):
         return _range_str(*ci, lambda m: f"{m / c.unit_m:.2f}") if ci else None
