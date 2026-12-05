@@ -3,6 +3,7 @@
 // then starts the sync job, as far back as chosen. The key goes to the server and never comes back.
 
 import { h, dialog, messageBox, confirmBox } from './ui.js';
+import { question as placesQuestion } from './places.js';
 
 // Show the dialog; resolves to the started job, or null when nothing was started.
 export async function garminSync(ctx) {
@@ -115,7 +116,8 @@ export async function finished(ctx, job) {
     : [{ label: 'OK', value: false, default: true }];
   if (res.fit_note) buttons.push({ label: 'Open Data and Modeling', value: 'open' });
   if (refits.length) buttons.push({ label: 'Not now', value: false });
-  const v = await messageBox(lines.filter(Boolean).join('\n\n'), { title: 'Garmin sync', buttons });
+  // with, the first time new activities have GPS starts, the question whether to look up their places
+  const v = await messageBox([lines.filter(Boolean).join('\n\n'), placesQuestion(ctx, res.ask_places)], { title: 'Garmin sync', buttons });
   if (v === 'refit') for (const [, params] of refits) await ctx.jobs.start('fit', params);
   if (v === 'refit' || v === 'open') ctx.showTab('model');
 }

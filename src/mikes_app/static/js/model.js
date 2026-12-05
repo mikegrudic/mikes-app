@@ -5,7 +5,7 @@
 import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
-import { follow as followPlaces } from './places.js';
+import { follow as followPlaces, question as placesQuestion } from './places.js';
 import { openRoute } from './routes.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
@@ -1054,6 +1054,7 @@ export async function mount(el, ctx) {
       out.forecasts.push(...r.forecasts);
       if (r.refit) out.refit = { ...(out.refit || {}), ...r.refit };
       followPlaces(ctx, r.places_job); // the server looks up new starts once the user has agreed to that
+      out.ask_places ||= r.ask_places; // or, the first time, the message asks
     }
     ctx.status(`Imported ${out.added.length} of ${files.length}`);
     await refreshActivities();
@@ -1068,10 +1069,11 @@ export async function mount(el, ctx) {
     if (out.skipped.length > 8) lines.push(`… and ${out.skipped.length - 8} more skipped.`);
     for (const f of out.forecasts) lines.push(`${f.date_str}: forecast HR error ${f.rms_forecast_str} RMS (baseline ${f.baseline_str}, forecast ${f.baseline_forecast_str})`);
     if (out.forecasts.length) refreshPerfLater();
-    if (!out.refit) return messageBox(lines.join('\n'), { title: 'Import' });
+    // placesQuestion: the one-time question whether to look up places, in the first message only
+    if (!out.refit) return messageBox([lines.join('\n'), placesQuestion(ctx, out.ask_places)], { title: 'Import' });
     for (const [sport, params] of Object.entries(out.refit)) {
-      const ok = await confirmBox(`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
-        '(Warm start; the band comes from the jackknife.)', { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
+      const ok = await confirmBox([`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
+        '(Warm start; the band comes from the jackknife.)', placesQuestion(ctx, out.ask_places)], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
       if (ok) await startFit('fit', params);
     }
   }

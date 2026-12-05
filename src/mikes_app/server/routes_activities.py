@@ -13,6 +13,7 @@ from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_places import start_lookup
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
+from mikes_app.store import places as P
 from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
@@ -145,7 +146,7 @@ def forecast_out(rec: dict) -> dict:
 def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
     """FIT files (or zips of them). New sessions of a sport with a current fit get their forecast error
     recorded; ``refit`` offers the fit request that would absorb them. Their places are looked up when the user
-    has agreed to that (``places_job``)."""
+    has agreed to that (``places_job``); ``ask_places`` says whether to ask, when the profile was never asked."""
     root, units = request.app.state.root, _units(request, pid)
     out = A.add_files(root, pid, [(f.filename or "upload.fit", f.file.read()) for f in files])
     arr = F.on_arrival(root, pid, [r["id"] for r in out["added"]]) if out["added"] else {"forecasts": [], "refit": None}
@@ -156,6 +157,7 @@ def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
         "forecasts": [forecast_out(r) for r in arr["forecasts"]],
         "refit": arr["refit"],
         "places_job": places_job,
+        "ask_places": P.should_ask(root, pid, out["added"]),
     })  # fmt: skip
 
 

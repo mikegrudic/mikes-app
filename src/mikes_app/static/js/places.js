@@ -2,9 +2,12 @@
 // until the user agrees once; that agreement also has new activities looked up after each sync or import, which
 // the Garmin menu can turn off again.
 
-import { confirmBox, messageBox } from './ui.js';
+import { h, clear, confirmBox, messageBox } from './ui.js';
 
 const TITLE = 'Look up places';
+const QUESTION = 'Name the towns your activities start in? This sends each activity’s start position, rounded to ' +
+  'about 100 m, to OpenStreetMap (nominatim.openstreetmap.org), and nothing else.';
+let asked = false; // the question shows at most once per page load
 const followed = new Set();
 const handled = new Set(); // lookup jobs whose end has been dealt with, seen by follow() or the status bar
 
@@ -43,6 +46,32 @@ export async function lookUpPlaces(ctx) {
   if (r.job) follow(ctx, r.job);
   else messageBox('Every activity’s start has been looked up already.', { title: TITLE });
   return r.job;
+}
+
+// The one-time question, for the message that reports a sync's or an import's new activities when the server says
+// to ask (the profile never answered, and a new activity has a GPS start); null otherwise. "Look up" agrees and
+// starts the lookup; "Not now" records the decline, so it is never asked again; closing the message answers nothing.
+export function question(ctx, ask) {
+  if (!ask || asked || ctx.placeConsent != null) return null;
+  asked = true;
+  const answer = async (allow) => {
+    try {
+      ctx.placeConsent = (await ctx.api.put(ctx.p('/places/consent'), { allow }, { quiet: true })).consent;
+      let done = 'Places will not be looked up. Garmin > Look up places… can still do it.';
+      if (allow) {
+        const r = await ctx.api.post(ctx.p('/places/lookup'), { auto: false }, { quiet: true });
+        follow(ctx, r.job);
+        done = 'Looking up places; they show in Data and Modeling as they arrive.';
+      }
+      clear(box, h('p', {}, done));
+    } catch (e) {
+      clear(box, h('p', { class: 'error-text' }, e.message));
+    }
+  };
+  const box = h('div', { class: 'message-ask' }, h('p', {}, QUESTION), h('div', { class: 'message-ask-buttons' },
+    h('button', { type: 'button', onclick: () => answer(true) }, 'Look up'),
+    h('button', { type: 'button', onclick: () => answer(false) }, 'Not now')));
+  return box;
 }
 
 // Garmin > Look up places after imports: off stops the automatic lookups; on is a first lookup, asking as it does.

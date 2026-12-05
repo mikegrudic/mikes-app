@@ -102,6 +102,12 @@ def consent(root: Path, pid: str) -> bool | None:
     return v if isinstance(v, bool) else None
 
 
+def should_ask(root: Path, pid: str, new_rows: list[dict]) -> bool:
+    """Whether the message reporting these new activities should ask to look up places: the profile has never
+    answered, and at least one of them has a GPS start."""
+    return consent(root, pid) is None and any(row_cell(r) for r in new_rows)
+
+
 def set_consent(root: Path, pid: str, allow: bool) -> None:
     p = profile_dir(root, pid) / "profile.json"
     d = read_json(p)

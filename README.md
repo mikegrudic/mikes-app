@@ -120,15 +120,18 @@ Activity box), with the full address in the tooltip. A FIT file holds positions,
 - **What is sent**: the activity's first GPS position, rounded to 3 decimals (about 100 m), with fixed parameters
   (format, zoom level, language) and the app's name and version as User-Agent. Nothing else: no activity id, name,
   time or profile detail. Indoor and virtual activities have no start position and send nothing.
-- **When**: only after you agree once, in the box that **Garmin > Look up places…** shows the first time. That runs
-  a lookup job (Stop keeps what has arrived; running it again carries on), and from then on the starts of new
+- **When**: only after you agree once. The first time a Garmin sync or FIT import brings activities with a GPS
+  start, its message asks, with **Look up** and **Not now**; closing the message without either leaves the question
+  for a later sync or import (at most once per page load). **Garmin > Look up places…** asks too, the first time.
+  Agreeing runs a lookup job (Stop keeps what has arrived; running it again carries on), and from then on the starts of new
   activities are looked up after each Garmin sync or FIT import. Requests go one per second at most, together with
   the map's **Go to** search. Listing activities never sends anything.
 - **Kept**: `profiles/<profile>/places.json`, one entry per rounded start with its short label, full name and the
   date looked up, so no start is asked about twice. A start with no place there is asked again after 90 days, a
   failed one after 7. If Nominatim refuses (HTTP 429 or 403), errs or cannot be reached, the job stops with a message
   and places stay blank until the next run.
-- **Leaving it off**: never agree, and nothing is sent; untick **Garmin > Look up places after imports** to stop the
+- **Leaving it off**: answer **Not now** (the question is then never asked again; the menu item still works, after
+  its explanation), or never agree, and nothing is sent; untick **Garmin > Look up places after imports** to stop the
   automatic lookups (the next **Look up places…** asks again). `MIKES_APP_NOMINATIM` points the app at another
   Nominatim server, such as a self-hosted one, for both lookups and **Go to**.
 

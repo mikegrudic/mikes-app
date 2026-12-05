@@ -185,3 +185,33 @@ def test_dates(lib):
     place_lookup.run(job(root, nom))
     assert {e["looked_up"] for e in P.read(root, "me").values()} == {str(P.date.today())}
     assert P.pending(root, "me", A.list_activities(root, "me"), P.date.today() + timedelta(days=10_000)) == []
+
+
+# --- the one-time question after a sync ---------------------------------------------------------------------------
+
+_spec = importlib.util.spec_from_file_location("garmin_sync_tests", TESTS / "jobs" / "test_garmin_sync.py")
+gs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gs)
+
+
+def test_a_sync_asks_only_for_gps_starts_and_only_until_answered(tmp_path, monkeypatch):
+    from mikes_app.jobs.kinds import garmin_sync
+
+    create_profile(tmp_path, "Me", pid="me")
+    A.set_garmin_key(tmp_path, "me", gs.KEY)
+    library = []
+
+    def sync(*new):
+        library.extend(new)
+        client = gs.StubClient(list(library))
+        monkeypatch.setattr(garmin_sync, "make_client", lambda key, cache: client)
+        return garmin_sync.run(gs.fj.FakeCtx(tmp_path, {"sleep": 0, "days_back": 0}))["ask_places"]
+
+    virtual = ("201", "cycling", "virtual_ride", fx.synth_ride(1, fx.T0))
+    assert sync(virtual) is False  # a virtual ride has no start
+    assert sync(("101", "running", "running", pt.run(1, 1, STARTS["1"]))) is True
+    assert sync() is False  # nothing new
+    P.set_consent(tmp_path, "me", False)  # "Not now"
+    assert sync(("102", "running", "running", pt.run(2, 2, STARTS["3"]))) is False
+    P.set_consent(tmp_path, "me", True)  # agreed: looked up without asking
+    assert sync(("103", "running", "running", pt.run(3, 3, STARTS["4"]))) is False

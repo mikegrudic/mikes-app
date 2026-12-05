@@ -92,6 +92,10 @@ a.button:active { box-shadow: var(--sunken); }
 .message { display: flex; gap: 14px; align-items: flex-start; }
 .message-icon { flex: none; }
 .message-text { padding-top: 8px; white-space: pre-wrap; max-width: 420px; }
+/* a one-time question inside a message, with its own answer buttons (places.js) */
+.message-ask { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--shadow); white-space: normal; }
+.message-ask p { margin: 0 0 6px; }
+.message-ask-buttons { display: flex; gap: 6px; }
 .field-row-stacked + .field-row-stacked, .field-row-stacked + .error-text { margin-top: 10px; }
 input.wide, .field-row-stacked input[type=text] { width: 100%; }
 .error-text { color: #800000; min-height: 13px; white-space: pre-wrap; }

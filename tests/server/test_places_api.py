@@ -334,3 +334,12 @@ def test_listing_never_looks_up(client, root, monkeypatch):
     P.save(root, "me", P.cell(*DEVILS_TOWER), {"label": "Devils Tower, WY", "name": HAMLET["display_name"]})
     a = next(a for a in client.get("/api/p/me/activities").json()["activities"] if a["id"] == "1")
     assert a["place_str"] == "Devils Tower, WY" and a["place_tip"] == HAMLET["display_name"]
+
+
+def test_an_import_asks_only_for_gps_starts_and_only_until_answered(client, root):
+    ride = fx.synth_ride(0, fx.T0)  # virtual, no start
+    assert upload(client, ("1_ACTIVITY.fit", ride), ("2_ACTIVITY.fit", run(2, 1)))["ask_places"] is False
+    assert upload(client, ("3_ACTIVITY.fit", run(3, 2, LIBERTY)))["ask_places"] is True
+    client.put("/api/p/me/places/consent", json={"allow": False})
+    assert upload(client, ("4_ACTIVITY.fit", run(4, 3, DEVILS_TOWER)))["ask_places"] is False
+    assert client.app.state.runner.submitted == []
