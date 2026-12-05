@@ -43,16 +43,18 @@ export async function mount(el, ctx) {
 
   el.classList.add('model');
   const button = (label, onclick, attrs = {}) => h('button', { type: 'button', onclick, ...attrs }, label);
-  const check = (name, label, attrs = {}) => {
+  // A control bound to st[name]. onchange runs after st is updated, so it is kept out of h(), which would
+  // register it as a listener of its own ahead of this one.
+  const check = (name, label, { onchange, ...attrs } = {}) => {
     const id = `m-${name}-${uid}`;
     const input = h('input', { type: 'checkbox', id, checked: !!st[name], ...attrs });
-    input.addEventListener('change', () => { st[name] = input.checked; keep(); attrs.onchange?.(); });
+    input.addEventListener('change', () => { st[name] = input.checked; keep(); onchange?.(); });
     return h('span', { class: 'm-check' }, input, h('label', { for: id }, label));
   };
-  const select = (name, options, attrs = {}) => {
+  const select = (name, options, { onchange, ...attrs } = {}) => {
     const s = h('select', { name, ...attrs }, options.map(([v, l]) => h('option', { value: v }, l)));
     s.value = String(st[name]);
-    s.addEventListener('change', () => { st[name] = s.value; keep(); attrs.onchange?.(); });
+    s.addEventListener('change', () => { st[name] = s.value; keep(); onchange?.(); });
     return s;
   };
   const input = (name, attrs = {}) => {
@@ -86,8 +88,11 @@ export async function mount(el, ctx) {
     button('Clear ticks', () => { checked.clear(); renderActivities(); }));
   const libFoot = h('div', { class: 'm-libfoot' }, countEl, checkedNote);
 
+  let activitiesSeq = 0;
   async function refreshActivities() {
+    const my = ++activitiesSeq;
     const r = await ctx.api.get(ctx.p(`/activities?sport=${st.sport}`));
+    if (my !== activitiesSeq) return; // superseded, e.g. by a change of sport
     activities = r.activities;
     renderActivities();
   }

@@ -50,9 +50,6 @@ def test_run_and_ride_rows_survive_folding(model):
     assert labels(model) == RUN_ROWS
     # a ride, with no ride fit to plot it under: its numbers all the same
     model.locator(".m-left select[name=sport]").select_option("ride")
-    # the sport is kept; a reload lists rides for certain (the select's change can refetch runs after rides)
-    model.reload()
-    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-left tbody tr", has_text="Ride").first.click()
     model.locator(".m-sessstats th", has_text="Power avg / max").wait_for()
     assert labels(model) == RIDE_ROWS
