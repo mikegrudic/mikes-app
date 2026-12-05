@@ -14,7 +14,12 @@ The compute runs in a Python process on your own machine; the browser tab is its
   to flag as bad data (a strap dropout, a GPS spike); flagged stretches are hatched, listed beside the plots and
   kept with the activity, and every fit made afterwards leaves them out, restarting the modeled heart rate at the
   measured value after each. A fit records the stretches it left out; a session whose flags have changed since is
-  marked "flags differ" until you refit.
+  marked "flags differ" until you refit. **Best efforts** draws the best sustained effort against duration, from
+  5 s to hours: for rides the power curve, with a constant-work reference curve and work against duration; for
+  runs the best grade-adjusted pace, under the selected fit's grade factor and with bands from its parameter
+  draws. It covers every session of the sport that is not excluded, between dates you set, with an optional second
+  range to compare. No window spans a pause, a recording gap or a flagged stretch, and a click on a point opens
+  the session that set it, zoomed to that stretch, so a bogus record can be flagged.
 - **Predict**: forecasts heart rate, with bands, for a workout you type or import, or for a route with its plan.
 
 Under the map, **Plots** and **Splits** are tabs. Each plot has a checkbox that shows or hides it and a button that

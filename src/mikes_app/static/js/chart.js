@@ -43,22 +43,27 @@ export function hatch(color) {
 /*
  * chart(el, opts) draws into el and returns {u, setData, setCursor, clearSelect, resize, destroy}.
  *
- * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true, spanGaps, tip}]
+ * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true, spanGaps, tip, notes}]
  *                data[i + 1] belongs to series[i]; data[0] is x. line: false draws nothing (band edges,
  *                whisker ends). tip: false leaves a series out of the cursor tooltip (a reference line).
+ *                notes: a string per x, shown in the tooltip on a line under the series' value.
  * opts.bands:    [{lower, upper, level: 68 | 95, color, of}]  data indices of the edges; filled with a stipple.
  *                of: the data index of the series the band surrounds, whose cursor value then carries the interval.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
  * opts.spans:    [[x0, x1], ...]  stretches of x hatched behind the series, edged in gray.
- * opts.x / y:    {label, format}; x.time for unix-second x values; y.log for a log axis; range [min, max];
- *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks;
+ * opts.x / y:    {label, format}; x.time for unix-second x values; log for a log axis; range [min, max];
+ *                y.invert to put small values at the top; ticks [[value, label], ...] for fixed ticks;
  *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
+ *                y.minTicks: for a short plot, at least this many round ticks spanning the data (as many as fit
+ *                12 px apart), with the y range snapped to the outer two.
  *                format is the server's hint for printing a value at the cursor (see fmtValue); a series may
  *                carry its own.
  * opts.height:   px; omitted means fill el's height.
  * opts.group:    charts with the same group share a cursor and selection.
  * opts.onCursor(x | null, idx | null)   user moved the cursor (not called for setCursor()).
  * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a click.
+ * opts.onPick(idx, k)   a click (not a drag) on the plot: the x index and the data index of the series with notes
+ *                       whose value there is nearest the pointer.
  * opts.zoom:     a drag zooms x to the dragged span (with onSelect, the drag selects and zoomTo() zooms);
  *                a double-click restores the full range. Charts of one group zoom together.
  * opts.onZoom(x0, x1) | onZoom(null) the x range changed by zooming, or went back to the full range.
@@ -115,7 +120,7 @@ export function chart(el, opts = {}) {
     scales: {
       // whisker charts plot discrete points, which need room at both ends
       // a zoom is taken as given; otherwise the server's fixed range, or room for whiskers at both ends
-      x: { time: !!x.time, range: x.range || whiskers.length ? (uu, min, max) => (zoomed ? [min, max] : x.range || padRange(uu, min, max)) : undefined },
+      x: { time: !!x.time, distr: x.log ? 3 : 1, range: x.range || whiskers.length ? (uu, min, max) => (zoomed ? [min, max] : x.range || padRange(uu, min, max)) : undefined },
       y: { distr: y.log ? 3 : 1, range: y.range },
     },
     axes: [axis(x.label, 2), axis(y.label, 3)],
@@ -162,21 +167,34 @@ export function chart(el, opts = {}) {
   };
 
   if (y.invert) uOpts.scales.y.dir = -1;
-  if (y.ticks) {
-    // fixed [[value, label], ...] ticks, e.g. paces labelled m:ss; on a short plot, ones that would collide are skipped
-    uOpts.axes[1].splits = (u, i, min, max) => {
+  // fixed [[value, label], ...] ticks, e.g. paces labelled m:ss; ones that would collide are skipped
+  const fixedTicks = (axis, ticks, key, gap) => {
+    axis.splits = (u, i, min, max) => {
       const out = [];
       let last = null;
-      for (const [v] of y.ticks) {
+      for (const [v] of ticks) {
         if (v < min || v > max) continue;
-        const pos = u.valToPos(v, 'y');
-        if (last == null || Math.abs(pos - last) >= 13) out.push(v), (last = pos);
+        const pos = u.valToPos(v, key);
+        if (last == null || Math.abs(pos - last) >= gap) out.push(v), (last = pos);
       }
       return out;
     };
-    uOpts.axes[1].values = (u, splits) => splits.map((v) => y.ticks.find((t) => t[0] === v)?.[1] ?? '');
-    uOpts.axes[1].filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
+    axis.values = (u, splits) => splits.map((v) => ticks.find((t) => t[0] === v)?.[1] ?? '');
+    axis.filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
+  };
+  if (y.ticks) fixedTicks(uOpts.axes[1], y.ticks, 'y', 13);
+  else if (y.minTicks && !y.log && !y.range) {
+    let ticks = [];
+    const plotHeight = () => (u?.bbox?.height ? u.bbox.height / uPlot.pxRatio : (opts.height || el.clientHeight) - 13);
+    uOpts.scales.y.range = (uu, min, max) => {
+      ticks = roundTicks(min, max, y.minTicks, Math.floor(plotHeight() / 12) + 1);
+      return [ticks[0].v, ticks[ticks.length - 1].v];
+    };
+    uOpts.axes[1].splits = () => ticks.map((t) => t.v);
+    uOpts.axes[1].values = () => ticks.map((t) => t.label);
+    uOpts.axes[1].filter = (u, splits) => splits;
   }
+  if (x.ticks) fixedTicks(uOpts.axes[0], x.ticks, 'x', 36);
 
   // ---- cursor tooltip: one line for x, then one per series, a banded series with its interval ----
   const bandEdges = new Set(bands.flatMap((b) => [b.lower, b.upper]));
@@ -205,6 +223,7 @@ export function chart(el, opts = {}) {
       }).filter(Boolean);
       if (ranges.length) v += ` (${ranges.join(', ')})`;
       lines.push(label ? `${label} ${v}` : v);
+      if (sr.notes?.[i]) lines.push(`  ${sr.notes[i]}`);
     });
     tip.textContent = lines.join('\n');
     tip.hidden = false;
@@ -268,6 +287,25 @@ export function chart(el, opts = {}) {
           onSelect(null);
         }
       }), { once: true });
+    });
+  }
+
+  // A click that did not drag picks the series with notes nearest the pointer at the cursor's x.
+  if (opts.onPick) {
+    let down = null;
+    u.over.addEventListener('mousedown', (ev) => (down = [ev.clientX, ev.clientY]));
+    u.over.addEventListener('click', (ev) => {
+      if (!down || Math.abs(ev.clientX - down[0]) > 3 || Math.abs(ev.clientY - down[1]) > 3) return;
+      const i = u.cursor.idx;
+      if (i == null) return;
+      let best = null, dist = Infinity;
+      series.forEach((sr, k) => {
+        const v = u.data[k + 1]?.[i];
+        if (!sr.notes || v == null || !Number.isFinite(v)) return;
+        const d = Math.abs(u.valToPos(v, 'y') - u.cursor.top);
+        if (d < dist) (best = k + 1), (dist = d);
+      });
+      if (best != null) opts.onPick(i, best);
     });
   }
 
@@ -380,6 +418,36 @@ export function fmtValue(v, f, time = false, bare = false) {
   const digits = f ? f.digits : Math.max(0, 2 - Math.floor(Math.log10(Math.abs(v) || 1)));
   // grouped like the axis ticks (1,500)
   return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−') + unit;
+}
+
+// Round ticks ({v, label}) covering [min, max] at a step of 1, 2 or 5 times a power of ten: the finest step that
+// gives no more than `most` ticks, but never fewer than `least` unless no step does.
+function roundTicks(min, max, least, most) {
+  if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) [min, max] = [0, 1];
+  if (!(max > min)) {
+    const pad = Math.abs(min) * 0.1 || 1;
+    [min, max] = [min - pad, max + pad];
+  }
+  let prev = null;
+  for (let e = Math.floor(Math.log10(max - min)) - 2; e < 30; e++) {
+    for (const m of [1, 2, 5]) {
+      const step = m * 10 ** e;
+      const lo = Math.floor(min / step + 1e-9), hi = Math.ceil(max / step - 1e-9);
+      const cur = { lo, n: hi - lo + 1, step, e };
+      if (cur.n < least) return tickList(prev || cur);
+      if (cur.n <= Math.max(least, most)) return tickList(cur);
+      prev = cur;
+    }
+  }
+  return tickList(prev);
+}
+
+function tickList({ lo, n, step, e }) {
+  const digits = Math.max(0, -e);
+  return Array.from({ length: n }, (_, k) => {
+    const v = Number(((lo + k) * step).toFixed(digits));
+    return { v, label: v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace('-', '−') };
+  });
 }
 
 function padRange(u, min, max) {

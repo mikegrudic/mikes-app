@@ -162,6 +162,15 @@ def test_session_plots_stay_legible(model, size):
     expect(model.locator(".m-s-hr .m-keys")).to_contain_text("Measured")
     expect(model.locator(".m-s-hr .m-keys")).to_contain_text("Held-out (CV)")
     expect(model.locator(".m-s-grade .m-plottitle")).to_contain_text("Grade")
+    # the short plots each label at least three y values, at least a line of text apart
+    for sel in (".m-res", ".m-s-in .m-in", ".m-s-grade .m-in"):
+        labels = model.locator(sel).evaluate(
+            """el => { const u = el.chart.u, a = u.axes[1];
+                return a._splits.map((v, i) => ({ text: a._values[i], y: u.valToPos(v, 'y') })).filter((t) => t.text !== ''); }"""
+        )
+        assert len(labels) >= 3, (sel, labels)
+        ys = sorted(t["y"] for t in labels)
+        assert min(np.diff(ys)) >= 11, (sel, labels)  # the axis font is 11 px
     # the details column folds away, and the plots take its width
     model.locator(".m-sidehandle").click()
     expect(model.locator(".m-sessside")).to_be_hidden()

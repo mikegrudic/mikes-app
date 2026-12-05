@@ -1,0 +1,146 @@
+"""Best efforts: the highest mean of an effort signal held for each duration (the mean-maximal, or power, curve).
+
+A session's records are put on a 1 s grid, each record's value held until the next record. The grid is cut into
+pieces wherever the recording pauses, has a gap, or has a stretch removed, and every window lies inside one
+piece: an effort never splices across a pause. Window sums come from cumulative sums.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+MAX_S = 48 * 3600  # the longest duration on the grid
+GRID_POINTS = 360  # log-spaced points from 1 s to MAX_S, about 70 per decade, before rounding to whole seconds
+KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200)  # always on the grid
+TICKS = {1: "1 s", 5: "5 s", 15: "15 s", 60: "1 min", 300: "5 min", 1200: "20 min", 3600: "1 h", 7200: "2 h",
+         14400: "4 h", 28800: "8 h", 86400: "24 h"}  # fmt: skip
+GAP_EXTRA_S = 4.0  # a step this much longer than the recording's usual step is a gap
+
+
+def duration_grid() -> np.ndarray:
+    """Whole-second durations, log-spaced from 1 s to MAX_S, with the key durations."""
+    d = np.round(np.logspace(0, np.log10(MAX_S), GRID_POINTS)).astype(int)
+    return np.unique(np.r_[d, KEY_DURATIONS])
+
+
+DURATIONS = duration_grid()
+
+
+@dataclass
+class Grid:
+    """One session on a 1 s grid. ``t`` is each second's time on the session's clock, ``rec`` the record whose
+    value it holds, ``room`` the seconds from it to the end of its piece (itself included)."""
+
+    t: np.ndarray
+    rec: np.ndarray
+    room: np.ndarray
+
+    def __len__(self):
+        return len(self.t)
+
+
+def piece_starts(t: np.ndarray, reset: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """True at each record that starts a new piece: the first; a reset (a pause, or the first record after a
+    removed stretch); one whose step from the previous record exceeds the usual step by more than GAP_EXTRA_S; and
+    the first after a record without a valid value (``ok`` False; such records are left out)."""
+    t = np.asarray(t, float)
+    step = np.diff(t, prepend=t[0] if len(t) else 0.0)
+    usual = float(np.median(step[1:])) if len(t) > 1 else 1.0
+    out = np.asarray(reset, bool) | (step > usual + GAP_EXTRA_S) | (np.arange(len(t)) == 0)
+    return out | np.r_[False, ~np.asarray(ok, bool)[:-1]]
+
+
+def to_grid(t: np.ndarray, starts: np.ndarray, ok: np.ndarray | None = None) -> Grid:
+    """Records at times ``t`` (s, increasing) on a 1 s grid, cut where ``starts`` is True. Each piece runs from
+    its first record's time to its last's, a second per whole second; records with ``ok`` False are left out."""
+    t = np.asarray(t, float)
+    keep = np.ones(len(t), bool) if ok is None else np.asarray(ok, bool)
+    idx = np.flatnonzero(keep)
+    if not len(idx):
+        return Grid(np.zeros(0), np.zeros(0, int), np.zeros(0, int))
+    tk = t[idx]
+    first = np.flatnonzero(np.asarray(starts, bool)[idx] | (np.arange(len(idx)) == 0))
+    last = np.r_[first[1:] - 1, len(idx) - 1]
+    lengths = np.floor(tk[last] - tk[first] + 1e-9).astype(int) + 1
+    n = int(lengths.sum())
+    begin = np.r_[0, np.cumsum(lengths)[:-1]]
+    k = np.arange(n) - np.repeat(begin, lengths)  # seconds into the piece
+    gt = np.repeat(tk[first], lengths) + k
+    rec = np.searchsorted(tk, gt + 1e-9, side="right") - 1
+    return Grid(t=gt, rec=idx[rec], room=np.repeat(lengths, lengths) - k)
+
+
+def mean_max(x: np.ndarray, room: np.ndarray, durations: np.ndarray = DURATIONS) -> tuple[np.ndarray, np.ndarray]:
+    """(best, start): for each duration d, the highest mean of ``x`` (per grid second) over d consecutive seconds
+    of one piece, and the grid index where that window starts; NaN and -1 where no piece is that long."""
+    x = np.asarray(x, float)
+    n = len(x)
+    best, start = np.full(len(durations), np.nan), np.full(len(durations), -1)
+    if not n:
+        return best, start
+    c = np.r_[0.0, np.cumsum(x)]
+    longest = int(room.max())
+    for j, d in enumerate(durations):
+        d = int(d)
+        if d > longest:
+            break
+        s = np.where(room[: n - d + 1] >= d, c[d:] - c[:-d], -np.inf)
+        i = int(np.argmax(s))
+        best[j], start[j] = s[i] / d, i
+    return best, start
+
+
+def window_means(c: np.ndarray, start: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Means over windows [start, start + d) from cumulative sums ``c`` = r_[0, cumsum(x)] along the last axis."""
+    start, d = np.asarray(start, int), np.asarray(d, int)
+    return (c[..., start + d] - c[..., start]) / d
+
+
+@dataclass
+class Envelope:
+    """The best over several sessions per duration: the value, which session set it (index into the list given,
+    -1 where none) and where its window starts (as the sessions' starts were given; NaN where none)."""
+
+    best: np.ndarray
+    which: np.ndarray
+    start: np.ndarray
+
+
+def envelope(best: np.ndarray, start: np.ndarray) -> Envelope:
+    """Envelope of per-session curves ``best`` (S, D) with window starts ``start`` (S, D)."""
+    best = np.asarray(best, float)
+    D = best.shape[1]
+    if not len(best):
+        return Envelope(np.full(D, np.nan), np.full(D, -1), np.full(D, np.nan))
+    filled = np.where(np.isnan(best), -np.inf, best)
+    which = np.argmax(filled, axis=0)
+    cols = np.arange(D)
+    top = filled[which, cols]
+    none = ~np.isfinite(top)
+    return Envelope(
+        best=np.where(none, np.nan, top),
+        which=np.where(none, -1, which),
+        start=np.where(none, np.nan, np.asarray(start, float)[which, cols]),
+    )
+
+
+def contenders(best: np.ndarray, m: int) -> np.ndarray:
+    """(D, m) indices of the m sessions with the highest ``best`` (S, D) at each duration, best first; -1 where
+    fewer than m sessions reach that duration."""
+    best = np.asarray(best, float)
+    filled = np.where(np.isnan(best), -np.inf, best)
+    order = np.argsort(-filled, axis=0, kind="stable")[:m].T  # (D, m)
+    ok = np.isfinite(np.take_along_axis(filled.T, order, axis=1))
+    out = np.where(ok, order, -1)
+    if out.shape[1] < m:
+        out = np.pad(out, ((0, 0), (0, m - out.shape[1])), constant_values=-1)
+    return out
+
+
+def constant_work(best: np.ndarray, durations: np.ndarray = DURATIONS) -> float | None:
+    """The work W of the curve P = W / t fitted to ``best`` in log P over the grid's durations (log-spaced, so
+    each decade counts about equally): log W = mean(log(P t)). None without positive values."""
+    ok = np.isfinite(best) & (np.asarray(best) > 0)
+    if not ok.any():
+        return None
+    return float(np.exp(np.mean(np.log(best[ok] * durations[ok]))))

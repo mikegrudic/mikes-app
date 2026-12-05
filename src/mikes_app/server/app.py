@@ -13,6 +13,7 @@ from mikes_app.jobs.runner import Runner
 from mikes_app.server import (
     routes_activities,
     routes_curves,
+    routes_efforts,
     routes_finder,
     routes_fits,
     routes_geocode,
@@ -85,6 +86,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_finder,
         routes_activities,
         routes_fits,
+        routes_efforts,
         routes_curves,
         routes_workouts,
         routes_predict,

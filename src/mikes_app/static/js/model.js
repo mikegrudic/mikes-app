@@ -14,10 +14,13 @@ const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
+  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '',
 };
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
+const EFFORT_GROUP = 'model-efforts';
+const COMPARE = [['', 'nothing'], ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
 
 export async function mount(el, ctx) {
   const key = 'model:' + ctx.pid;
@@ -237,6 +240,7 @@ export async function mount(el, ctx) {
     { id: 'sessions', label: 'Sessions' },
     { id: 'trends', label: 'Trends' },
     { id: 'curve', label: 'Grade curve' },
+    { id: 'efforts', label: 'Best efforts' },
     { id: 'calib', label: 'Calibration' },
   ], { cls: 'm-views', onChange: (id) => { if (!ready) return; st.view = id; keep(); renderView(); } });
   const left = h('div', { class: 'm-left' }, form, resultBox, libBar, tableBox, libFoot, rowBar);
@@ -299,6 +303,7 @@ export async function mount(el, ctx) {
       else if (id === 'sessions') await renderSessions(panel, token);
       else if (id === 'trends') await renderTrends(panel, token);
       else if (id === 'curve') await renderCurve(panel, token);
+      else if (id === 'efforts') await renderEfforts(panel, token);
       else if (id === 'calib') await renderCalibration(panel, token);
     } catch (e) {
       if (token === viewToken) clear(panel, h('p', { class: 'error-text' }, e.message));
@@ -512,9 +517,22 @@ export async function mount(el, ctx) {
     draw('hr', hrBox, { ...common, series, data, x, y: { format: s.hr_format } });
     rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2], tip: false });
     rd.push(s.t_min.map(() => 0));
-    draw('res', resBox, { ...common, series: rs, data: rd, x, y: { format: s.residual_format } });
-    draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom });
-    if (in2) draw('in2', in2.el.lastChild, { ...common, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom });
+    // the short strips label at least three round values
+    draw('res', resBox, { ...common, series: rs, data: rd, x, y: { format: s.residual_format, minTicks: 3 } });
+    draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom, y: { minTicks: 3 } });
+    if (in2) draw('in2', in2.el.lastChild, { ...common, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom, y: { minTicks: 3 } });
+    if (pendingZoom?.aid === aid) {
+      const z = pendingZoom;
+      pendingZoom = null;
+      charts.get('hr').zoomTo(z.from, z.to);
+    }
+  }
+
+  // Open a session in the Sessions view, zoomed to [from, to] minutes.
+  let pendingZoom = null;
+  function openSessionAt(aid, from, to) {
+    pendingZoom = { aid, from, to };
+    openSession(aid);
   }
 
   // ---- stretches flagged as bad data ----
@@ -718,6 +736,93 @@ export async function mount(el, ctx) {
     const r = await ctx.api.post(ctx.p(`/fits/${fitId}/publish`), { name: name.value, surface: surface.value || null, make_current: cur.checked });
     ctx.status(`Published “${r.curve.name}”`);
     ctx.bus.emit('curves-changed');
+  }
+
+  // ---- Best efforts ----
+  // Sessions from From through Through (independent of the fit's window), and optionally a second range to compare.
+  const effFromIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Sessions from' });
+  const effThroughIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Sessions through' });
+  const cmpSel = h('select', { 'aria-label': 'Compare with' }, COMPARE.map(([v, l]) => h('option', { value: v }, l)));
+  const cmpFromIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Compare from' });
+  const cmpThroughIn = h('input', { type: 'date', class: 'm-date', 'aria-label': 'Compare through' });
+  const cmpDates = h('span', { class: 'm-cmpdates' }, cmpFromIn, h('label', {}, ' through '), cmpThroughIn);
+  for (const [inp, k] of [[effFromIn, 'effFrom'], [effThroughIn, 'effThrough'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
+    inp.addEventListener('change', () => { st[k] = inp.value; keep(); renderView(); });
+  }
+  const effortsBar = () => {
+    effFromIn.value = st.effFrom;
+    effThroughIn.value = st.effThrough;
+    cmpSel.value = st.effCmp;
+    cmpFromIn.value = st.effCmpFrom;
+    cmpThroughIn.value = st.effCmpThrough;
+    cmpDates.hidden = st.effCmp !== 'dates';
+    return h('div', { class: 'toolbar m-range' }, h('label', {}, 'Sessions from '), effFromIn, h('label', {}, ' through '), effThroughIn,
+      button('All', () => { st.effFrom = st.effThrough = ''; keep(); renderView(); }),
+      h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates);
+  };
+  const LINE_STYLE = [{ color: VGA.black, band: VGA.navy, width: 3 }, { color: VGA.maroon, band: VGA.maroon, width: 1 }];
+
+  async function renderEfforts(panel, token) {
+    const bar = effortsBar();
+    if (!panel.querySelector('.m-eff')) clear(panel, bar, h('p', { class: 'muted' }, 'Finding the best efforts…'));
+    else panel.replaceChild(bar, panel.firstChild);
+    const q = new URLSearchParams({ from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+    const e = await ctx.api.get(ctx.p(`/fits/${fitId}/efforts?${q}`), { quiet: true }).catch((err) => ({ error: err.message }));
+    if (token !== viewToken) return;
+    if (e.error || !e.x.length) {
+      clear(panel, bar, h('p', { class: e.error ? 'error-text' : 'm-empty' }, e.error || `No ${st.sport === 'ride' ? 'rides' : 'runs'} in this range.`));
+      return;
+    }
+    // each line with its bands; a click on a line opens the session that set the point
+    const build = (ys, ref) => {
+      const series = [], data = [e.x], bands = [], items = [], lineOf = {};
+      e.lines.forEach((ln, li) => {
+        const sty = LINE_STYLE[li];
+        series.push({ label: ln.label, color: sty.color, width: sty.width, notes: ln.notes });
+        data.push(ys[li]);
+        const at = data.length - 1;
+        lineOf[at] = ln;
+        items.push([ln.label, sty.color]);
+        if (ref) return;
+        for (const level of ['95', '68']) {
+          if (!ln[`lo${level}`]) continue;
+          series.push({ label: `${level} % low`, color: sty.band, line: false }, { label: `${level} % high`, color: sty.band, line: false });
+          data.push(ln[`lo${level}`], ln[`hi${level}`]);
+          bands.push({ lower: data.length - 2, upper: data.length - 1, level: Number(level), color: sty.band, of: at });
+        }
+        if (ln.bands) items.push(['68 %', sty.band, 'band68'], ['95 %', sty.band, 'band95']);
+      });
+      return { series, data, bands, items, lineOf };
+    };
+    const pick = (lineOf) => (i, k) => {
+      const ln = lineOf[k];
+      if (ln?.aid[i]) openSessionAt(ln.aid[i], ln.from_min[i], ln.to_min[i]);
+    };
+    const x = { label: 'duration', log: true, ticks: e.x_ticks, range: e.x_range, format: e.x_format };
+    const main = build(e.lines.map((ln) => ln.y));
+    if (e.reference) {
+      main.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
+      main.data.push(e.reference.y);
+      main.items.push([e.reference.label, VGA.gray, 'dash']);
+    }
+    const box = plotBox('m-eff m-fill');
+    const parts = [bar, plotHead(e.title, main.items, 'm-plothead m-h4'), box];
+    let work = null, wbox = null;
+    if (e.work) {
+      work = build(e.work.lines, true);
+      work.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
+      work.data.push(e.x.map(() => e.reference?.work_kj ?? null));
+      if (e.reference) work.items.push([e.reference.work_label, VGA.gray, 'dash']);
+      wbox = plotBox('m-effwork m-fill');
+      parts.push(plotHead(e.work.title, work.items, 'm-plothead m-h4'), wbox);
+    }
+    parts.push(h('p', { class: 'm-note' }, e.note));
+    clear(panel, parts);
+    setTimeout(() => {
+      draw('efforts', box, { ...main, group: EFFORT_GROUP, onPick: pick(main.lineOf), x,
+        y: { label: e.y_label, format: e.y_format, invert: e.y_invert, ticks: e.y_ticks || undefined, range: e.y_range || undefined } });
+      if (work) draw('effwork', wbox, { ...work, group: EFFORT_GROUP, onPick: pick(work.lineOf), x, y: { label: e.work.y_label, format: e.work.y_format, log: true } });
+    });
   }
 
   // ---- Calibration ----

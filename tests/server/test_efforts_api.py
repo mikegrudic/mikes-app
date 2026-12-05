@@ -1,0 +1,216 @@
+"""Best efforts under a fit: grade-adjusted pace for runs (with bands from the fit's draws), power for rides, date
+ranges and the comparison line, and what flags and exclusions do to the records."""
+
+import importlib.util
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from hrmodel.fit import Fit
+from hrmodel.models import quad_f
+
+from mikes_app.core import efforts as E
+from mikes_app.server.app import create_app
+from mikes_app.store import activities as A
+from mikes_app.store import efforts as SE
+from mikes_app.store import fits as F
+from mikes_app.store.profiles import create_profile
+
+TESTS = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("activity_fixtures", TESTS / "server" / "test_activities_api.py")
+fx = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fx)
+_spec = importlib.util.spec_from_file_location("model_ui", TESTS / "ui" / "test_model_ui.py")
+model_ui = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(model_ui)
+
+SPIKE = slice(300, 303)  # records 600-604 s of a 2 s recording
+
+
+def spiked(t, hr, v):
+    v[SPIKE] = 12.0  # a GPS jump: 12 m/s for 6 s
+    return hr, v
+
+
+@pytest.fixture
+def root(tmp_path):
+    create_profile(tmp_path, "Me", pid="me")
+    return tmp_path
+
+
+@pytest.fixture
+def client(root):
+    with TestClient(create_app(root)) as c:
+        yield c
+
+
+def seed_rides(root, n=4):
+    files = [(f"{5000 + i}_ACTIVITY.fit", fx.synth_ride(i, fx.T0 + timedelta(days=2 * i, hours=5))) for i in range(n)]
+    ids = [r["id"] for r in A.add_files(root, "me", files)["added"]]
+    params = {"sport": "ride", "ids": ids, "slow": False, "n_boot": 0, "compare": False, "cv": False,
+              "window": {"kind": "single"}}  # fmt: skip
+    from mikes_app.jobs.kinds import fit as fit_kind
+
+    return ids, fit_kind.run(model_ui.Ctx(root, params))["fit_id"]
+
+
+def efforts(client, fid, **q):
+    r = client.get(f"/api/p/me/fits/{fid}/efforts", params=q)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def at(out, line, d, key="y"):
+    return out["lines"][line][key][out["x"].index(d)]
+
+
+def brute_best(x_per_s, d):
+    return np.convolve(x_per_s, np.ones(d) / d, "valid").max()
+
+
+def test_run_curve_is_speed_times_the_fits_grade_factor(root):
+    ids, fid = model_ui.seed(root)
+    meta = F.read_meta(root, "me", fid)
+    fit = F.load_fit(root, "me", fid)
+    aid = ids[1]
+    day = SE.local_date(A.get_activity(root, "me", aid))
+    _, (line,), skipped = SE.best_efforts(root, "me", fid, [(day, day)])
+    assert not skipped and [r["id"] for r in line.rows] == [aid]
+    # the session as the fit loads it, with f written out from the fitted a, b, c
+    s = A.load_session(root, "me", aid, F.grade_window(meta["params"]), F.run_speed(meta["params"]))
+    a, b, c = fit.theta[5:8]
+    x = s.channels["v"] * quad_f(a, b, c, s.channels["g"])
+    per_s = np.repeat(x, 2)[:-1]  # records every 2 s, each held until the next; the last for 1 s
+    longest = int(E.DURATIONS[E.DURATIONS <= 1199][-1])  # the run spans 1199 s
+    for d in (5, 60, 300, 600, longest):
+        j = np.searchsorted(E.DURATIONS, d)
+        assert line.env.best[j] == pytest.approx(brute_best(per_s, d), rel=1e-12)
+        assert line.env.which[j] == 0
+        w = slice(int(line.env.start[j]), int(line.env.start[j]) + d)
+        assert per_s[w].mean() == pytest.approx(line.env.best[j], rel=1e-12)
+    assert np.isnan(line.env.best[E.DURATIONS > 1199]).all()
+
+
+def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
+    ids, fid = model_ui.seed(root)
+    out = efforts(client, fid)
+    assert out["sport"] == "run" and out["title"] == "Best grade-adjusted pace by duration"
+    assert (
+        out["x"][0] == 5
+        and out["x"][-1] == E.DURATIONS[E.DURATIONS <= 1199][-1]
+        and out["y_invert"]
+        and out["y_format"]["kind"] == "pace"
+    )
+    assert [t[1] for t in out["x_ticks"]] == ["5 s", "15 s", "1 min", "5 min"]
+    (line,) = out["lines"]
+    assert line["label"] == "All (6 runs)" and line["bands"]
+    y = np.array(line["y"], float)
+    assert np.all(np.isfinite(y)) and y[-1] > y[0]  # pace in min/mi: slower for longer
+    for lv in (68, 95):
+        lo, hi = np.array(line[f"lo{lv}"], float), np.array(line[f"hi{lv}"], float)
+        assert np.all(lo <= hi)
+    # every point names the session and the stretch that set it
+    assert all(a in ids for a in line["aid"]) and "into it" in line["notes"][0]
+    assert all(lo < hi for lo, hi in zip(line["from_min"], line["to_min"]))
+    assert "parameter draws" in out["note"]
+
+    # From and Through, and a second line over dates of its own
+    days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]
+    out = efforts(client, fid, **{"from": days[2], "through": days[4], "compare": "dates", "cmp_from": days[5]})
+    main, cmp = out["lines"]
+    assert main["label"] == f"{days[2]} to {days[4]} (3 runs)" and set(main["aid"]) <= set(ids[2:5])
+    assert cmp["label"] == f"From {days[5]} (1 run)" and set(cmp["aid"]) == {ids[5]}
+    out = efforts(client, fid, compare="42")
+    assert out["lines"][1]["label"].startswith("Last 6 weeks (")
+    for q in ({"from": days[4], "through": days[2]}, {"compare": "soon"}, {"from": "May"}):
+        assert client.get(f"/api/p/me/fits/{fid}/efforts", params=q).status_code == 400
+
+
+def test_draws_equal_to_the_fit_give_a_zero_width_band(root, client):
+    _, fid = model_ui.seed(root)
+    d = F.fit_dir(root, "me", fid)
+    fit = Fit.load(d)
+    fit.ensemble.draws = np.tile(fit.theta, (len(fit.ensemble.draws), 1))
+    fit.save(d)
+    (line,) = efforts(client, fid)["lines"]
+    y = np.array(line["y"], float)
+    for lv in (68, 95):
+        assert np.allclose(line[f"lo{lv}"], y, rtol=1e-12) and np.allclose(line[f"hi{lv}"], y, rtol=1e-12)
+
+
+def test_a_fit_without_draws_gives_no_band(root, client):
+    _, fid = model_ui.seed(root)
+    d = F.fit_dir(root, "me", fid)
+    fit = Fit.load(d)
+    fit.ensemble = None
+    fit.save(d)
+    out = efforts(client, fid)
+    assert not out["lines"][0]["bands"] and "lo68" not in out["lines"][0] and "too few parameter draws" in out["note"]
+
+
+def test_a_spike_sets_the_record_until_flagged_and_exclusion_leaves_a_session_out(root, client):
+    _ids, fid = model_ui.seed(root)
+    raw = fx.synth_run(99, fx.T0 + timedelta(days=13), corrupt=spiked)
+    (_row,) = A.add_files(root, "me", [("7777_ACTIVITY.fit", raw)])["added"]
+    before = efforts(client, fid)
+    assert before["lines"][0]["label"] == "All (7 runs)"
+    five = at(before, 0, 5)
+    assert at(before, 0, 5, "aid") == "7777" and "10:0" in at(before, 0, 5, "notes")  # set around 600 s
+    fast = five * 60  # s per mi
+    assert fast < 3.5 * 60  # faster than 3:30 /mi: the spike
+
+    r = client.patch("/api/p/me/activities/7777", json={"bad": [{"from": 596, "to": 610, "reason": "GPS"}]})
+    assert r.status_code == 200
+    after = efforts(client, fid)
+    assert at(after, 0, 5) > 4.0  # back among the real efforts
+    assert after["lines"][0]["label"] == "All (7 runs)"
+    # nothing of the session reaches across the flagged stretch
+    _, (line,), _ = SE.best_efforts(root, "me", fid, [(None, None)])
+    for j, aid in enumerate(line.rows[k]["id"] if k >= 0 else None for k in line.env.which):
+        if aid == "7777":
+            a, b = line.env.start[j], line.env.start[j] + E.DURATIONS[j]
+            assert b <= 596 or a > 610
+
+    # excluded: out of the curve and the count
+    best = at(after, 0, 60, "aid")
+    client.patch(f"/api/p/me/activities/{best}", json={"exclude": True, "reason": "test"})
+    out = efforts(client, fid)
+    assert out["lines"][0]["label"] == "All (6 runs)" and best not in out["lines"][0]["aid"]
+    assert at(out, 0, 60) >= at(after, 0, 60)  # pace: no faster without it
+
+
+def test_rides_power_with_the_constant_work_curve(root, client):
+    _ids, fid = seed_rides(root)
+    out = efforts(client, fid)
+    assert out["sport"] == "ride" and out["title"] == "Best power by duration" and not out["y_invert"]
+    assert out["x"][0] == 1 and out["y_format"]["unit"] == "W"
+    (line,) = out["lines"]
+    assert line["label"] == "All (4 rides)" and not line["bands"] and "lo68" not in line
+    # the rides hold their power for whole minutes, so the 1 s and 60 s bests agree
+    p = np.array(line["y"], float)
+    assert at(out, 0, 1) == pytest.approx(at(out, 0, 60)) and at(out, 0, 600) < at(out, 0, 60)
+    # the reference curve P = W / t, W the geometric mean of P t over the grid, and work against duration
+    d = np.array(out["x"], float)
+    work = np.exp(np.mean(np.log(p * d)))
+    assert np.allclose(out["reference"]["y"], work / d) and out["reference"]["work_kj"] == pytest.approx(work / 1e3)
+    assert np.allclose(out["work"]["lines"][0], p * d / 1e3)
+    assert f"{work / 1e3:.0f} kJ" in out["reference"]["label"]
+    # rides do not depend on the fit: the cache is the profile's
+    assert (root / "profiles/me/cache/efforts_ride.npz").is_file()
+
+
+def test_curves_are_cached_per_session_and_flags_invalidate(root, monkeypatch):
+    ids, fid = model_ui.seed(root)
+    SE.best_efforts(root, "me", fid, [(None, None)])
+    assert (F.fit_dir(root, "me", fid) / "efforts.npz").is_file()
+    loaded = []
+    real = SE.Source.session
+    monkeypatch.setattr(SE.Source, "session", lambda self, aid: loaded.append(aid) or real(self, aid))
+    monkeypatch.setattr(SE, "draw_envelopes", lambda *a: None)
+    SE.best_efforts(root, "me", fid, [(None, None)])
+    assert loaded == []
+    A.annotate(root, "me", ids[0], bad=[{"from": 100, "to": 200}])
+    SE.best_efforts(root, "me", fid, [(None, None)])
+    assert loaded == [ids[0]]
