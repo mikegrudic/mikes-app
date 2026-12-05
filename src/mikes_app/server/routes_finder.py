@@ -188,8 +188,8 @@ class SearchOptions(BaseModel):
     seg_max: float | None = Field(None, gt=0, title="Turnaround spacing", description="Where routes may turn back")
     time_limit_s: float | None = Field(None, gt=0, title="Time limit (s)", description="Seconds to search")
     workers: int | None = Field(None, ge=1, le=64, title="Solver threads", description="Threads for the solver")
-    road_curve: str | None = Field(None, title="Road curve", description="Grade curve for roads")
-    trail_curve: str | None = Field(None, title="Trail curve", description="Grade curve for trails")
+    road_curve: str | None = Field(None, title="Road grade adjustment", description="Grade adjustment for roads")
+    trail_curve: str | None = Field(None, title="Trail grade adjustment", description="Grade adjustment for trails")
     sicko: bool = Field(
         False,
         title="Sicko",
@@ -340,7 +340,7 @@ class SearchOptions(BaseModel):
             add("Sicko", "yes")
         limit = self.time_limit_s or TIME_LIMITS.get(self.shape, DEFAULT_TIME_LIMIT)
         add("Time limit", f"{limit:g} s")
-        add("Curves", f"road {curves['road']['name']}, trail {curves['trail']['name']}")
+        add("Grade adjustments", f"road {curves['road']['name']}, trail {curves['trail']['name']}")
         common = {"start", "distance", "time", "pace", "gap", "gain_target", "topology", "end", "end_trailheads",
                   "roads", "roads_only", "max_road_fraction", "minimize", "sicko", "time_limit_s", "road_curve",
                   "trail_curve"}  # fmt: skip
@@ -439,8 +439,8 @@ def _default_text(name: str, u: Units) -> str | None:
         f"{u.show('short', 50)} for repeat or sicko",
         "time_limit_s": f"{DEFAULT_TIME_LIMIT:g}; {max(TIME_LIMITS.values()):g} for {', '.join(TIME_LIMITS)}",
         "workers": str(d["workers"]),
-        "road_curve": "the profile's current road curve",
-        "trail_curve": "the profile's current trail curve",
+        "road_curve": "the profile's current road grade adjustment",
+        "trail_curve": "the profile's current trail grade adjustment",
     }.get(name)
 
 
@@ -540,7 +540,7 @@ def _curves(root, pid: str, opts: SearchOptions) -> dict:
     for surface, cid in (("road", opts.road_curve), ("trail", opts.trail_curve)):
         cid = cid or current[surface]
         if cid not in known:
-            raise ValueError(f"no grade curve {cid!r}")
+            raise ValueError(f"no grade adjustment {cid!r}")
         out[surface] = {"id": cid, "name": known[cid]["name"]}
     return out
 

@@ -4,20 +4,20 @@ Heart-rate model fitting, HR prediction, pacing plans and max-gain route finding
 The compute runs in a Python process on your own machine; the browser tab is its window.
 
 - **Routes**: a map and linked elevation profile shared by two panels. **Pacing Plan** paces a route (target time,
-  GAP or pace; fatigue, technical sections, a choice of grade curve) and gives confidence intervals on splits when
-  the curve carries uncertainty. Its up/down bias shifts effort between climbs and descents without changing the
+  GAP or pace; fatigue, technical sections, a choice of grade adjustment) and gives confidence intervals on splits when
+  the grade adjustment carries uncertainty. Its up/down bias shifts effort between climbs and descents without changing the
   grade model: GAP figures stay unbiased, so the bias shows as slower or faster GAP on the climbs than on the
   descents. **Vertmaxxer** runs [vertmaxxer](https://github.com/mikegrudic/vertmaxxer) searches for the route
   with the most climbing, drawn live, and puts the result in the route list; its pacing plan starts as the search
-  scored it (the search's elevation, its road and trail curves, and the GAP or pace of a time budget).
+  scored it (the search's elevation, its road and trail grade adjustments, and the GAP or pace of a time budget).
 - **Model**: fits a personal heart-rate model to your runs or rides, shows parameters and baseline trends with
-  error bands, lets you inspect the model against any session, and publishes the fitted grade curve for the
+  error bands, lets you inspect the model against any session, and publishes the fitted grade adjustment for the
   planner and the route finder. The library's **Src** column gives each run's heart-rate source: strap (the chest
   strap on at least 80 % of its heart-rate records), wrist (at most 20 %) or mixed, or a dash when the file does
   not say (rides); a session's statistics repeat it. **Chest strap only** fits strap runs alone; the others are still scored out-of-sample, and the
   fit records the rule and how many runs it left out; it is ticked by default when at least half the runs a fit
   could use are strap runs. A **Rolling fit** fits the same window at a series of end dates, and its newest window
-  gets everything a fit gets (cross-validation, the comparison with fixed curves, the bootstrap), as a fit through
+  gets everything a fit gets (cross-validation, the comparison with fixed grade adjustments, the bootstrap), as a fit through
   that day with no From date: for a rolling fit, From is the first window's end. In **Sessions**, a drag across a session's plots selects a stretch to zoom to or
   to flag as bad data (a strap dropout, a GPS spike); flagged stretches are hatched, listed beside the plots and
   kept with the activity, and every fit made afterwards leaves them out, restarting the modeled heart rate at the
@@ -29,7 +29,7 @@ The compute runs in a Python process on your own machine; the browser tab is its
   the selected fit, gain and loss, heart rate, cadence; for rides power and work) leave the flagged stretches out.
   **Best efforts** draws the best sustained effort against duration, from 5 s to hours: for rides the power curve, with
   a constant-work reference curve and work against duration; for runs the best grade-adjusted pace, under the selected
-  fit's grade factor (past the grades the fit covers, Strava's curve scaled to meet it, as for a published curve) and
+  fit's grade factor (past the grades the fit covers, Strava's grade adjustment scaled to meet it, as for a published one) and
   with bands from its parameter draws. It covers every session of the sport that is not excluded (for runs, of one
   surface: road, trail or all, starting from the fit's), over all dates, the selected fit's date range, typed dates, or
   exactly the sessions the fit used, with an optional second set to compare (for example the fit's sessions against

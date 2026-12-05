@@ -122,7 +122,7 @@ def test_model_readout_drag_zoom_and_trend_dates(app, tmp_path):
     assert x_range(app, ".m-base")[1] - x_range(app, ".m-base")[0] < full[1] - full[0]
 
     # Grade curve: x spans exactly the grades with data
-    app.get_by_role("tab", name="Grade curve").click()
+    app.get_by_role("tab", name="Grade adjustment").click()
     app.locator(".m-curve canvas").first.wait_for()
     cv = httpx.get(f"{app.base}/api/p/me/fits/{fid}/curve").json()
     app.wait_for_function("document.querySelector('.m-curve').chart")

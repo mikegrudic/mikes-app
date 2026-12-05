@@ -182,8 +182,8 @@ export async function mount(el, ctx) {
       h('label', { for: id }, label));
   };
   const timeLimit = numField('timeLimit', { class: 'finder-num', 'aria-label': 'Time limit' });
-  const roadCurve = h('select', { 'aria-label': 'Road curve' });
-  const trailCurve = h('select', { 'aria-label': 'Trail curve' });
+  const roadCurve = h('select', { 'aria-label': 'Road grade adjustment' });
+  const trailCurve = h('select', { 'aria-label': 'Trail grade adjustment' });
   const advBtn = button('Advanced…', advancedDialog);
   const optionsBox = h('fieldset', {}, h('legend', {}, 'Options'),
     check('minimize', 'Minimize (flattest route)', schema.schema.properties.minimize.description),
@@ -195,8 +195,8 @@ export async function mount(el, ctx) {
       }
     }),
     h('div', { class: 'field-row' }, h('label', {}, 'Time limit'), timeLimit, h('span', {}, 's')),
-    h('div', { class: 'field-row' }, h('label', {}, 'Road curve'), roadCurve),
-    h('div', { class: 'field-row' }, h('label', {}, 'Trail curve'), trailCurve),
+    h('div', { class: 'field-row' }, h('label', {}, 'Road grade adjustment'), roadCurve),
+    h('div', { class: 'field-row' }, h('label', {}, 'Trail grade adjustment'), trailCurve),
     h('div', { class: 'button-row' }, advBtn));
 
   async function loadCurves() {

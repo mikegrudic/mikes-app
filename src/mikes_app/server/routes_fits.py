@@ -524,7 +524,7 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
     with np.load(p) as z:
         tab = {k: z[k] for k in z.files}
     if len(tab["grade_pct"]) < 2:
-        raise ValueError("too few grades have enough data for a curve")
+        raise ValueError("too few grades have enough data for a grade adjustment")
     if body.surface not in (None, "road", "trail"):
         raise ValueError("surface must be road, trail or empty")
     gc = GradeCurve(

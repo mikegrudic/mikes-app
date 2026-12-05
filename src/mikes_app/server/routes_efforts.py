@@ -451,8 +451,8 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
              + (f", speed over {A.MAX_RUN_SPEED:g} m/s or grade steeper than {A.MAX_GRADE_PCT:.0f} %" if run else "")
              + f", with {A.AUTO_MARGIN_S:.0f} s either side); excluded activities are left out. ")  # fmt: skip
     if run:
-        fitted = (f"on the grades the fit covers ({src.fitted[0]:+.0f} to {src.fitted[1]:+.0f} %), past them "
-                  "Strava's curve scaled to meet it, as a published curve is" if src.fitted else "")  # fmt: skip
+        fitted = (f"on the grades the fit covers ({src.fitted[0]:+.0f} to {src.fitted[1]:+.0f} %), past them Strava's "
+                  "grade adjustment scaled to meet it, as a published one is" if src.fitted else "")  # fmt: skip
         note = (f"Grade-adjusted pace: speed × the fit's grade factor f(grade) {fitted}, with its grade window "
                 f"(±{gw:g} m) and {SPEED_STR[sp]}. The factor comes from heart rate at training paces, so on a hill "
                 f"the shortest durations extrapolate it in intensity. {mono}{rules}")  # fmt: skip

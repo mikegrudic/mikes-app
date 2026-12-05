@@ -195,7 +195,7 @@ def test_intervals_fixed_time(client):
     rid, cid = add(client), stored(client, 200)
     j = plan_of(client, rid, curve=cid, target={"field": "time", "text": "6:00:00"}, split_mode="distance-waypoints")
     assert j["levels"] == [68, 95] and j["level"] == 68 and j["interval_label"] == "grade-model uncertainty only"
-    assert "68 % over 200 curve draws, grade-model uncertainty only" in j["notes"]["uncertainty"]
+    assert "68 % over 200 grade-adjustment draws, grade-model uncertainty only" in j["notes"]["uncertainty"]
     t = j["targets"]
     assert t["time"]["interval"] is None and t["pace"]["interval"] is None  # fixed by the target
     assert re.fullmatch(r"\d+:\d\d–\d+:\d\d", t["gap"]["interval"])  # the average GAP that 6:00:00 requires
@@ -277,7 +277,7 @@ def test_95_refused_with_30_draws(client):
     assert j["levels"] == [68] and "95 % needs at least 200 draws" in j["notes"]["uncertainty"]
     r = client.post(f"/api/p/me/routes/{rid}/plan", json={"curve": cid, "level": 95})
     assert r.status_code == 400
-    assert "95 % intervals need at least 200 curve draws" in r.json()["error"] and "has 30" in r.json()["error"]
+    assert "95 % intervals need at least 200 grade-adjustment draws" in r.json()["error"] and "has 30" in r.json()["error"]
 
 
 def test_technical_sections_and_reverse(client):

@@ -128,7 +128,7 @@ export function mount(el, ctx) {
   const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
   const biasRow = labelled('Up/down bias', bias.input, bias.val);
   biasRow.title = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse '
-    + '(added to the grade factor per % grade when allocating time). GAP figures stay in the unbiased grade curve, '
+    + '(added to the grade factor per % grade when allocating time). GAP figures stay in the unbiased grade adjustment, '
     + 'so the GAP strip and split GAPs show the shift.';
 
   // Smoothing is the profile's route setting (also under Settings…), not this plan's; moving it here also
@@ -149,7 +149,7 @@ export function mount(el, ctx) {
   });
 
   const curveSel = h('select', { name: 'curve', class: 'plan-curve' });
-  const searchedOpt = h('option', { value: '' }, 'Road and trail curves of the search');
+  const searchedOpt = h('option', { value: '' }, 'Road and trail grade adjustments of the search');
   curveSel.addEventListener('change', () => {
     if (!curveSel.value) return;
     settings.curve = curveSel.value;
@@ -167,10 +167,10 @@ export function mount(el, ctx) {
     settings.level = 68;
     run();
   });
-  const searchedBox = h('fieldset', { class: 'plan-searched', hidden: true }, h('legend', {}, 'Elevation and curves'), searchedNote, h('div', { class: 'button-row' }, searchedBtn));
+  const searchedBox = h('fieldset', { class: 'plan-searched', hidden: true }, h('legend', {}, 'Elevation and grade adjustments'), searchedNote, h('div', { class: 'button-row' }, searchedBtn));
   const importBtn = h('button', { type: 'button' }, 'Import…');
   importBtn.addEventListener('click', () => importCurve(true));
-  const curvesBtn = h('button', { type: 'button', title: 'Every grade curve, and which are current for roads and trails' }, 'Curves…');
+  const curvesBtn = h('button', { type: 'button', title: 'Every grade adjustment, and which are current for roads and trails' }, 'Manage…');
   curvesBtn.addEventListener('click', () => curvesDialog());
   const levelName = id('level');
   const levelIn = {};
@@ -255,7 +255,7 @@ export function mount(el, ctx) {
       labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
       labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
       biasRow),
-    h('fieldset', {}, h('legend', {}, 'Grade curve'),
+    h('fieldset', {}, h('legend', {}, 'Grade adjustment'),
       h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
       levelRow, supportNote, uncNote),
     h('fieldset', {}, h('legend', {}, 'Course'),
@@ -345,7 +345,7 @@ export function mount(el, ctx) {
     if (last?.as_searched) curveSel.value = '';
     else if (curves.some((c) => c.id === settings.curve)) curveSel.value = settings.curve;
   }
-  const curvesReady = loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
+  const curvesReady = loadCurves().catch((e) => showError('Could not list grade adjustments: ' + e.message));
 
   // The curve library: every curve, importing and deleting, and the current road and trail curves.
   async function curvesDialog() {
@@ -355,7 +355,7 @@ export function mount(el, ctx) {
     const btn = (label, onclick) => h('button', { type: 'button', onclick }, label);
     const delBtn = btn('Delete', async () => {
       const c = list.find((x) => x.id === picked);
-      if (!c || !(await confirmBox(`Delete the grade curve “${c.name}”?`, { title: 'Delete curve', icon: 'warning' }))) return;
+      if (!c || !(await confirmBox(`Delete the grade adjustment “${c.name}”?`, { title: 'Delete grade adjustment', icon: 'warning' }))) return;
       await ctx.api.del(ctx.p(`/curves/${c.id}`));
       picked = null;
       changed();
@@ -384,7 +384,7 @@ export function mount(el, ctx) {
       const sync = () => {
         const c = list.find((x) => x.id === picked);
         delBtn.disabled = !c || c.kind === 'builtin';
-        delBtn.title = c?.kind === 'builtin' ? 'Built-in curves cannot be deleted' : '';
+        delBtn.title = c?.kind === 'builtin' ? 'Built-in grade adjustments cannot be deleted' : '';
         roadBtn.disabled = !c || r.current.road === c.id;
         trailBtn.disabled = !c || r.current.trail === c.id;
       };
@@ -400,7 +400,7 @@ export function mount(el, ctx) {
     });
     await show();
     await dialog({
-      title: 'Grade curves',
+      title: 'Grade adjustments',
       width: 560,
       body: [box, h('div', { class: 'button-row plan-curves-buttons' }, imp, delBtn, roadBtn, trailBtn)],
       buttons: [{ label: 'Close', value: true, default: true }],
@@ -408,7 +408,7 @@ export function mount(el, ctx) {
   }
 
   ctx.bus.on('curves-changed', async () => {
-    await loadCurves().catch((e) => showError('Could not list grade curves: ' + e.message));
+    await loadCurves().catch((e) => showError('Could not list grade adjustments: ' + e.message));
     // a deleted curve: plan with the current road curve instead
     if (rid && last && settings.curve && !curves.some((c) => c.id === settings.curve)) {
       settings.curve = null;
@@ -425,10 +425,10 @@ export function mount(el, ctx) {
     const err = h('div', { class: 'error-text' });
     let imported = null;
     const d = dialog({
-      title: 'Import grade curve',
+      title: 'Import grade adjustment',
       width: 400,
       body: [
-        h('p', {}, 'A table of grade (%) and factor columns: a plain two-column table, an older personal table, or a curve saved by this app.'),
+        h('p', {}, 'A table of grade (%) and factor columns: a plain two-column table, an older personal table, or a grade adjustment saved by this app.'),
         h('div', { class: 'field-row-stacked' }, h('label', {}, 'Table file'), file),
         h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name (optional)'), name),
         h('div', { class: 'field-row-stacked' }, h('label', {}, 'Surface'), surface),
@@ -443,7 +443,7 @@ export function mount(el, ctx) {
         }
         try {
           imported = await ctx.api.upload(ctx.p('/curves'), { file: file.files[0], name: name.value.trim() || null, surface: surface.value || null }, { quiet: true });
-          ctx.status(`Imported grade curve ${imported.name}`);
+          ctx.status(`Imported grade adjustment ${imported.name}`);
           if (use) {
             settings.curve = imported.id;
             settings.level = 68;
@@ -502,9 +502,9 @@ export function mount(el, ctx) {
     const as = res.as_searched;
     searchedBox.hidden = !as && !res.searchable;
     searchedNote.textContent = as ? as.note
-      : `Planned ordinarily: this route's elevation smoothed over ${res.smoothing_str} (the route setting) and one grade curve.`;
+      : `Planned ordinarily: this route's elevation smoothed over ${res.smoothing_str} (the route setting) and one grade adjustment.`;
     searchedBtn.textContent = as ? 'Plan ordinarily' : 'Plan as searched';
-    searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and one grade curve instead` : "Use the search's own elevation and its road and trail curves";
+    searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and one grade adjustment instead` : "Use the search's own elevation and its road and trail grade adjustments";
     el.classList.toggle('as-searched', !!as);
     const t = res.targets;
     driverNote.textContent = t.is_default ? 'default target' : `set from ${TARGETS.find((x) => x.field === t.driver).label.toLowerCase()}`;
@@ -514,7 +514,7 @@ export function mount(el, ctx) {
       levelIn[lv].disabled = !res.levels.includes(lv);
       levelIn[lv].checked = res.levels.length > 0 && res.level === lv;
     }
-    levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 curve draws' : 'This curve has no draws';
+    levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 grade-adjustment draws' : 'This grade adjustment has no draws';
     supportNote.textContent = res.notes.support;
     uncNote.textContent = res.notes.uncertainty;
     overlay.el.hidden = !res.has_times;

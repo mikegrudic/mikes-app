@@ -66,7 +66,7 @@ def import_legacy(args) -> None:
 
             c = curves.add_curve(root, args.profile, GradeCurve.load(path), Path(path).stem, "imported", surface)
             curves.set_current(root, args.profile, **{surface: c["id"]})
-            print(f"{surface} curve: {path} -> {c['id']} (current)")
+            print(f"{surface} grade adjustment: {path} -> {c['id']} (current)")
 
 
 def main(argv=None) -> None:
@@ -84,8 +84,12 @@ def main(argv=None) -> None:
     p.add_argument("--profile", default="me", help="profile id; created if missing")
     p.add_argument("--runs", action="append", default=[], metavar="DIR", help="folder of run .fit files")
     p.add_argument("--rides", action="append", default=[], metavar="DIR", help="folder of ride .fit files")
-    p.add_argument("--road-table", metavar="FILE", help="grade table to import and make the current road curve")
-    p.add_argument("--trail-table", metavar="FILE", help="grade table to import and make the current trail curve")
+    p.add_argument(
+        "--road-table", metavar="FILE", help="grade table to import and make the current road grade adjustment"
+    )
+    p.add_argument(
+        "--trail-table", metavar="FILE", help="grade table to import and make the current trail grade adjustment"
+    )
     p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     p.set_defaults(func=import_legacy)
 

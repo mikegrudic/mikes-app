@@ -287,7 +287,7 @@ export async function mount(el, ctx) {
     { id: 'params', label: 'Parameters' },
     { id: 'sessions', label: 'Sessions' },
     { id: 'trends', label: 'Trends' },
-    { id: 'curve', label: 'Grade curve' },
+    { id: 'curve', label: 'Grade adjustment' },
     { id: 'efforts', label: 'Best efforts' },
     { id: 'calib', label: 'Calibration' },
   ], { cls: 'm-views', onChange: (id) => { if (!ready) return; st.view = id; keep(); renderView(); } });
@@ -404,8 +404,8 @@ export async function mount(el, ctx) {
     clear(panel,
       h('div', { class: 'm-cols' },
         h('div', {}, h('h4', {}, 'Fit'), kv(s.info)),
-        h('div', {}, h('h4', {}, 'Held-out error against fixed curves'),
-          s.comparison.length ? simpleTable([{ key: 'label', title: 'Grade curve' }, { key: 'rms_str', title: 'RMS', num: 1 },
+        h('div', {}, h('h4', {}, 'Held-out error against fixed grade adjustments'),
+          s.comparison.length ? simpleTable([{ key: 'label', title: 'Grade adjustment' }, { key: 'rms_str', title: 'RMS', num: 1 },
             { key: 'median_str', title: 'Median |err|', num: 1 }, { key: 'delta_str', title: 'vs fitted', num: 1 }], s.comparison)
             : h('p', { class: 'muted' }, 'Not cross-validated.'))),
       h('h4', {}, 'Parameters'),
@@ -805,17 +805,17 @@ export async function mount(el, ctx) {
 
   async function publishDialog(c) {
     const f = fits.find((x) => x.id === fitId);
-    const name = h('input', { type: 'text', value: f ? `${f.name}` : 'Fitted curve', class: 'wide' });
+    const name = h('input', { type: 'text', value: f ? `${f.name}` : 'Fitted grade adjustment', class: 'wide' });
     const surface = h('select', {}, h('option', { value: '' }, '(none)'), h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
     surface.value = c.surface || '';
     const id = `m-cur-${uid}`;
     const cur = h('input', { type: 'checkbox', id, checked: true });
     const v = await dialog({
-      title: 'Publish grade curve',
+      title: 'Publish grade adjustment',
       body: h('div', {},
         h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name'), name),
         h('div', { class: 'field-row' }, h('label', {}, 'Surface '), surface),
-        h('div', { class: 'field-row' }, cur, h('label', { for: id }, 'Make it the current curve for that surface'))),
+        h('div', { class: 'field-row' }, cur, h('label', { for: id }, 'Make it the current grade adjustment for that surface'))),
       buttons: [{ label: 'Publish', value: true, default: true }, { label: 'Cancel', value: false }],
     }).result;
     if (v !== true) return;

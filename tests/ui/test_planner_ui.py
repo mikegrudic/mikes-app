@@ -110,7 +110,7 @@ def test_stale_saved_settings_fall_back(page, app_url):
 def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     setup(app, import_route)
     app.get_by_role("tab", name="Vertmaxxer", exact=True).click()
-    road = app.locator("#route-find select[aria-label='Road curve'] option").first
+    road = app.locator("#route-find select[aria-label='Road grade adjustment'] option").first
     expect(road).to_have_text("Current (Strava)")
     app.get_by_role("tab", name="Pacing Plan", exact=True).click()
     table = tmp_path / "hill_table.dat"
@@ -120,7 +120,7 @@ def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     )
     cid = r.json()["id"]
 
-    app.get_by_role("button", name="Curves…").click()
+    app.get_by_role("button", name="Manage…").click()
     rows = app.locator(".plan-curves tbody tr")
     expect(rows).to_have_count(4)
     assert [rows.nth(i).locator("td").first.inner_text() for i in range(4)] == [
@@ -142,7 +142,7 @@ def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     expect(app.locator(f".plan-curve option[value='{cid}']")).to_have_text("hill_table · current road")
     expect(road).to_have_text("Current (hill_table)")
 
-    app.get_by_role("button", name="Curves…").click()
+    app.get_by_role("button", name="Manage…").click()
     rows.nth(3).click()
     app.locator(".dialog").get_by_role("button", name="Delete", exact=True).click()
     app.locator(".dialog .message-text").filter(has_text="hill_table").wait_for()

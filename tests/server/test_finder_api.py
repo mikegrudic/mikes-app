@@ -133,7 +133,7 @@ def test_several_problems_are_listed_one_per_line(client):
 
 def test_unknown_curve_and_profile(client):
     r = client.post("/api/p/me/finder/search", json={"start": [START], "distance": 5, "road_curve": "nope"})
-    assert r.status_code == 400 and r.json()["error"] == "no grade curve 'nope'"
+    assert r.status_code == 400 and r.json()["error"] == "no grade adjustment 'nope'"
     assert client.post("/api/p/nobody/finder/search", json={"start": [START], "distance": 5}).status_code == 404
 
 
@@ -224,7 +224,7 @@ def test_chosen_curves_are_named_in_the_settings(client):
     )
     p = submitted(client, "me", r.json())["params"]
     assert p["curves"] == {"road": "minetti", "trail": "garmin"}
-    assert {r["label"]: r["value"] for r in p["settings"]}["Curves"] == "road Minetti 2002, trail Garmin"
+    assert {r["label"]: r["value"] for r in p["settings"]}["Grade adjustments"] == "road Minetti 2002, trail Garmin"
 
 
 GPX = b"""<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Hill</name>

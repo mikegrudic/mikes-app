@@ -137,7 +137,7 @@ class GradeCurve:
         lines = path.read_text().splitlines()
         data = np.loadtxt(path, ndmin=2)
         if data.shape[1] < 2:
-            raise ValueError(f"{path}: a grade curve needs two columns, grade (%) and factor")
+            raise ValueError(f"{path}: a grade adjustment table needs two columns, grade (%) and factor")
         meta, columns = {}, None
         if lines and lines[0].startswith("# gapcurve"):
             for line in lines:
@@ -160,7 +160,7 @@ class GradeCurve:
         draw_cols = [data[:, i] for i, name in enumerate(columns) if name and name[0] == "s" and name[1:].isdigit()]
         g, f = col["grade_pct"], col["f"]
         if len(g) < 2 or np.any(np.diff(g) <= 0) or not np.all(np.isfinite(f)) or np.any(f <= 0):
-            raise ValueError(f"{path}: a grade curve needs at least two distinct grades and factors above 0")
+            raise ValueError(f"{path}: a grade adjustment table needs at least two distinct grades and factors above 0")
         return cls(
             grade=g,
             f=f,
@@ -198,4 +198,4 @@ def builtin(name):
         g = GARMIN_G0 + np.arange(len(GARMIN_F))
         meta = {"source": "Garmin Enduro 3 recorded GAP"}
         return GradeCurve(grade=g, f=np.array(GARMIN_F), name="garmin", builtin="garmin", meta=meta)
-    raise ValueError(f"unknown built-in curve {name!r}; expected one of {BUILTINS}")
+    raise ValueError(f"unknown built-in grade adjustment {name!r}; expected one of {BUILTINS}")

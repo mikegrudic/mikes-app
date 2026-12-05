@@ -77,7 +77,7 @@ def test_each_result_view_draws(model):
     assert rows(model, ".m-perf").count() == 6
     model.get_by_role("tab", name="Trends").click()
     model.locator(".m-base canvas").first.wait_for()
-    model.get_by_role("tab", name="Grade curve").click()
+    model.get_by_role("tab", name="Grade adjustment").click()
     model.locator(".m-curve canvas").first.wait_for()
     model.locator(".m-minutes canvas").first.wait_for()
     model.get_by_role("tab", name="Calibration").click()

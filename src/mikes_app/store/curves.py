@@ -25,7 +25,7 @@ def curves_dir(root: Path, pid: str) -> Path:
 def _path(root: Path, pid: str, cid: str) -> Path:
     p = curves_dir(root, pid) / f"{check_id(cid, 'curve id')}.dat"
     if not p.is_file():
-        raise NotFound(f"no curve {cid!r}")
+        raise NotFound(f"no grade adjustment {cid!r}")
     return p
 
 
@@ -88,7 +88,7 @@ def add_curve(root: Path, pid: str, curve: GradeCurve, name: str, kind: str, sur
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}, not {kind!r}")
     if not isinstance(name, str) or not name.strip():
-        raise ValueError("a curve needs a name")
+        raise ValueError("a grade adjustment needs a name")
     _check_surface(surface)
     meta = {**curve.meta, "name": name.strip(), "kind": kind, "surface": surface, "created": now_iso()}
     stored = GradeCurve(grade=curve.grade, f=curve.f, sd=curve.sd, minutes=curve.minutes, draws=curve.draws, meta=meta)

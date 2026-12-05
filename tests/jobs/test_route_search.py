@@ -149,7 +149,7 @@ def test_search_streams_network_and_routes_and_stores_the_result(root, fake_find
     assert "not proven" in info["Gain"] and "bound 853 ft" in info["Gain"]  # bound 260 m
     assert info["Distance"].endswith(" mi") and info["Flat-equivalent distance"].endswith("reversed)")
     assert info["Leg 1"].startswith("Ridge Trail, ") and info["Leg 2"].startswith("Valley Road, ")
-    assert info["Curves"] == "road Strava, trail Strava" and info["Budget"] == "5.00 mi"
+    assert info["Grade adjustments"] == "road Strava, trail Strava" and info["Budget"] == "5.00 mi"
     assert info["Search"].startswith("finished")
     assert meta["metadata"]["bound_m"] == 260.0 and meta["metadata"]["proven"] is False
     assert not result["stopped"]
@@ -183,7 +183,7 @@ def test_gap_model_is_always_two_explicit_tables(root, fake_find):
     assert np.array_equal(
         np.loadtxt(trail2, ndmin=2)[:, :2], np.loadtxt(ctx2.job_dir / "want-strava.dat", ndmin=2)[:, :2]
     )
-    assert {r["label"]: r["value"] for r in ctx2.params["settings"]}["Curves"] == "road Garmin, trail Strava"
+    assert {r["label"]: r["value"] for r in ctx2.params["settings"]}["Grade adjustments"] == "road Garmin, trail Strava"
 
 
 def test_many_quick_improvements_are_batched_but_none_lost(root, fake_find):

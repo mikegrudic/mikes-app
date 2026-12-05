@@ -180,8 +180,8 @@ class Ctx:
         self.levels = levels_for(n)
         if n and s.level not in self.levels:
             raise ValueError(
-                f"{s.level} % intervals need at least {round(MIN_TAIL_DRAWS / ((1 - s.level / 100) / 2))} curve draws "
-                f"({MIN_TAIL_DRAWS} in each tail); {what} has {n}. Choose 68 %."
+                f"{s.level} % intervals need at least {round(MIN_TAIL_DRAWS / ((1 - s.level / 100) / 2))} "
+                f"grade-adjustment draws ({MIN_TAIL_DRAWS} in each tail); {what} has {n}. Choose 68 %."
             )
 
         # Technical sections: as written (unit, direction) -> metres along the recorded route.
@@ -254,7 +254,7 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
 
 
 METRIC_TIPS = {
-    "flat": "Distance weighted by the grade curve and technical sections; the up/down bias does not change it",
+    "flat": "Distance weighted by the grade adjustment and technical sections; the up/down bias does not change it",
     "gap": "Time over the flat-equivalent distance",
     "initial_gap": "Where the fatigue trend starts. The trend covers the flat-equivalent distance in the planned time, "
     "so without fatigue it is the average GAP",
@@ -585,18 +585,19 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
     share = "<0.1" if pct < 0.05 else f"{pct:.1f}"
     if c.searched:
         if pct == 0:
-            support = "The whole route lies within the grades its road and trail curves cover."
+            support = "The whole route lies within the grades its road and trail grade adjustments cover."
         else:
             support = (
-                f"{share} % of the route lies at grades outside its curve's support; there the curve follows "
+                f"{share} % of the route lies at grades outside its grade adjustment's support; there it follows "
                 "Strava's, scaled to meet it, as in the search."
             )
         if not c.n_draws:
-            unc = "Neither curve has uncertainty information, so the plan has no intervals."
+            unc = "Neither grade adjustment has uncertainty information, so the plan has no intervals."
         else:
             none = [i["name"] for i in c.infos.values() if not i["n_draws"]]
             unc = (
-                f"Intervals: {s.level} % over {c.n_draws} draws of the road and trail curves, paired, {INTERVAL_LABEL}."
+                f"Intervals: {s.level} % over {c.n_draws} draws of the road and trail grade adjustments, paired, "
+                f"{INTERVAL_LABEL}."
             )
             if none:
                 unc += f" {none[0]} has no draws and adds no spread."
@@ -609,7 +610,7 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
         else (
             "the polynomial is extrapolated"
             if c.curve_id == "minetti"
-            else "it follows Strava's curve, scaled to meet it"
+            else "it follows Strava's grade adjustment, scaled to meet it"
         )
     )
     if pct == 0:
@@ -619,7 +620,7 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
     if not info["n_draws"]:
         unc = f"{info['name']} has no uncertainty information, so the plan has no intervals."
     else:
-        unc = f"Intervals: {s.level} % over {info['n_draws']} curve draws, {INTERVAL_LABEL}."
+        unc = f"Intervals: {s.level} % over {info['n_draws']} grade-adjustment draws, {INTERVAL_LABEL}."
         if 95 not in c.levels:
             unc += f" 95 % needs at least {round(MIN_TAIL_DRAWS / 0.025)} draws."
     return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
@@ -630,11 +631,11 @@ def as_searched_out(c: Ctx) -> dict | None:
     if not c.searched:
         return None
     road, trail = c.infos["road"]["name"], c.infos["trail"]["name"]
-    curves = f"road curve {road}, trail curve {trail}" if road != trail else f"{road} on roads and trails"
+    curves = f"road {road}, trail {trail}" if road != trail else f"{road} on roads and trails"
     return {
         "road": road,
         "trail": trail,
-        "note": f"Planned as searched: the elevation and grade curves the search used ({curves}), so the time "
+        "note": f"Planned as searched: the elevation and grade adjustments the search used ({curves}), so the time "
         "matches the search's budget.",
     }
 
