@@ -306,9 +306,12 @@ export async function mount(el, ctx) {
     h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))),
       h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null }, r[c.key] ?? '')))))));
   const plotBox = (cls) => h('div', { class: 'm-plot ' + (cls || '') });
-  // A one-line legend: [[label, colour, 'line' | 'dash' | 'dot' | 'band68' | 'band95'], ...]
-  const legend = (items) => h('div', { class: 'm-legend' }, items.map(([label, color, kind = 'line']) =>
+  // Inline keys for a chart's heading: [[label, colour, 'line' | 'dash' | 'dot' | 'band68' | 'band95'], ...]
+  const keys = (items) => h('span', { class: 'm-keys' }, items.map(([label, color, kind = 'line']) =>
     h('span', { class: 'm-key' }, h('i', { class: `m-swatch ${kind}`, style: `--c: ${color}` }), label)));
+  // A heading line: a title on the left, keys on the right (in place of a legend row under the chart).
+  const plotHead = (title, items, cls = 'm-plothead') => h('div', { class: cls }, h('span', { class: 'm-plottitle' }, title), items ? keys(items) : null);
+  const keyOf = (s) => [s.label, s.color, s.dash ? 'dash' : 'line'];
 
   // Series and bands for a line with optional 68 / 95 % bands; returns {series, data, bands}.
   function banded(x, mid, b, color, label, lineColor = VGA.black) {
@@ -320,7 +323,7 @@ export async function mount(el, ctx) {
       if (!lo || !hi || lo.every((v) => v == null)) continue;
       series.push({ label: `${level} % low`, color, line: false }, { label: `${level} % high`, color, line: false });
       data.push(lo, hi);
-      bands.push({ lower: data.length - 2, upper: data.length - 1, level: Number(level), color });
+      bands.push({ lower: data.length - 2, upper: data.length - 1, level: Number(level), color, of: 1 });
     }
     return { series, data, bands };
   }
@@ -343,8 +346,8 @@ export async function mount(el, ctx) {
       s.derived.length ? [h('h4', {}, 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },
           { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived)] : null,
-      s.response ? [h('h4', {}, 'Steady-state heart rate at the typical baseline'), resp,
-        legend([['best fit', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])] : null,
+      s.response ? [plotHead('Steady-state heart rate at the typical baseline',
+        [['best fit', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']], 'm-plothead m-h4'), resp] : null,
       h('p', { class: 'm-note' }, s.band_note));
     if (s.response) {
       const r = s.response;
@@ -356,12 +359,27 @@ export async function mount(el, ctx) {
   // ---- Sessions: performance table and one session's plot ----
   const sessHead = h('div', { class: 'm-sesshead' });
   const sessNums = h('div', { class: 'm-sessnums' });
+  // Each plot is a strip: a heading line with its keys, then the chart; only the bottom chart labels the time axis.
+  const strip = (cls, plot) => {
+    const head = h('div', { class: 'm-plothead' });
+    return { el: h('div', { class: 'm-strip ' + cls }, head, plot), head };
+  };
   const hrBox = plotBox('m-hr');
   const resBox = plotBox('m-res');
+  const hrStrip = strip('m-s-hr', hrBox);
+  const resStrip = strip('m-s-res', resBox);
   const inBox = h('div', { class: 'm-inputs' });
   const perfBox = h('div', { class: 'm-perf' });
+  const sideHandle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', onclick: () => { st.sessSide = !sideOpen(); keep(); foldSide(); } });
+  const sideOpen = () => st.sessSide !== false;
   const sessPane = h('div', { class: 'm-session' },
-    h('div', { class: 'm-sessplots' }, hrBox, resBox, inBox), h('div', { class: 'm-sessside' }, sessHead, sessNums));
+    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessNums));
+  function foldSide() {
+    sessPane.classList.toggle('m-side-folded', !sideOpen());
+    sideHandle.textContent = sideOpen() ? '▶' : '◀';
+    sideHandle.title = sideOpen() ? 'Hide the session details' : 'Show the session details';
+  }
+  foldSide();
   let perfRows = [];
   let perfFor = null;
 
@@ -452,28 +470,33 @@ export async function mount(el, ctx) {
     const data = [s.t_min, s.hr, s.model];
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
     if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
-    // one shared time axis: only the bottom chart is labelled
-    draw('hr', hrBox, { series, data, group: SESSION_GROUP, legend: true, x: { format: s.t_format }, y: { label: 'HR, bpm', format: s.hr_format } });
     const rs = [{ label: 'Model − measured', color: VGA.navy }];
     const rd = [s.t_min, s.residual];
     if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }
-    rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2] });
-    rd.push(s.t_min.map(() => 0));
-    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, x: { format: s.t_format }, y: { label: 'bpm', format: s.residual_format } });
     const want = s.inputs.filter((i) => i.key !== 'grade');
     const grade = s.inputs.find((i) => i.key === 'grade');
-    clear(inBox);
-    const b1 = plotBox('m-in');
-    inBox.append(b1);
-    draw('in1', b1, {
-      series: want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format })),
-      data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, legend: true, x: { label: grade ? '' : 'minutes', format: s.t_format },
-    });
-    if (grade) {
-      const b2 = plotBox('m-in');
-      inBox.append(b2);
-      draw('in2', b2, { series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: { label: 'minutes', format: s.t_format } });
+    const in1Series = want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format }));
+    // every strip in place before any chart measures its box
+    clear(hrStrip.head, h('span', { class: 'm-plottitle' }, 'Heart rate, bpm'), keys(series.map(keyOf)));
+    clear(resStrip.head, h('span', { class: 'm-plottitle' }, 'Error, bpm'), rs.length > 1 ? keys(rs.map(keyOf)) : null);
+    const in1 = strip('m-s-in', plotBox('m-in'));
+    clear(in1.head, want.length === 1 ? h('span', { class: 'm-plottitle' }, want[0].label) : keys(in1Series.map(keyOf)));
+    const in2 = grade ? strip('m-s-grade', plotBox('m-in')) : null;
+    if (in2) clear(in2.head, h('span', { class: 'm-plottitle' }, grade.label));
+    else {
+      charts.get('in2')?.destroy();
+      charts.delete('in2');
     }
+    clear(inBox, in1.el, in2?.el);
+
+    const x = { format: s.t_format, bare: true };
+    const bottom = { label: 'minutes', format: s.t_format };
+    draw('hr', hrBox, { series, data, group: SESSION_GROUP, x, y: { format: s.hr_format } });
+    rs.push({ label: 'zero', color: VGA.gray, dash: [2, 2], tip: false });
+    rd.push(s.t_min.map(() => 0));
+    draw('res', resBox, { series: rs, data: rd, group: SESSION_GROUP, x, y: { format: s.residual_format } });
+    draw('in1', in1.el.lastChild, { series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], group: SESSION_GROUP, x: grade ? x : bottom });
+    if (in2) draw('in2', in2.el.lastChild, { series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], group: SESSION_GROUP, x: bottom });
   }
 
   // ---- Trends ----
@@ -496,8 +519,8 @@ export async function mount(el, ctx) {
       lvl.addEventListener('change', () => { st.level = lvl.value; keep(); renderView(); });
       const box = plotBox('m-roll m-fill');
       parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Rolling '), qSel, lvl,
-        check('raw', 'Raw parameters', { onchange: () => renderView() })), box,
-      legend([['window estimate', VGA.black], ['68 % band', VGA.navy, 'band68'], ['95 % band', VGA.navy, 'band95']]),
+        check('raw', 'Raw parameters', { onchange: () => renderView() }), h('span', { class: 'm-grow' }),
+        keys([['window estimate', VGA.black], ['68 % band', VGA.navy, 'band68'], ['95 % band', VGA.navy, 'band95']])), box,
       h('p', { class: 'm-note' }, r.note));
       const q = list.find((x) => x.key === st.quantity);
       if (q) {
@@ -512,8 +535,9 @@ export async function mount(el, ctx) {
     }
     const bbox = plotBox('m-base m-fill');
     parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Baselines and trend; bandwidth '), tauIn,
-      h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); })),
-    bbox, legend([['session baseline', VGA.black, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']]),
+      h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); }), h('span', { class: 'm-grow' }),
+      keys([['session baseline', VGA.black, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])),
+    bbox,
     h('p', { class: 'm-note' }, t.trend ? `Timescale ${t.trend.tau_str}; scatter ${t.trend.scatter_str}; forecast for today ${t.trend.forecast_str}. ` : '', t.trend_note));
     clear(panel, parts);
     // baselines as points at session times, the smoothed level at the same times
@@ -525,7 +549,7 @@ export async function mount(el, ctx) {
       const b = banded(t.trend.x, t.trend.mid, t.trend, VGA.navy, 'Trend');
       series.push(...b.series);
       data.push(...b.data.slice(1));
-      for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1 });
+      for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1, of: bd.of + 1 });
     }
     setTimeout(() => {
       draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: 'bpm', format: t.y_format } });
@@ -589,8 +613,8 @@ export async function mount(el, ctx) {
       button('Set current trail', () => setCurve('trail', p.id), { disabled: c.current.trail === p.id }),
       c.current.road === p.id ? h('b', {}, ' current road') : null, c.current.trail === p.id ? h('b', {}, ' current trail') : null));
     clear(panel, h('div', { class: 'toolbar' }, button('Publish…', () => publishDialog(c)), h('span', { class: 'muted' }, ` Data cover ${c.support_str}.`)),
-      pub, fBox, legend([['fitted', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95'],
-        ['Strava', VGA.gray, 'dash'], ['Garmin', VGA.teal, 'dash'], ['Minetti', VGA.olive, 'dash']]),
+      pub, plotHead('Grade factor', [['fitted', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95'],
+        ['Strava', VGA.gray, 'dash'], ['Garmin', VGA.teal, 'dash'], ['Minetti', VGA.olive, 'dash']], 'm-plothead m-h4'), fBox,
       h('h4', {}, 'Minutes of moving data per grade'), mBox, h('p', { class: 'm-note' }, c.estimator_str));
     const gg = c.comparators.grade;
     const at = (arr) => gg.map((g) => { const i = c.grade.indexOf(g); return i < 0 || arr == null ? null : arr[i]; });
@@ -649,7 +673,7 @@ export async function mount(el, ctx) {
     if (c.trend) {
       const x = c.trend.x;
       setTimeout(() => draw('z', zBox, {
-        series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2] }, { label: '−1', color: VGA.gray, dash: [2, 2] }],
+        series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2], tip: false }, { label: '−1', color: VGA.gray, dash: [2, 2], tip: false }],
         data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], x: { time: true, format: c.x_format }, y: { label: 'z', format: c.y_format },
       }));
     }

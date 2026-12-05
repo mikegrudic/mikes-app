@@ -33,7 +33,7 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-note { color: var(--shadow); margin: 2px 0 0; }
 .m-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .m-kv th { white-space: nowrap; vertical-align: top; }
-.m-kv td { word-break: break-word; }
+.m-kv td { word-break: break-word; white-space: normal; }
 .m-tbl { overflow: auto; max-height: 320px; }
 .m-tbl table { width: 100%; }
 .m-tbl td, .m-tbl th { white-space: nowrap; padding: 1px 6px; }
@@ -41,9 +41,12 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-views .m-fill { flex: 1 1 0; min-height: 150px; }
 .m-views .m-minutes { height: 110px; }
 .m-views .m-roll { flex-grow: 1.3; }
-/* uPlot pads legend cells by 4 px, which 98.css's fixed 14 px row height cannot hold */
-.m-plot .u-legend .u-series > * { padding: 0 4px; }
-.m-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 2px 0 0 52px; }
+/* a chart's heading line: title on the left, inline keys on the right */
+.m-plothead { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 10px;
+  min-height: 14px; line-height: 14px; }
+.m-plothead.m-h4 { margin: 6px 0 0; }
+.m-plothead.m-h4 .m-plottitle { font-weight: bold; }
+.m-keys { display: inline-flex; flex-wrap: wrap; gap: 0 10px; }
 .m-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .m-swatch { display: inline-block; width: 18px; height: 9px; border: 1px solid transparent; }
 .m-swatch.line { height: 0; border: 0; border-top: 2px solid var(--c); }
@@ -59,8 +62,10 @@ tr.m-excluded.highlighted td { color: #fff; }
 th.m-sortable { cursor: pointer; user-select: none; }
 .m-views .m-session {
   flex: 1 1 0; min-height: 400px; margin-top: 4px;
-  display: grid; grid-template-columns: minmax(0, 1fr) 250px; grid-template-rows: minmax(0, 1fr); gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 11px 230px; grid-template-rows: minmax(0, 1fr); gap: 4px;
 }
+.m-views .m-session.m-side-folded { grid-template-columns: minmax(0, 1fr) 11px; }
+.m-side-folded .m-sessside { display: none; }
 .m-sessplots { min-height: 0; display: flex; flex-direction: column; }
 .m-sessside { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .m-sesshead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
@@ -69,13 +74,16 @@ th.m-sortable { cursor: pointer; user-select: none; }
 .m-status.in-sample { background: #fff; }
 .m-status.out-of-sample { background: #ffffe1; }
 .m-sessnums fieldset { margin: 0; }
-.m-hr { flex: 6.4 1 0; min-height: 200px; }
-.m-res { flex: 1.2 1 0; min-height: 60px; }
-.m-inputs { flex: 2.6 1 0; min-height: 120px; display: flex; flex-direction: column; }
-.m-in { flex: 1.5 1 0; min-height: 60px; }
-.m-in + .m-in { flex: 1.1 1 0; }
-/* the x value in a legend is the shared time axis, labelled only on the bottom chart */
-.m-sessplots .u-legend .u-series:first-child { display: none; }
+.m-sessnums .m-kv th { white-space: normal; padding-right: 6px; } /* long labels wrap; the values keep their line */
+.m-inputs { display: contents; }
+/* The HR strip takes what the others leave; theirs are fixed at a legible plot height (heading 14 px, top padding
+   8 px, a bare time axis 5 px, or 42 px for the bottom one, which labels it). */
+.m-strip { flex: none; display: flex; flex-direction: column; min-height: 0; }
+.m-strip > .m-plot { flex: 1 1 0; min-height: 0; margin-top: 0; overflow: visible; } /* the tooltip may overhang */
+.m-s-hr { flex: 1 1 0; min-height: 150px; }
+.m-s-res { height: 60px; }
+.m-s-in { height: 72px; }
+.m-s-in:last-child, .m-s-grade { height: 108px; }
 
 /* phone: one column that scrolls; charts get fixed heights */
 .model.phone, body.phone .model { display: flex; flex-direction: column; overflow-y: auto; }
@@ -84,12 +92,15 @@ body.phone .m-table { flex: none; height: 50vh; min-height: 260px; }
 body.phone .m-views { flex: none; min-height: 80vh; }
 body.phone .m-views .tab-panel { overflow: visible; }
 body.phone .m-cols, body.phone .m-views .m-session { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-body.phone .m-views .m-session, body.phone .m-sessplots, body.phone .m-inputs,
+body.phone .m-views .m-session, body.phone .m-sessplots, body.phone .m-strip,
 body.phone .m-views .m-plot { flex: none; min-height: 0; }
 body.phone .m-views .m-fill, body.phone .m-hr { height: 240px; }
-body.phone .m-res { height: 100px; }
-body.phone .m-in { height: 110px; }
-body.phone .m-in + .m-in { height: 80px; }
+body.phone .m-strip { height: auto; }
+body.phone .m-res { height: 90px; }
+body.phone .m-in { height: 100px; }
+body.phone .m-s-grade .m-in { height: 120px; }
+body.phone .m-sidehandle { display: none; }
+body.phone .m-side-folded .m-sessside { display: flex; }
 body.phone .m-perf .table-scroll { height: 260px; }
 body.phone .m-sessside { order: -1; }
 /* the sub-tabs stay on one line and the strip scrolls sideways if it must */

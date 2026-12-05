@@ -1,4 +1,4 @@
-"""The cursor readout under every chart, and drag-to-zoom, in Routes, Model and Predict."""
+"""The cursor tooltip on every chart, and drag-to-zoom, in Routes, Model and Predict."""
 
 import importlib.util
 import re
@@ -42,14 +42,14 @@ def x_range(page, sel):
 
 
 def readout(page, sel):
-    return page.locator(f"{sel} .chart-readout").first
+    return page.locator(f"{sel} .chart-tip").first
 
 
 def test_routes_readout_selection_and_zoom_to_selection(app, import_route):
     import_route(ESC)
     app.locator(".plan-strips .strip[data-strip=pace]").wait_for()
     hover(app, "#route-profile")
-    expect(readout(app, "#route-profile")).to_have_text(re.compile(r"^\d+\.\d\d mi  ·  Elevation [\d,]+ ft$"))
+    expect(readout(app, "#route-profile")).to_have_text(re.compile(r"^\d+\.\d\d mi\nElevation [\d,]+ ft$"))
     # the strips share the cursor; a pace reads as m:ss, an elapsed time as h:mm:ss
     expect(readout(app, "[data-strip=pace]")).to_have_text(re.compile(r"\d+:\d\d /mi"))
     expect(readout(app, "[data-strip=elapsed]")).to_have_text(re.compile(r"Plan \d+:\d\d:\d\d"))
@@ -80,7 +80,7 @@ def test_model_readout_drag_zoom_and_trend_dates(app, tmp_path):
     app.locator(".m-perf tbody tr:not(.empty)").first.click()
     app.locator(".m-hr canvas").first.wait_for()
     hover(app, ".m-hr")
-    expect(readout(app, ".m-hr")).to_have_text(re.compile(r"^\d+:\d\d  ·  Measured \d+ bpm  ·  Model"))
+    expect(readout(app, ".m-hr")).to_have_text(re.compile(r"^\d+:\d\d\nMeasured \d+ bpm\nModel"))
     expect(readout(app, ".m-res")).to_have_text(re.compile(r"bpm"))
 
     full = x_range(app, ".m-hr")
@@ -127,7 +127,7 @@ def test_model_readout_drag_zoom_and_trend_dates(app, tmp_path):
     app.wait_for_function("document.querySelector('.m-curve').chart")
     assert x_range(app, ".m-curve") == cv["x_range"] and x_range(app, ".m-minutes") == cv["x_range"]
     hover(app, ".m-curve", 0.5)
-    expect(readout(app, ".m-curve")).to_have_text(re.compile(r"^-?\d+ %  ·  Fitted \d\.\d{3} × flat"))
+    expect(readout(app, ".m-curve")).to_have_text(re.compile(r"^-?\d+ %\nFitted \d\.\d{3} × flat"))
     drag(app, ".m-curve", 0.2, 0.6)
     assert x_range(app, ".m-curve") != cv["x_range"]
     app.locator(".m-curve .u-over").dblclick()
@@ -146,7 +146,7 @@ def test_predict_readout_and_zoom(app, tmp_path):
     app.locator(".pred-hr-plot canvas").first.wait_for()
     hover(app, ".pred-hr-plot", 0.5)
     expect(readout(app, ".pred-hr-plot")).to_have_text(
-        re.compile(r"^\d+:\d\d  ·  Median \d+ bpm  ·  68 %: \d+–\d+ bpm")
+        re.compile(r"^\d+:\d\d\nMedian \d+ bpm \(68 %: \d+–\d+, 95 %: \d+–\d+\)")
     )
     expect(readout(app, ".pred-intensity-plot")).to_have_text(re.compile(r"\d+:\d\d /mi$"))
     full = x_range(app, ".pred-hr-plot")

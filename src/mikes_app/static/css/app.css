@@ -133,7 +133,6 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .u-select {
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000080'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23000080'/%3E%3C/svg%3E");
 }
-.u-legend { font: 11px var(--font); background: transparent; }
 
 /* ---- map ---- */
 .map-frame { display: flex; flex-direction: column; position: relative; min-height: 0; }
@@ -263,9 +262,11 @@ body.phone .layer-picker { width: 240px; }
 .routes.phone .list-pane { min-height: 220px; height: 60%; }
 .routes.phone .route-info { margin-top: 8px; }
 
-/* One line under every chart: x and the series' values at the cursor. */
-.chart-readout { height: 15px; line-height: 15px; font-size: 11px; padding: 0 2px; white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* The tooltip beside a chart's cursor: x and the series' values there, one per line. */
+.chart-tip { position: absolute; left: 0; top: 0; z-index: 20; pointer-events: none; padding: 1px 3px;
+  background: #ffffe1; border: 1px solid #000; color: #000; font: 11px var(--font); line-height: 13px;
+  white-space: pre; font-variant-numeric: tabular-nums; }
+.chart-tip[hidden] { display: none; }
 
 /* Settings dialog */
 .settings-row { margin: 8px 0 4px; }

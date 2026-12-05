@@ -1,0 +1,172 @@
+"""The floating cursor tooltip, the pacing plan's pace and elapsed intervals in it, and the Model > Sessions plots'
+layout."""
+
+import importlib.util
+import re
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pytest
+from playwright.sync_api import expect
+
+from mikes_app.core.curves import GradeCurve
+
+TESTS = Path(__file__).resolve().parents[1]
+ESC = TESTS / "data" / "Escarpment_Race.gpx"
+_spec = importlib.util.spec_from_file_location("model_ui", TESTS / "ui" / "test_model_ui.py")
+model_ui = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(model_ui)
+model = model_ui.model  # the fixture
+
+
+def box(page, sel):
+    return page.locator(sel).first.bounding_box()
+
+
+def tip(page, sel):
+    return page.locator(f"{sel} .chart-tip").first
+
+
+def point(page, sel, fx, fy=0.5):
+    b = box(page, f"{sel} .u-over")
+    x, y = b["x"] + b["width"] * fx, b["y"] + b["height"] * fy
+    page.mouse.move(x, y)
+    return x, y
+
+
+def inside(p, b):
+    return b["x"] <= p[0] <= b["x"] + b["width"] and b["y"] <= p[1] <= b["y"] + b["height"]
+
+
+def test_tip_floats_beside_the_cursor(app, import_route):
+    import_route(ESC)
+    app.locator("[data-strip=pace] .u-over").wait_for()
+    assert app.locator(".chart-readout").count() == 0
+    # nothing is reserved under a plot: the chart fills its box
+    assert box(app, "[data-strip=pace] .uplot")["height"] == box(app, "[data-strip=pace] .plan-strip-plot")["height"]
+
+    prof = "#route-profile"
+    p = point(app, prof, 0.3, 0.4)
+    t = tip(app, prof)
+    expect(t).to_be_visible()
+    expect(t).to_have_text(re.compile(r"^\d+\.\d\d mi\nElevation [\d,]+ ft$"))
+    tb, over = t.bounding_box(), box(app, f"{prof} .u-over")
+    assert tb["x"] > p[0] and not inside(p, tb)  # to the right of the pointer, not under it
+    assert over["y"] <= tb["y"] and tb["y"] + tb["height"] <= over["y"] + over["height"]  # on the plot
+    assert tb["y"] < p[1] < tb["y"] + tb["height"]  # level with the pointer
+    assert t.evaluate("e => getComputedStyle(e).pointerEvents") == "none"
+    assert t.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(255, 255, 225)"
+    # the charts of the group each show their own values, at the top of their plots
+    for strip, unit in (("pace", r"\d+:\d\d /mi"), ("elapsed", r"Plan \d+:\d\d:\d\d")):
+        other = tip(app, f"[data-strip={strip}]")
+        expect(other).to_be_visible()
+        expect(other).to_contain_text(re.compile(unit))
+        assert abs(other.bounding_box()["y"] - box(app, f"[data-strip={strip}] .u-over")["y"]) <= 3
+
+    # near the right edge it flips to the pointer's left
+    p = point(app, prof, 0.97, 0.4)
+    expect(t).to_have_text(re.compile(r"Elevation"))
+    tb = t.bounding_box()
+    assert tb["x"] + tb["width"] < p[0] and tb["x"] >= over["x"]
+
+    # gone when the pointer leaves
+    app.mouse.move(over["x"] + over["width"] / 2, over["y"] - 60)
+    expect(t).to_be_hidden()
+    expect(tip(app, "[data-strip=pace]")).to_be_hidden()
+
+
+def test_touch_scrubbing_shows_the_tip(browser, app_url):
+    httpx.post(app_url + "/api/p/me/routes", files={"file": (ESC.name, ESC.read_bytes())})
+    ctx = browser.new_context(viewport={"width": 1100, "height": 800}, has_touch=True)
+    page = ctx.new_page()
+    page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda r: r.abort())
+    page.goto(app_url)
+    page.locator("[data-strip=pace] .u-over").wait_for()
+    over = box(page, "#route-profile .u-over")
+    page.touchscreen.tap(over["x"] + over["width"] * 0.5, over["y"] + over["height"] * 0.6)
+    t = tip(page, "#route-profile")
+    expect(t).to_have_text(re.compile(r"^\d+\.\d\d mi\nElevation [\d,]+ ft$"))
+    assert abs(t.bounding_box()["y"] - over["y"]) <= 3  # at the top, clear of the finger
+    expect(tip(page, "[data-strip=pace]")).to_be_visible()
+    ctx.close()
+
+
+def bootstrapped(tmp_path, base):
+    g = np.arange(-20.0, 21.0)
+    f = 1.0 + 0.035 * g + 0.0015 * g**2
+    rng = np.random.default_rng(3)
+    draws = f * (1.0 + np.outer(rng.normal(0, 0.03, 200), g / 20.0) + rng.normal(0, 0.01, (200, 1)))
+    path = tmp_path / "boot.dat"
+    GradeCurve(grade=g, f=f, draws=draws, meta={"name": "Bootstrapped"}).save(path)
+    return httpx.post(base + "/api/p/me/curves", files={"file": (path.name, path.read_bytes())}).json()["id"]
+
+
+def interval_s(text):
+    """The (lo–hi) of a tooltip line, in seconds."""
+    return [int(m) * 60 + int(sec) for m, sec in re.findall(r"(\d+):(\d\d)", re.search(r"\((.+)\)", text)[1])]
+
+
+PACE_RANGE = re.compile(r"^\d+\.\d\d mi\nPlan \d+:\d\d /mi \(\d+:\d\d–\d+:\d\d\)$")
+ELAPSED_RANGE = re.compile(r"^\d+\.\d\d mi\nPlan \d+:\d\d:\d\d \(\d+:\d\d:\d\d–\d+:\d\d:\d\d\)$")
+
+
+def test_plan_tips_carry_the_intervals(app, tmp_path):
+    rid = httpx.post(app.base + "/api/p/me/routes", files={"file": (ESC.name, ESC.read_bytes())}).json()["id"]
+    cid = bootstrapped(tmp_path, app.base)
+    settings = {"curve": cid, "target": {"field": "time", "text": "6:00:00"}}
+    assert httpx.put(f"{app.base}/api/p/me/routes/{rid}/plan/settings", json=settings).status_code == 200
+    app.reload()
+    app.locator("[data-strip=pace] .u-over").wait_for()
+    expect(app.locator("[data-strip=pace] .plan-key.band")).to_contain_text("68 %")  # the pace strip has a band
+    point(app, "#route-profile", 0.4)
+    pace, elapsed = tip(app, "[data-strip=pace]"), tip(app, "[data-strip=elapsed]")
+    expect(pace).to_have_text(PACE_RANGE)
+    expect(elapsed).to_have_text(ELAPSED_RANGE)
+
+    # 95 %: one band, so still a bare interval, now a wider one
+    narrow = pace.inner_text()
+    app.locator(".plan-levels label", has_text="95 %").click()
+    expect(app.locator("[data-strip=pace] .plan-key.band")).to_contain_text("95 %")
+    point(app, "#route-profile", 0.4)
+    expect(pace).to_have_text(PACE_RANGE)
+    n68, n95 = (interval_s(t) for t in (narrow, pace.inner_text()))
+    assert n95[0] <= n68[0] and n95[1] >= n68[1]
+
+    # per-unit steps keep a pace band, from each draw's own pace over each unit
+    app.locator("label", has_text="Per-unit step averages").click()
+    expect(app.locator("[data-strip=pace] .plan-key.band")).to_be_visible()
+    point(app, "#route-profile", 0.4)
+    expect(pace).to_have_text(PACE_RANGE)
+
+    # a curve without draws: no band and no interval
+    app.locator(".plan-curve").select_option("strava")
+    expect(app.locator("[data-strip=pace] .plan-key.band")).to_have_count(0)
+    point(app, "#route-profile", 0.4)
+    expect(pace).to_have_text(re.compile(r"^\d+\.\d\d mi\nPlan \d+:\d\d /mi$"))
+    expect(elapsed).to_have_text(re.compile(r"^\d+\.\d\d mi\nPlan \d+:\d\d:\d\d$"))
+
+
+@pytest.mark.parametrize("size", [(1100, 700), (1280, 620), (1400, 900)])
+def test_session_plots_stay_legible(model, size):
+    model.set_viewport_size({"width": size[0], "height": size[1]})
+    model.get_by_role("tab", name="Sessions").click()
+    model.locator(".m-perf tbody tr", has_text="in-sample").first.click()
+    model.locator(".m-sessplots .uplot").nth(3).wait_for()  # HR, error, speeds, grade
+    model.wait_for_timeout(300)  # the charts follow their boxes on the next frame
+    overs = [model.locator(".m-sessplots .u-over").nth(i).bounding_box() for i in range(4)]
+    hr, err, speed, grade = (o["height"] for o in overs)
+    assert hr > 120 and err >= 30 and speed >= 40 and grade >= 40
+    assert len({round(o["x"]) for o in overs}) == 1 and len({round(o["width"]) for o in overs}) == 1  # one time axis
+    assert model.locator(".m-sessplots .u-legend:visible").count() == 0  # keys sit in each plot's heading
+    expect(model.locator(".m-s-hr .m-keys")).to_contain_text("Measured")
+    expect(model.locator(".m-s-hr .m-keys")).to_contain_text("Held-out (CV)")
+    expect(model.locator(".m-s-grade .m-plottitle")).to_contain_text("Grade")
+    # the details column folds away, and the plots take its width
+    model.locator(".m-sidehandle").click()
+    expect(model.locator(".m-sessside")).to_be_hidden()
+    model.wait_for_function(
+        f"document.querySelector('.m-hr .u-over').getBoundingClientRect().width > {overs[0]['width'] + 150}"
+    )
+    model.locator(".m-sidehandle").click()
+    expect(model.locator(".m-sessside")).to_be_visible()

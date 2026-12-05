@@ -21,8 +21,9 @@ thin bars under and beside the map fold the lower half and the side panel away, 
 **Profile → Settings…** holds the profile's smoothing lengths: the route elevation smoothing (planner and route
 list), the vertmaxxer search smoothing, and the running model's grade window; and the running model's speed source,
 the change in distance over ±2 s or the watch's own speed, which lags grade by a few seconds. A stored fit keeps the
-grade window and speed source it was made with (fits from before the choice existed used the watch's speed). Every chart prints the values under its cursor on a line beneath it; on the Model and Predict charts a
-drag zooms and a double-click shows everything again.
+grade window and speed source it was made with (fits from before the choice existed used the watch's speed). Every chart shows the values under its cursor in a tooltip beside it, with the
+interval where the chart draws a band; on the Model and Predict charts a drag zooms and a double-click shows
+everything again.
 
 ## Install
 

@@ -473,7 +473,7 @@ export function mount(el, ctx) {
     for (const lv of r.levels) {
       series.push({ label: `${lv} % low`, line: false }, { label: `${lv} % high`, line: false });
       data.push(c.bands[lv][0], c.bands[lv][1]);
-      bands.push({ lower: data.length - 2, upper: data.length - 1, level: lv, color: VGA.navy });
+      bands.push({ lower: data.length - 2, upper: data.length - 1, level: lv, color: VGA.navy, of: 1 });
       keys.push(key(`band stipple-${lv}`, `${lv} %`));
     }
     if (c.outer) {

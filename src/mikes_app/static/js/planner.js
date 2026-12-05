@@ -530,7 +530,7 @@ export function mount(el, ctx) {
       if (s.band) {
         series.push({ label: 'low', line: false, spanGaps: true }, { label: 'high', line: false, spanGaps: true });
         data.push(s.band.lo, s.band.hi);
-        bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy });
+        bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy, of: 1 });
       }
       const legend = [
         s.series.length > 1 ? s.series.map((ser, i) => h('span', { class: 'plan-key' }, h('i', { style: { background: i ? VGA.red : VGA.navy } }), ser.label)) : null,
@@ -538,7 +538,8 @@ export function mount(el, ctx) {
       ];
       const plot = h('div', { class: 'plan-strip-plot' });
       const strip = h('div', { class: 'strip', 'data-strip': s.key });
-      strip.append(h('div', { class: 'strip-head' }, h('span', {}, s.label), h('span', { class: 'plan-keys' }, legend, fullscreenButton(strip))), plot);
+      // the button sits by the label, where the panel's scrollbar cannot cover it
+      strip.append(h('div', { class: 'strip-head' }, h('span', {}, s.label, fullscreenButton(strip)), h('span', { class: 'plan-keys' }, legend)), plot);
       nodes.push(strip);
       charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, series, bands, x: { format: s.x_format }, y, data } });
     }

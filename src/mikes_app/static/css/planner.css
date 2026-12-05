@@ -53,8 +53,8 @@
 .plan-metric-label { color: #000; font-size: 11px; white-space: nowrap; }
 .plan-metric-value { font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plan-strips { display: flex; flex-direction: column; gap: 3px; }
-.plan-strip-plot { min-width: 0; height: 105px; }
-body.phone .plan-strip-plot { height: 87px; }
+.plan-strip-plot { min-width: 0; height: 90px; }
+body.phone .plan-strip-plot { height: 72px; }
 .plan-splits { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .plan-splits-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
 .plan-splits-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

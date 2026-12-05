@@ -31,33 +31,34 @@ export function stipple(color, level = 68) {
 /*
  * chart(el, opts) draws into el and returns {u, setData, setCursor, clearSelect, resize, destroy}.
  *
- * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true, spanGaps}]
+ * opts.series:   [{label, color, width = 1, step: false | 'after' | 'before', dash, fill, line = true, spanGaps, tip}]
  *                data[i + 1] belongs to series[i]; data[0] is x. line: false draws nothing (band edges,
- *                whisker ends).
- * opts.bands:    [{lower, upper, level: 68 | 95, color}]  data indices of the edges; filled with a stipple.
+ *                whisker ends). tip: false leaves a series out of the cursor tooltip (a reference line).
+ * opts.bands:    [{lower, upper, level: 68 | 95, color, of}]  data indices of the edges; filled with a stipple.
+ *                of: the data index of the series the band surrounds, whose cursor value then carries the interval.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
  * opts.x / y:    {label, format}; x.time for unix-second x values; y.log for a log axis; range [min, max];
- *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks.
+ *                y.invert to put small values at the top; y.ticks [[value, label], ...] for fixed ticks;
+ *                x.bare: grid and ticks without values, for a chart stacked over another with the same x.
  *                format is the server's hint for printing a value at the cursor (see fmtValue); a series may
  *                carry its own.
  * opts.height:   px; omitted means fill el's height.
  * opts.group:    charts with the same group share a cursor and selection.
- * opts.legend:   show uPlot's legend under the plot.
  * opts.onCursor(x | null, idx | null)   user moved the cursor (not called for setCursor()).
  * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a click.
  * opts.zoom:     a drag zooms x to the dragged span (with onSelect, the drag selects and zoomTo() zooms);
  *                a double-click restores the full range. Charts of one group zoom together.
  * opts.onZoom(x0, x1) | onZoom(null) the x range changed by zooming, or went back to the full range.
  *
- * Under the plot a one-line readout shows x and each series' value at the cursor.
+ * A tooltip beside the cursor shows x and each series' value there; charts of a group each show their own.
  */
 export function chart(el, opts = {}) {
-  const { series = [], bands = [], whiskers = [], x = {}, y = {}, group = null, legend = false, onCursor, onSelect } = opts;
+  const { series = [], bands = [], whiskers = [], x = {}, y = {}, group = null, onCursor, onSelect } = opts;
   const zoom = !!opts.zoom;
   el.classList.add('chart');
   const formats = { x: x.format, y: y.format };
-  const readout = h('div', { class: 'chart-readout' }, '\u00a0');
-  const readoutH = 15; // fixed in CSS, so the plot height is known before the readout is in the document
+  const tip = h('div', { class: 'chart-tip' }, '');
+  tip.hidden = true;
 
   const colors = series.map((s, i) => s.color || PALETTE[i % PALETTE.length]);
   const uSeries = [{ label: x.label || 'x' }];
@@ -78,9 +79,10 @@ export function chart(el, opts = {}) {
 
   const axis = (label, side) => ({
     label, side, font: FONT, labelFont: FONT, stroke: '#000', gap: 4, labelGap: 2, labelSize: label ? 14 : 0,
-    size: side === 3 ? 52 : x.time ? 40 : 28, // time ticks carry a second line (the year)
+    size: side === 3 ? 52 : x.bare ? 5 : x.time ? 40 : 28, // time ticks carry a second line (the year)
     grid: { stroke: VGA.gray, width: 1, dash: [1, 3] },
     ticks: { stroke: '#000', width: 1, size: 4 },
+    ...(side === 2 && x.bare ? { values: (u, splits) => splits.map(() => '') } : {}),
   });
 
   let quiet = false; // set while the cursor is moved from code, so onCursor only reports the user's moves
@@ -91,10 +93,9 @@ export function chart(el, opts = {}) {
 
   const uOpts = {
     width: el.clientWidth || 300,
-    height: opts.height || Math.max(40, (el.clientHeight || 165) - readoutH),
+    height: opts.height || Math.max(40, el.clientHeight || 150),
     pxAlign: 1,
-    // series drawn without a line get no legend swatch; their values still show
-    legend: { show: legend, markers: { stroke: (u, i) => (series[i - 1]?.line === false ? 'transparent' : colors[i - 1]) } },
+    legend: { show: false },
     padding: [8, 10, 0, 0],
     scales: {
       // whisker charts plot discrete points, which need room at both ends
@@ -123,7 +124,7 @@ export function chart(el, opts = {}) {
         drawBevel(u);
       }],
       setCursor: [(u) => {
-        showReadout(u.cursor.idx);
+        showTip(u.cursor.idx);
         if (quiet || !onCursor) return;
         const i = u.cursor.idx;
         onCursor(i == null ? null : u.data[0][i], i ?? null);
@@ -161,33 +162,52 @@ export function chart(el, opts = {}) {
     uOpts.axes[1].filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
   }
 
-  // ---- cursor readout ----
+  // ---- cursor tooltip: one line for x, then one per series, a banded series with its interval ----
   const bandEdges = new Set(bands.flatMap((b) => [b.lower, b.upper]));
-  function showReadout(i) {
+  const bandsOf = (k) => bands.filter((b) => b.of === k).sort((a, b) => a.level - b.level);
+  let pointer = false; // a mouse or pen is on this chart (not a finger, nor another chart of its group)
+  function showTip(i) {
     const xs = u?.data?.[0];
-    if (i == null || !xs || xs[i] == null) {
-      readout.textContent = '\u00a0';
+    if (i == null || !xs || xs[i] == null || u.cursor.left < 0) {
+      tip.hidden = true;
       return;
     }
-    const parts = [fmtValue(xs[i], formats.x, x.time)];
+    const lines = [fmtValue(xs[i], formats.x, x.time)];
     series.forEach((sr, k) => {
-      if (bandEdges.has(k + 1)) return;
+      if (bandEdges.has(k + 1) || sr.tip === false) return;
       const label = series.length > 1 || !y.label ? sr.label : null;
-      const v = fmtValue(u.data[k + 1]?.[i], sr.format || formats.y);
-      parts.push(label ? `${label} ${v}` : v);
+      const f = sr.format || formats.y;
+      let v = fmtValue(u.data[k + 1]?.[i], f);
+      const own = bandsOf(k + 1);
+      const ranges = own.map((b) => {
+        const lo = u.data[b.lower]?.[i], hi = u.data[b.upper]?.[i];
+        if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+        const r = `${fmtValue(Math.min(lo, hi), f, false, true)}–${fmtValue(Math.max(lo, hi), f, false, true)}`;
+        return own.length > 1 ? `${b.level} %: ${r}` : r;
+      }).filter(Boolean);
+      if (ranges.length) v += ` (${ranges.join(', ')})`;
+      lines.push(label ? `${label} ${v}` : v);
     });
-    for (const b of bands) {
-      const lo = u.data[b.lower]?.[i], hi = u.data[b.upper]?.[i];
-      if (lo == null || hi == null) continue;
-      const f = series[b.lower - 1]?.format || formats.y;
-      parts.push(`${b.level} %: ${fmtValue(Math.min(lo, hi), f, false, true)}–${fmtValue(Math.max(lo, hi), f)}`);
-    }
-    readout.textContent = parts.join('  ·  ');
-    readout.title = readout.textContent;
+    tip.textContent = lines.join('\n');
+    tip.hidden = false;
+    placeTip();
+  }
+  // Beside the cursor, flipping sides near the plot's edges; level with the pointer on the chart it is on,
+  // at the top of the others.
+  function placeTip() {
+    const W = u.over.clientWidth, H = u.over.clientHeight;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    const cx = u.cursor.left, gap = 10;
+    let left = cx + gap;
+    if (left + tw > W) left = cx - gap - tw >= 0 ? cx - gap - tw : W - cx > cx ? W - tw : 0;
+    const top = pointer ? Math.max(0, Math.min(H - th, u.cursor.top - th / 2)) : 2;
+    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   }
 
   u = new uPlot(uOpts, opts.data || [[], ...series.map(() => [])], el);
-  el.append(readout);
+  u.over.append(tip);
+  u.over.addEventListener('pointerenter', (ev) => (pointer = ev.pointerType !== 'touch'));
+  u.over.addEventListener('pointerleave', () => (pointer = false));
 
   // ---- zoom ----
   // uPlot reports a selection after the mouseup, possibly a frame later, so "this chart was pressed last" is
@@ -234,6 +254,7 @@ export function chart(el, opts = {}) {
   }
 
   // Touch scrubbing: a horizontal finger drag moves the cursor; vertical drags still scroll the page.
+  // The tooltip then sits at the top of the plot, clear of the finger.
   const scrub = (ev) => {
     const t = ev.touches[0];
     if (!t) return;
@@ -246,9 +267,8 @@ export function chart(el, opts = {}) {
   let lastW = 0;
   let lastH = 0;
   const resize = () => {
-    const legendH = legend ? u.root.querySelector('.u-legend')?.offsetHeight || 0 : 0;
     const w = el.clientWidth;
-    const hgt = opts.height || el.clientHeight - legendH - readoutH;
+    const hgt = opts.height || el.clientHeight;
     if (w > 0 && hgt > 0 && (w !== lastW || hgt !== lastH)) {
       lastW = w;
       lastH = hgt;
@@ -265,7 +285,7 @@ export function chart(el, opts = {}) {
       u.setData(data, resetScales);
       if (resetScales && zoomed) applyZoom(zoomed); // new data keeps the zoom; resetZoom() to drop it
     },
-    // The server's format hints for the readout, for charts whose data (and so units) arrive later.
+    // The server's format hints for the tooltip, for charts whose data (and so units) arrive later.
     setFormat({ x: fx, y: fy } = {}) {
       if (fx) formats.x = fx;
       if (fy) formats.y = fy;
@@ -280,7 +300,7 @@ export function chart(el, opts = {}) {
     xRange() {
       return [u.scales.x.min, u.scales.x.max];
     },
-    readout,
+    tip,
     // Move the cursor to the data point nearest x, or hide it with null.
     setCursor(xv) {
       quiet = true;
@@ -301,7 +321,6 @@ export function chart(el, opts = {}) {
       document.removeEventListener('mousedown', pressed, true);
       members?.charts.delete(self);
       if (members && !members.charts.size) GROUPS.delete(group);
-      readout.remove();
       u.destroy();
     },
   };

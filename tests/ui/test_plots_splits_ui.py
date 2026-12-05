@@ -189,3 +189,28 @@ def test_a_plot_fills_the_screen_and_returns(app, import_route):
         app.wait_for_function(
             "([s, h]) => Math.abs(document.querySelector(s).getBoundingClientRect().height - h) < 1", arg=[chart, small]
         )
+
+
+def test_a_scrolling_panel_does_not_cover_the_fill_buttons(app, import_route):
+    app.set_viewport_size({"width": 1100, "height": 620})
+    planned(app, import_route)
+    for name in ("Grade", "Effort", "Vert. speed", "GAP"):
+        show_box(app, name).click()
+    expect(app.locator("#route-strips .strip")).to_have_count(6)
+    buttons = app.locator(".view-tabs .fs-button")
+    assert buttons.count() == 7  # the profile and six strips
+    # Each button lies inside the client area of the panel that scrolls, short of the 16 px a 98.css scrollbar takes.
+    # (Headless Chromium hides scrollbars, so clientWidth alone would not show the overlap.)
+    out = buttons.evaluate_all(
+        """bs => bs.map(b => {
+          let p = b.parentElement;
+          while (p && !(/(auto|scroll)/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight)) {
+            p = p.parentElement;
+          }
+          if (!p) return 'no scrolling panel';
+          const r = b.getBoundingClientRect(), q = p.getBoundingClientRect();
+          const left = q.left + p.clientLeft, right = left + Math.min(p.clientWidth, p.offsetWidth - 16);
+          return r.left >= left && r.right <= right ? null : `${r.left}-${r.right} outside ${left}-${right}`;
+        })"""
+    )
+    assert out == [None] * 7, out

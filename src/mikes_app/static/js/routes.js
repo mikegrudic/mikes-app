@@ -20,7 +20,7 @@ export async function mount(el, ctx) {
   const metrics = h('div', { id: 'route-metrics', class: 'metrics-row' });
   const profileEl = h('div', { id: 'route-profile', class: 'profile-plot' });
   const profileStrip = h('div', { class: 'strip' });
-  profileStrip.append(h('div', { class: 'strip-head' }, h('span', {}, 'Elevation'), fullscreenButton(profileStrip) || ''), profileEl);
+  profileStrip.append(h('div', { class: 'strip-head' }, h('span', {}, 'Elevation', fullscreenButton(profileStrip))), profileEl);
   const strips = h('div', { id: 'route-strips', class: 'strips' });
   const splits = h('div', { id: 'route-splits', class: 'splits' });
 
