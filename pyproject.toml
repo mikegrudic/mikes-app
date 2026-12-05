@@ -13,7 +13,6 @@ dependencies = [
     "scipy",
     "fitparse",
     "hrmodel @ git+https://github.com/mikegrudic/hrmodel",
-    "matplotlib",
     "fastapi",
     "uvicorn",
     "python-multipart",
