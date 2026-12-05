@@ -7,7 +7,7 @@ name = "mikes-app"
 version = "0.1.0"
 description = "Heart-rate model fitting, pacing plans and max-gain route finding in one local app"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"  # the garmin extra needs 3.12
 dependencies = [
     "numpy",
     "scipy",
@@ -17,15 +17,16 @@ dependencies = [
     "uvicorn",
     "python-multipart",
     # The window. macOS: WKWebView through PyObjC, installed with it. Windows: the WebView2 runtime (part of
-    # Windows 11). Linux: pywebview[gtk] with the system's GTK and WebKit2GTK (e.g. Debian's gir1.2-webkit2-4.1),
-    # or pywebview[qt]; without either, `mikes-app serve` still works in a browser.
+    # Windows 11). Linux: the gtk extra with the system's GTK and WebKit2GTK, or the qt extra.
     "pywebview>=6.2.1",
 ]
 
 [project.optional-dependencies]
-finder = ["vertmaxxer"]
+finder = ["vertmaxxer @ git+https://github.com/mikegrudic/vertmaxxer"]  # not on PyPI
 garmin = ["garmin-connect-personal-api-python"]
 test = ["pytest", "httpx", "pytest-playwright", "garmin-fit-sdk", "pillow"]
+gtk = ["pywebview[gtk]"]  # Linux: the window through WebKitGTK
+qt = ["pywebview[qt]"]  # Linux: the window through Qt WebEngine
 
 [project.scripts]
 mikes-app = "mikes_app.cli:main"

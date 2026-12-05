@@ -565,4 +565,5 @@ def test_pacing_and_gpx_import_only_numpy():
         "print(' '.join(sorted({m.split('.')[0] for m in sys.modules} - set(sys.stdlib_module_names))))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert set(out) <= {"__main__", "numpy", "mikes_app", "_distutils_hack"}, out
+    # _distutils_hack and sitecustomize come with some Pythons' own startup (setuptools, Homebrew)
+    assert set(out) <= {"__main__", "numpy", "mikes_app", "_distutils_hack", "sitecustomize"}, out

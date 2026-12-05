@@ -1,16 +1,20 @@
-"""The desktop window's startup and shutdown, without a window: ports, the server thread, a second window on a
-running app, the job runner across a close, window geometry and the Reload item."""
+"""The desktop window's startup and shutdown, without a window: a stray PYTHONPATH, ports, the server thread, a
+second window on a running app, the job runner across a close, window geometry and the Reload item."""
 
 import http.server
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
 
+import mikes_app
 from mikes_app import cli, desktop
 from mikes_app.server.app import create_app
 from mikes_app.store.fs import read_json
@@ -41,6 +45,23 @@ def refused(port):
     except OSError:
         return True
     return False
+
+
+# ---- startup -------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.prefix == sys.base_prefix, reason="only in a virtual environment")
+def test_site_packages_on_pythonpath_do_not_shadow_the_environment(tmp_path):
+    # as a shell that exports another Python's site-packages does; its numpy would come first and fail to import
+    other = tmp_path / "lib" / "python3.9" / "site-packages"
+    (other / "numpy").mkdir(parents=True)
+    (other / "numpy" / "__init__.py").write_text("raise ImportError('the other Python numpy')")
+    src = Path(mikes_app.__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(other), str(src)])}
+    code = "import mikes_app, numpy; print(numpy.__file__)"
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert str(tmp_path) not in out.stdout
 
 
 # ---- ports ---------------------------------------------------------------------------------------------------
@@ -107,11 +128,11 @@ def test_wait_until_up_gives_up():
 
 def test_a_running_job_outlives_the_server_and_the_next_one_adopts_it(root):
     server = serving(root)
-    job = httpx.post(server.url + "api/p/me/jobs", json={"kind": "fake", "params": {"steps": 30, "interval": 0.1}})
+    job = httpx.post(server.url + "api/p/me/jobs", json={"kind": "fake", "params": {"steps": 50, "interval": 0.1}})
     jid = job.json()["id"]
     jdir = root / "profiles" / "me" / "jobs" / jid
     deadline = time.monotonic() + 20
-    while read_json(jdir / "job.json").get("status") != "running" and time.monotonic() < deadline:
+    while "os_pid" not in read_json(jdir / "job.json") and time.monotonic() < deadline:  # the worker has started
         time.sleep(0.05)
     server.stop()
     worker = read_json(jdir / "job.json")["os_pid"]

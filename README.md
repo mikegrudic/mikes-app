@@ -67,31 +67,58 @@ reads them.
 
 ## Install
 
-```
-python -m venv .venv
-.venv/bin/pip install -e ".[test]"
-.venv/bin/pip install "vertmaxxer @ git+https://github.com/mikegrudic/vertmaxxer"   # route finder
-.venv/bin/playwright install chromium                                              # only for the browser tests
-```
+The app installs with [uv](https://docs.astral.sh/uv/) (tested with 0.13.13). To get uv: `brew install uv`, or
+`curl -LsSf https://astral.sh/uv/install.sh | sh`.
 
-The HR-model engine is the separate [hrmodel](https://github.com/mikegrudic/hrmodel) package, installed as a
-dependency. To work on it or on vertmaxxer alongside the app, install your checkout over it:
+### To use it
 
 ```
-.venv/bin/pip install -e ~/code/hrmodel -e ~/code/vertmaxxer
+uv tool install "mikes-app[finder] @ git+ssh://git@github.com/mikegrudic/mikes-app"
+mikes-app
 ```
 
-The window comes from [pywebview](https://pywebview.flowrl.com/), installed as a dependency. macOS needs nothing
-more; Windows needs the WebView2 runtime (part of Windows 11); Linux needs `pip install "pywebview[gtk]"` with the
-system's GTK and WebKit2GTK (Debian: `gir1.2-webkit2-4.1`), or `pip install "pywebview[qt]"`.
+The first line installs `mikes-app` in an environment of its own and puts the command in `~/.local/bin` (if that is
+not on your `PATH`, `uv tool update-shell` adds it). The repository is private, so the `git+ssh` URL uses your GitHub
+SSH key; `git+https://github.com/mikegrudic/mikes-app` works too if git holds a GitHub credential (for example after
+`gh auth setup-git`). The HR-model engine, [hrmodel](https://github.com/mikegrudic/hrmodel), comes from GitHub as a
+dependency; the `finder` extra adds the route finder, [vertmaxxer](https://github.com/mikegrudic/vertmaxxer), also
+from GitHub; `garmin` adds Garmin sync (`mikes-app[finder,garmin]`).
 
-If your shell exports `PYTHONPATH`, run the commands below with `env -u PYTHONPATH` so the virtual environment
-is the only source of packages.
+`uv tool upgrade mikes-app` updates the app, hrmodel and vertmaxxer to their latest commits on GitHub.
+
+The window comes from [pywebview](https://pywebview.flowrl.com/). macOS needs nothing more; Windows needs the
+WebView2 runtime (part of Windows 11). On Linux, add the `gtk` extra (`mikes-app[finder,gtk]`), which needs the
+system's WebKit2GTK (Debian: `gir1.2-webkit2-4.1`) and, to build PyGObject, its GObject introspection and cairo
+development packages; or the `qt` extra, which brings Qt with it.
+
+### To work on the code
+
+```
+git clone git@github.com:mikegrudic/mikes-app && cd mikes-app
+uv sync --extra test --extra finder --extra garmin   # .venv, as pyproject.toml says
+uv run playwright install chromium                   # only for the browser tests
+uv run pytest                                        # see Test below
+uv run mikes-app                                     # the app from this checkout
+```
+
+To work on hrmodel or vertmaxxer alongside the app, install your checkouts over the GitHub versions and run with
+`--no-sync`, since a plain `uv run` or `uv sync` puts the GitHub versions back:
+
+```
+uv pip install -e ~/code/hrmodel -e ~/code/vertmaxxer
+uv run --no-sync pytest                              # likewise: uv run --no-sync mikes-app
+```
+
+pyproject.toml names no local paths, so the project still installs for anyone without those checkouts.
+
+If your shell exports `PYTHONPATH`, run `uv sync`, `uv run` and the tests with `env -u PYTHONPATH`, or the packages
+it names come ahead of the environment's own (pytest itself then fails to import). The installed `mikes-app` ignores
+other Pythons' site-packages on `PYTHONPATH` by itself.
 
 ## Run
 
 ```
-.venv/bin/mikes-app
+mikes-app
 ```
 
 This starts the server on `127.0.0.1:8765` and opens the app in its own window, which keeps its size and position
@@ -109,7 +136,7 @@ In the window:
   browser.
 - **My location** is not available: the system gives the window no location. Use **Go to…** or **Pick on map**.
 
-`.venv/bin/mikes-app serve` runs the server without a window and opens the app in your browser (`--no-browser` to
+`mikes-app serve` runs the server without a window and opens the app in your browser (`--no-browser` to
 not); `--host` and `--port` choose where it listens.
 
 Data lives in `~/mikes-app-data/` (override with `--data` or `MIKES_APP_HOME`), as plain files under
@@ -119,7 +146,7 @@ Bring in activities by any of:
 
 - **Model > Import FIT…** in the app.
 - **Garmin > Sync…** (or **Sync Garmin…** on the Model tab), which downloads new runs and virtual rides with
-  Garmin Connect's Personal API (`pip install -e ".[garmin]"`). The first time, it asks for a key, created under
+  Garmin Connect's Personal API (the `garmin` extra). The first time, it asks for a key, created under
   Garmin Connect > Settings > [Personal API token](https://connect.garmin.com/app/settings/personalApiToken); if
   this computer already has one for Garmin's own client (`GARMIN_PERSONAL_API_KEY` or
   `~/.config/garmin/connect-personal-api-key`), one click copies it. The same dialog replaces or removes the key.
@@ -133,7 +160,7 @@ Bring in activities by any of:
 - A folder of FIT files, and optionally existing grade tables:
 
   ```
-  .venv/bin/mikes-app import-legacy --runs DIR --rides DIR [--road-table FILE] [--trail-table FILE]
+  mikes-app import-legacy --runs DIR --rides DIR [--road-table FILE] [--trail-table FILE]
   ```
 
 **Places.** The Model tab names the town each activity starts in (a **Place** column in the library, shown when the
@@ -183,8 +210,8 @@ e.g. `[r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,v"]`.
 ## Test
 
 ```
-.venv/bin/pytest                             # everything that needs no private data and no internet
-.venv/bin/pytest -m "local or not local"     # also tests that read private fixtures in tests/local/, and slow ones
+uv run pytest                                # everything that needs no private data and no internet
+uv run pytest -m "local or not local"        # also tests that read private fixtures in tests/local/, and slow ones
 ```
 
 Fixtures derived from real activities live only in `tests/local/`, which git ignores.

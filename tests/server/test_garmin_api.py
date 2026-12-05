@@ -66,7 +66,7 @@ def test_no_key_starts_nothing(client, root):
 def test_no_client_library_starts_nothing(client, root, monkeypatch):
     monkeypatch.setattr(routes_activities, "client_installed", lambda: False)
     client.put("/api/p/me/garmin/key", json={"key": KEY})
-    assert "pip install" in client.get("/api/p/me/garmin").json()["unavailable"]
+    assert "the garmin extra" in client.get("/api/p/me/garmin").json()["unavailable"]
     assert client.post("/api/p/me/jobs", json={"kind": "garmin_sync"}).status_code == 409
     assert jobs(root) == []
 

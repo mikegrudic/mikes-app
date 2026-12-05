@@ -173,7 +173,7 @@ def show(url: str, root: Path, on_close=None) -> None:
     try:
         import webview
     except ImportError:
-        raise SystemExit("pywebview is missing (pip install pywebview); `mikes-app serve` opens the app in a browser")
+        raise SystemExit("pywebview is missing from this installation; `mikes-app serve` opens the app in a browser")
     mac = sys.platform == "darwin"
     if mac:
         _cocoa_app_name()

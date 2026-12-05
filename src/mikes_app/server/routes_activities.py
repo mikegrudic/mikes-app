@@ -203,7 +203,10 @@ def client_installed() -> bool:
     return importlib.util.find_spec("garmin_personal_api") is not None
 
 
-NO_CLIENT = "Garmin sync needs Garmin's client library: pip install 'mikes-app[garmin]', then restart the app."
+NO_CLIENT = (
+    "Garmin sync needs Garmin's client library: install the app again with the garmin extra, as in "
+    'uv tool install "mikes-app[finder,garmin] @ git+ssh://git@github.com/mikegrudic/mikes-app", then restart it.'
+)
 
 
 def sync_blocker(root, pid: str) -> str | None:
