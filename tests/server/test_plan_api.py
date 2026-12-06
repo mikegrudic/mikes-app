@@ -474,13 +474,19 @@ def test_plan_gpx(client):
     np.testing.assert_array_equal(track.lat, p.profile.lat)
     np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s, atol=1e-5)
     assert len(wps) == 7 and datetime.datetime.fromtimestamp(track.time[0]).year >= 2026
+    # the stored elevation, unsmoothed, so the file is smoothed once when imported
+    np.testing.assert_array_equal(track.ele, pacing.build_profile(read_gpx(ESC)[0], smoothing_m=0).elevation)
 
 
-def fit_duration(content):
+def fit_records(content):
     with warnings.catch_warnings():  # fitparse's own utcfromtimestamp deprecation, once per record
         warnings.simplefilter("ignore", DeprecationWarning)
         fit = pytest.importorskip("fitparse").FitFile(io.BytesIO(content))
-        rec = [m.get_values() for m in fit.get_messages("record")]
+        return [m.get_values() for m in fit.get_messages("record")]
+
+
+def fit_duration(content):
+    rec = fit_records(content)
     return (rec[-1]["timestamp"] - rec[0]["timestamp"]).total_seconds()
 
 
@@ -546,6 +552,12 @@ def test_searched_route_exports_as_searched(client):
     assert fit_duration(client.get(url + "/course.fit").content) == round(searched)
     t, _ = read_gpx(client.get(url + "/plan.gpx").content)
     assert t.time[-1] - t.time[0] == pytest.approx(searched, abs=1e-3)
+    # both carry the GPX's elevation, not the search's
+    raw = pacing.build_profile(track, smoothing_m=0)
+    np.testing.assert_array_equal(t.ele, raw.elevation)
+    rec = fit_records(client.get(url + "/course.fit").content)
+    at = np.interp([r["distance"] for r in rec], raw.distance, raw.elevation)
+    np.testing.assert_allclose([r["altitude"] for r in rec], at, atol=0.11)  # 0.2 m steps
 
 
 def test_route_detail_display_units_and_info(client):

@@ -16,6 +16,7 @@ from mikes_app.core.gpx import read_gpx
 from mikes_app.server.app import create_app
 from mikes_app.server.routes_activities import date_str
 from mikes_app.store import activities as A
+from mikes_app.store import routes as store
 from mikes_app.store.profiles import create_profile
 
 _spec = importlib.util.spec_from_file_location("activity_fixtures", Path(__file__).with_name("test_activities_api.py"))
@@ -100,16 +101,20 @@ def settings_fit():
     return out + struct.pack("<H", _crc(out))
 
 
-def test_course_round_trip(client):
-    """The app's own course export, imported again: the planned track, timed by the plan."""
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reversed"])
+def test_course_round_trip(client, reverse):
+    """The app's own course export, imported again: the planned track with the stored elevation, timed by the plan,
+    smoothed once into the plan's profile and gain."""
     rid = upload(client, ESC.read_bytes(), ESC.name)["id"]
-    fit = client.post(f"/api/p/me/routes/{rid}/course.fit", json={"target": {"field": "time", "text": "6:00:00"}})
-    out = upload(client, fit.content, "export.fit")
+    body = {"target": {"field": "time", "text": "6:00:00"}, "reverse": reverse}
+    out = upload(client, client.post(f"/api/p/me/routes/{rid}/course.fit", json=body).content, "export.fit")
     assert out["name"] == "Escarpment Race Route" and out["source"] == "import"  # the course's name, not the file's
 
     track, _ = stored_track(client, out["id"])
-    p = pacing.plan(read_gpx(ESC)[0], GradeCurve.load("strava"), pacing.PlanSettings(target=("time", 21600.0)))
+    settings = pacing.PlanSettings(target=("time", 21600.0), reverse=reverse)
+    p = pacing.plan(read_gpx(ESC)[0], GradeCurve.load("strava"), settings)
     prof = p.profile
+    raw = pacing.build_profile(read_gpx(ESC)[0], smoothing_m=0.0, reverse=reverse).elevation
     # each imported point within 1 m of a planned one, in order (the export drops points within a second of the last)
     near, i = [], 0
     for la, lo in zip(track.lat, track.lon, strict=True):
@@ -119,7 +124,9 @@ def test_course_round_trip(client):
         i = near[-1] + 1
     assert near[0] == 0 and near[-1] == len(prof.lat) - 1 and len(near) > 0.9 * len(prof.lat)
     assert out["distance_m"] == pytest.approx(prof.distance[-1], rel=0.005)
-    np.testing.assert_allclose(track.ele, prof.elevation[near], atol=0.5)
+    np.testing.assert_allclose(track.ele, raw[near], atol=0.5)  # as stored, not smoothed
+    np.testing.assert_allclose(store.get_track(client.root, "me", out["id"])["ele_m"], prof.elevation[near], atol=0.5)
+    assert out["gain_m"] == pytest.approx(p.gain_m, rel=0.01)
     np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s[near], atol=0.5)  # whole seconds
     assert track.time[-1] - track.time[0] == 21600
     # timed, as a GPX with times is: the default plan is the recorded time, and the plan is compared with it

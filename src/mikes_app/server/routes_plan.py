@@ -6,9 +6,9 @@ and the other two are derived from it. Technical sections are text in the displa
 travel; ``technical_unit`` and ``technical_reversed`` say what the text was written for, so a change of units or
 direction rewrites it (``settings.technical`` in the response) instead of silently moving the sections.
 
-Elevation smoothing is the profile's route setting, not a plan setting. A route a search found can be planned
-``as_searched``: on the search's own elevation with its road and trail curves, so the plan's time is the time the
-search budgeted.
+Elevation smoothing is the profile's route setting, not a plan setting; exports carry the stored elevation,
+unsmoothed. A route a search found can be planned ``as_searched``: on the search's own elevation with its road and
+trail curves, so the plan's time is the time the search budgeted.
 """
 
 import csv
@@ -156,6 +156,7 @@ class Ctx:
         self.route = route_store.get_route(root, pid, rid)
         self.smoothing_m = profile_store.get_settings(root, pid)["route_smooth_m"]
         track, waypoints = read_gpx(route_store.gpx_path(root, pid, rid))
+        self.stored = track
         self.searchable = route_store.load_searched(root, pid, rid)
         self.searched = None
         if s.as_searched:
@@ -207,6 +208,7 @@ class Ctx:
         )
         curve = (self.curves["road"], self.curves["trail"]) if self.searched else self.curve
         self.plan = pacing.plan(track, curve, self.settings, waypoints, searched=self.searched)
+        self.points = track
         self.waypoints = waypoints
 
         technical = s.technical
@@ -223,6 +225,16 @@ class Ctx:
 
     def x(self, m):
         return np.asarray(m, dtype=float) / self.unit_m
+
+    def stored_elevation(self) -> np.ndarray:
+        """The route's stored elevation, unsmoothed, at the plan's points in the planned direction. Exports write
+        it, so an exported route is smoothed once, like any other, when it is imported again. A searched route's
+        points are its GPX's, one for one."""
+        p, ele = self.points, self.stored.ele
+        if len(ele) != len(p.lat):
+            raise ValueError("This route's GPX and its searched points differ, so it cannot be exported as searched.")
+        raw = Track(lat=p.lat, lon=p.lon, ele=ele, time=p.time)
+        return pacing.build_profile(raw, smoothing_m=0.0, reverse=self.settings.reverse).elevation
 
 
 def as_table(curve: GradeCurve) -> GradeCurve:
@@ -766,9 +778,10 @@ def saved_course_file(pid: str, rid: str, request: Request):
 
 
 def _course(c: Ctx) -> Response:
+    """The route as a course in the planned direction with its stored elevation, timed by the plan."""
     prof = c.plan.profile
     name = c.route["name"]
-    data = course_fit(name, prof.lat, prof.lon, prof.elevation, prof.distance, c.plan.elapsed_s)
+    data = course_fit(name, prof.lat, prof.lon, c.stored_elevation(), prof.distance, c.plan.elapsed_s)
     return _download(data, "application/vnd.ant.fit", _filename(name, ".fit"))
 
 
@@ -790,9 +803,9 @@ def saved_plan_gpx(pid: str, rid: str, request: Request):
 
 
 def _timed_gpx(c: Ctx) -> Response:
-    """The route in the planned direction, its points timed by the plan from now."""
+    """The route in the planned direction with its stored elevation, its points timed by the plan from now."""
     prof = c.plan.profile
     name = c.route["name"]
     start = float(int(time.time()))
-    track = Track(lat=prof.lat, lon=prof.lon, ele=prof.elevation, time=start + c.plan.elapsed_s, name=name)
+    track = Track(lat=prof.lat, lon=prof.lon, ele=c.stored_elevation(), time=start + c.plan.elapsed_s, name=name)
     return _download(write_gpx(track, c.waypoints), "application/gpx+xml", _filename(name + " plan", ".gpx"))
