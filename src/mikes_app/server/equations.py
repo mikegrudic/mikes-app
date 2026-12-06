@@ -73,6 +73,23 @@ WHERE = {
 }
 
 
+# Parameters listed next to their kin rather than in the model's stored order
+NEXT_TO = {"tau_dn": "tau"}
+
+
+def display_order(names) -> list[int]:
+    """Indices into ``names`` in display order: each NEXT_TO name right after its kin, the rest as stored."""
+    names = list(names)
+    moved = {n for n in NEXT_TO if n in names and NEXT_TO[n] in names}
+    out = []
+    for j, n in enumerate(names):
+        if n in moved:
+            continue
+        out.append(j)
+        out += [names.index(m) for m in moved if NEXT_TO[m] == n]
+    return out
+
+
 def param_colors(names) -> dict:
     """{name: colour} for the baseline h and a fit's parameters: a built-in name's own colour, any other the next
     colour no other parameter of the fit has; none once the nine run out."""
@@ -207,7 +224,8 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
 
     hb = h_band if h_band is not None and np.all(np.isfinite(h_band)) else None
     rows = [row("h", fit.h_typ, bpm(fit.h_typ), f"{bpm(hb[0])} – {bpm(hb[1])}" if hb is not None else "", "bpm")]
-    for j, n in enumerate(fit.names):
+    for j in display_order(fit.names):
+        n = fit.names[j]
         unit = units_of.get(n, "") if builtin else label_unit(n)[1]
         v = float(fit.theta[j])
         if n not in held:

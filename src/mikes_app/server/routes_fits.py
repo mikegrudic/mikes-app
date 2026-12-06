@@ -14,7 +14,7 @@ from mikes_app.core import intervals as I
 from mikes_app.core.curves import GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
-from mikes_app.server.equations import equations, param_colors
+from mikes_app.server.equations import display_order, equations, param_colors
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import pace_axis, pace_from_speed
 from mikes_app.server.routes_activities import (
@@ -341,7 +341,8 @@ def summary(pid: str, fid: str, request: Request):
     h_band = _band(ens, ens.h_typ, 68) if 68 in levels and ens.h_typ is not None else None  # of the typical baseline
     colors = param_colors(fit.names)
     params = []
-    for j, name in enumerate(fit.names):
+    for j in display_order(fit.names):
+        name = fit.names[j]
         free = name in fit.free
         label, unit = label_unit(name, labels, PARAM_LABELS)
         params.append({
@@ -570,7 +571,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         params = [
             {**quantity(n, PARAM_LABELS, lambda u: 4), "color": colors.get(n),
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
-            for j, n in enumerate(names)
+            for j, n in ((j, names[j]) for j in display_order(names))
         ]  # fmt: skip
         note = ("Jackknife bands, drawn only where a window holds at least 10 effective sessions: derived quantities "
                 f"by the {DELTA_STR}; raw parameters, the draws' percentiles. ")  # fmt: skip

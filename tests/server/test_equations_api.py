@@ -115,12 +115,20 @@ def stored(root, fid):
     return Fit.load(F.fit_dir(root, "me", fid))
 
 
+def shown(names):
+    """The display order: tau_dn right after tau, the rest as stored."""
+    out = [n for n in names if n != "tau_dn"]
+    if "tau_dn" in names:
+        out.insert(out.index("tau") + 1, "tau_dn")
+    return out
+
+
 def check_list(e, fit, units, held=(), unidentified=()):
     """The parameter list against the stored fit: baseline first, then every parameter with its value, its 68 %
     interval from the ensemble (none when held), its unit and its colour."""
     ens = fit.ensemble
     lo, hi = ens.band(ens.draws, 0.68)
-    assert [p["name"] for p in e["params"]] == ["h", *fit.names]
+    assert [p["name"] for p in e["params"]] == ["h", *shown(fit.names)]
     h = e["params"][0]
     hlo, hhi = ens.band(ens.h_typ, 0.68)
     assert (h["value_str"], h["interval_str"], h["unit"]) == (f"{fit.h_typ:.1f}", f"{hlo:.1f} – {hhi:.1f}", "bpm")
@@ -128,8 +136,9 @@ def check_list(e, fit, units, held=(), unidentified=()):
     for p in e["params"]:
         assert p["color"] == COLORS[p["name"]] and p["symbol"] == TEX[p["name"]]
         assert p["tex"] == rf"\htmlData{{param={p['name']}}}{{\textcolor{{{COLORS[p['name']]}}}{{{TEX[p['name']]}}}}}"
+    by_name = {p["name"]: p for p in e["params"]}
     for j, n in enumerate(fit.names):
-        p = e["params"][j + 1]
+        p = by_name[n]
         assert p["unit"].startswith(units[n]), (n, p["unit"])
         if n in unidentified:
             assert (p["value_str"], p["interval_str"], p["held"], p["note"]) == (
@@ -193,8 +202,11 @@ def test_ride_in_each_cadence_form(client, seeded, form):
     held = {"linear": ("p_d", "c_cad2"), "quad": (), "cubic": ("p_d", "c_cad2"), "none": ("p_d", "c_cad", "c_cad2")}
     assert fit.names == RIDE and set(fit.free) == set(RIDE) - set(held[form])
     check_list(e, fit, RIDE_UNITS, held=held[form])
+    assert [p["name"] for p in e["params"]][1:4] == ["k", "tau", "tau_dn"]  # the falling one beside tau
+    table = client.get(f"/api/p/me/fits/{fits[f'ride_{form}']}").json()["params"]
+    assert [p["name"] for p in table][:3] == ["k", "tau", "tau_dn"]  # likewise in the Parameters table
     if threshold:
-        assert e["params"][4]["unit"] == f"× 100 W ({100 * fit.theta[3]:.0f} W)"
+        assert next(p for p in e["params"] if p["name"] == "p_d")["unit"] == f"× 100 W ({100 * fit.theta[3]:.0f} W)"
     assert e["notes"][0].endswith("C is 0 while coasting.") == (form != "none")
     why = {"linear": "p_d = 0 (no threshold); c_cad2 = 0 (not in the linear cadence term)",
            "cubic": "p_d = 0 (no threshold); c_cad2 = 0 (not in the cubic cadence term)",
