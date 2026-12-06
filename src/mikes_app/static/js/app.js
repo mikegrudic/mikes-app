@@ -150,7 +150,7 @@ async function main() {
       items: [
         { label: 'Documentation', onClick: () => openLink(DOCS_URL) },
         { separator: true },
-        { label: 'About Mike’s App…', onClick: () => about(meta) },
+        { label: 'About Mike’s App…', onClick: () => about(ctx) },
       ],
     },
   ]);
@@ -243,13 +243,133 @@ function openLink(href) {
   a.remove();
 }
 
-function about(meta) {
-  messageBox(h('div', {},
-    h('p', {}, h('b', {}, "Mike's App"), ` version ${meta.version}`),
-    h('p', {}, 'Heart-rate models, pacing plans and max-gain route finding.'),
-    h('p', {}, 'Maps: MapLibre GL JS. Charts: uPlot. Look: 98.css. Basemaps from the USGS, OpenTopoMap and ' +
-      'OpenStreetMap; hillshade from Mapzen Terrain Tiles. Attributions are shown on the map.')),
-  { title: "About Mike's App" });
+const KIND = { uv_tool: 'Installed with uv tool', editable: 'Development checkout', other: 'Installed another way' };
+const short = (sha) => (sha ? sha.slice(0, 7) : '');
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const named = (v) => (v.commit ? `commit ${short(v.commit)}` : `version ${v.version}`);
+
+// Help > About: the version and how it is installed; a check of GitHub for newer commits (only when asked), the
+// update of a uv tool install as a job, and a restart onto the update.
+async function about(ctx) {
+  const info = await ctx.api.get('/about');
+  const date = h('span', { class: 'about-date' }, info.date ? `, ${day(info.date)}` : '');
+  const out = h('div', { class: 'about-out' });
+  const err = h('div', { class: 'error-text' });
+  const checkBtn = h('button', { type: 'button' }, 'Check for updates');
+  const updateBtn = h('button', { type: 'button', hidden: !info.can_update }, 'Update');
+  const restartBtn = h('button', { type: 'button', hidden: true }, 'Restart now');
+  const offerRestart = (text) => {
+    clear(out, h('p', {}, info.can_restart ? text : `${text} Restart the app to use it.`));
+    restartBtn.hidden = !info.can_restart;
+  };
+  let stopFollowing = null;
+
+  checkBtn.onclick = async () => {
+    checkBtn.disabled = true;
+    err.textContent = '';
+    clear(out, h('p', {}, 'Checking GitHub…'));
+    try {
+      showCheck(await ctx.api.post('/updates/check', {}, { quiet: true }));
+    } catch (e) {
+      clear(out);
+      err.textContent = e.message;
+    } finally {
+      checkBtn.disabled = false;
+    }
+  };
+  function showCheck(r) {
+    if (r.date && !info.date) date.textContent = `, ${day(r.date)}`;
+    const note = r.note ? h('p', { class: 'muted' }, r.note) : null;
+    if (r.up_to_date) return clear(out, h('p', {}, 'Up to date with GitHub.'), note);
+    if (r.behind_by == null) {
+      return clear(out, h('p', {}, `GitHub’s main is at ${short(r.head)}; this copy is at ${short(r.commit)}.`), note);
+    }
+    const more = r.behind_by - r.commits.length;
+    clear(out,
+      h('p', {}, `${r.behind_by} new commit${r.behind_by === 1 ? '' : 's'} on GitHub:`),
+      h('ul', { class: 'about-commits' }, r.commits.map((c) =>
+        h('li', {}, h('code', {}, short(c.sha)), ' ', c.subject, ' ', h('span', { class: 'muted' }, day(c.date))))),
+      more > 0 ? h('p', { class: 'muted' }, `and ${more} older`) : null,
+      note);
+  }
+
+  updateBtn.onclick = async () => {
+    err.textContent = '';
+    let job;
+    try {
+      job = await ctx.api.post(ctx.p('/update'), {}, { quiet: true });
+    } catch (e) {
+      err.textContent = e.message;
+      return;
+    }
+    updateBtn.disabled = checkBtn.disabled = true;
+    ctx.jobs.refresh();
+    clear(out, h('p', {}, 'Updating with uv tool upgrade…'));
+    stopFollowing = ctx.jobs.follow(job.id, {
+      onDone: async (j) => {
+        updateBtn.disabled = checkBtn.disabled = false;
+        if (j.status !== 'done') {
+          clear(out);
+          err.textContent = `The update ${j.status}${j.error ? `: ${j.error}` : ''}. uv’s output is in the job’s log.txt.`;
+          return;
+        }
+        const r = await ctx.jobs.result(j.id);
+        if (r.updated) offerRestart(`Updated to ${named(r.after)}.`);
+        else clear(out, h('p', {}, `Already up to date (${named(r.after)}).`));
+      },
+    });
+  };
+
+  restartBtn.onclick = async () => {
+    err.textContent = '';
+    let r;
+    try {
+      r = await ctx.api.post('/restart', {}, { quiet: true });
+    } catch (e) {
+      err.textContent = e.message;
+      return;
+    }
+    d.close(null);
+    restarting(ctx, r.instance);
+  };
+
+  const d = dialog({
+    title: "About Mike's App",
+    width: 440,
+    body: [
+      h('p', {}, h('b', {}, "Mike's App"), ` version ${info.version ?? 'unknown'}`),
+      h('p', { class: 'about-commit' }, info.commit ? ['Commit ', h('code', {}, short(info.commit)), date] : 'Commit unknown'),
+      h('p', { class: 'about-kind' }, KIND[info.kind] || KIND.other, info.source ? h('span', { class: 'muted' }, ` (${info.source})`) : null),
+      h('p', {}, 'Heart-rate models, pacing plans and max-gain route finding.'),
+      h('p', {}, 'Maps: MapLibre GL JS. Charts: uPlot. Look: 98.css. Basemaps from the USGS, OpenTopoMap and ' +
+        'OpenStreetMap; hillshade from Mapzen Terrain Tiles. Attributions are shown on the map.'),
+      h('fieldset', { class: 'about-updates' }, h('legend', {}, 'Updates'),
+        info.howto ? h('p', {}, info.howto) : null,
+        h('div', { class: 'button-row' }, checkBtn, updateBtn, restartBtn),
+        out, err),
+    ],
+  });
+  if (info.pending) offerRestart(`Installed since the app started: ${named(info.pending)}.`);
+  d.result.then(() => stopFollowing?.());
+}
+
+// After a restart was accepted: wait for a new server to answer, then load the app from it. The desktop window
+// closes before this matters; a browser tab waits here.
+async function restarting(ctx, old) {
+  ctx.status('Restarting…');
+  const note = h('p', {}, 'Restarting Mike’s App…');
+  dialog({ title: 'Restarting', body: note, buttons: [] });
+  const t0 = Date.now();
+  while (Date.now() - t0 < 90000) {
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      const m = await ctx.api.get('/meta', { quiet: true });
+      if (m.instance !== old) return location.reload();
+    } catch {
+      /* not back yet */
+    }
+  }
+  note.textContent = 'The app has not come back. Its output is in restart.log in the data folder.';
 }
 
 // Status-bar job display and the helpers panels use to run jobs. Polls the active-job list: every second while

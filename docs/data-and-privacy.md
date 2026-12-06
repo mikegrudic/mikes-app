@@ -11,6 +11,9 @@ variable. In it:
 `window.json`
 : The desktop window's size and position.
 
+`restart.log`
+: The app's output since its last restart from **Help > About Mike's App…**.
+
 `models/`
 : Model files of your own (see [Writing your own model](models.md#writing-your-own-model)).
 
@@ -94,3 +97,8 @@ send nothing.
 
 `uv tool install` and `uv tool upgrade` fetch the app, hrmodel and vertmaxxer from GitHub and their other
 packages from the Python Package Index.
+
+**Check for updates**, in **Help > About Mike's App…**, contacts `api.github.com` when you click it, and at no
+other time. It sends the commit you have, with the app's name and version as its User-Agent, and gets back the
+commits since. If GitHub's API fails, `git ls-remote` asks `github.com` for the latest commit instead. **Update**
+runs `uv tool upgrade mikes-app`.

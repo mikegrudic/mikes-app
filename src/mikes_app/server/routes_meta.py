@@ -87,6 +87,7 @@ def meta(request: Request):
         "version": version("mikes-app"),
         "local_mode": request.app.state.local_mode,
         "data": str(request.app.state.root),  # lets a second window tell whether this server has its data
+        "instance": request.app.state.instance,
         "profiles": [profile_out(p) for p in profiles],
     }
 

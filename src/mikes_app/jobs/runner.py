@@ -231,6 +231,18 @@ class Runner:
         jobs = [self._job(f.parent) for f in sorted(jobs_dir(self.root, pid).glob("*/job.json"), reverse=True)]
         return [j for j in jobs if j["status"] in ACTIVE] if active else jobs
 
+    def active_everywhere(self) -> list[dict]:
+        """Queued and running jobs of every profile, each with its ``profile``."""
+        out = []
+        for f in sorted(self.root.glob("profiles/*/jobs/*/job.json")):
+            try:
+                job = read_json(f)
+            except (NotFound, ValueError):
+                continue
+            if job.get("status") in ACTIVE:
+                out.append({**self._job(f.parent), "profile": f.parents[2].name})
+        return out
+
     def events(self, pid: str, jid: str, after: int = 0) -> tuple[list[dict], int, str]:
         """Events with ``i >= after``, the ``after`` to pass next time, and the job status."""
         d = self._dir(pid, jid)

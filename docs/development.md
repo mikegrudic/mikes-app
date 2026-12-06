@@ -44,6 +44,10 @@ such private data and skip without it. Two tests marked `network` query Nominati
 `tests/tools/make_pacing_goldens.py` and `make_model_goldens.py` regenerate regression fixtures from the scripts
 this app replaced.
 
+The tests of **Help > About** point the app at stand-ins through the environment, so nothing reaches GitHub or
+the real installation: `MIKES_APP_DIST_INFO` (the installation to describe), `MIKES_APP_UPDATES_URL` (GitHub's
+API), `MIKES_APP_UPDATES_GIT` (the repository for `git ls-remote`) and `MIKES_APP_UV` (uv).
+
 ## Screenshots
 
 The images in `docs/images/` come from `tools/screenshots.py`. It starts the app on a temporary data folder with

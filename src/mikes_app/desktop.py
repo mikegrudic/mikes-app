@@ -167,9 +167,19 @@ def menus(window, url: str) -> list:
     return [Menu("View", [MenuAction("Reload", lambda: reload(window, url))])]
 
 
+_close = None  # set by show(): closes its window
+
+
+def close_window() -> None:
+    """Close the window as the user would, keeping its size and position; run() then stops the server."""
+    if _close:
+        _close()
+
+
 def show(url: str, root: Path, on_close=None) -> None:
     """Open the window on ``url`` and return once it is closed. ``on_close`` runs as it closes, so that it also
     runs when the app is quit from the menu (macOS ends the process right after)."""
+    global _close
     try:
         import webview
     except ImportError:
@@ -203,6 +213,12 @@ def show(url: str, root: Path, on_close=None) -> None:
             on_close()
 
     window.events.closing += closing
+
+    def close():  # destroy() skips the closing event
+        keep_geometry()
+        window.destroy()
+
+    _close = close
     if mac:
         _cocoa_own_store()
         _cocoa_downloads()
@@ -225,9 +241,14 @@ def run(root: Path, port: int) -> None:
         show(url, root)
         return
 
+    from mikes_app.restart import Relaunch, app_argv
     from mikes_app.server.app import create_app
 
-    server = ServerThread(create_app(root), listen(HOST, port))
+    app = create_app(root)
+    server = ServerThread(app, listen(HOST, port))
+    # a restart comes back on this port, where the web view keeps the page's preferences
+    app.state.relaunch = Relaunch(app_argv("--port", str(server.port), "--data", str(root)), HOST, server.port,
+                                  quit=close_window)  # fmt: skip
     print(f"data: {root}", flush=True)
     if server.port != port:
         print(f"port {port} is busy, so the window uses {server.port}; the preferences the window keeps for port "

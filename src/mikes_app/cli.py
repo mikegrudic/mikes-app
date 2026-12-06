@@ -28,12 +28,18 @@ def window(args) -> None:
 def serve(args) -> None:
     import uvicorn
 
+    from mikes_app.restart import Relaunch, app_argv
     from mikes_app.server.app import create_app
 
     root = _root(args.data)
     print(f"data: {root}", flush=True)
-    config = uvicorn.Config(create_app(root), host=args.host, port=args.port, workers=1, log_level="info")
+    app = create_app(root)
+    config = uvicorn.Config(
+        app, host=args.host, port=args.port, workers=1, log_level="info", timeout_graceful_shutdown=3
+    )
     server = uvicorn.Server(config)
+    argv = app_argv("serve", "--host", args.host, "--port", str(args.port), "--data", str(root), "--no-browser")
+    app.state.relaunch = Relaunch(argv, args.host, args.port, quit=lambda: setattr(server, "should_exit", True))
     if not args.no_browser:
         url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.port}/"
 

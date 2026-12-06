@@ -1,5 +1,6 @@
 """FastAPI app factory. The server validates and serializes; numerics live in ``core`` and long work in jobs."""
 
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from mikes_app import updates
 from mikes_app.jobs.runner import Runner
 from mikes_app.server import (
     routes_activities,
@@ -24,6 +26,7 @@ from mikes_app.server import (
     routes_predict,
     routes_routes,
     routes_share,
+    routes_update,
     routes_workouts,
 )
 from mikes_app.server.jsonutil import NumpyJSONResponse
@@ -58,6 +61,9 @@ def create_app(data_root=None) -> FastAPI:
     app.state.root = root
     app.state.runner = runner
     app.state.local_mode = True  # the server runs on its user's own machine
+    app.state.instance = uuid.uuid4().hex  # tells a restarted server from this one
+    app.state.install = updates.install_info()  # what this server runs, whatever an update installs later
+    app.state.relaunch = None  # a restart.Relaunch when the command line started the server
 
     @app.exception_handler(StarletteHTTPException)
     def http_error(request, exc):
@@ -95,6 +101,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_geocode,
         routes_places,
         routes_share,
+        routes_update,
     ):
         app.include_router(module.router)
 

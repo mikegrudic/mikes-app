@@ -105,6 +105,12 @@ a.button:active { box-shadow: var(--sunken); }
 input.wide, .field-row-stacked input[type=text] { width: 100%; }
 .error-text { color: #800000; min-height: 13px; white-space: pre-wrap; }
 .muted { color: var(--shadow); }
+/* Help > About */
+.about-updates { margin-top: 8px; }
+.about-updates .button-row { margin-bottom: 6px; }
+.about-commits { max-height: 160px; overflow: auto; margin: 0 0 6px; padding: 0; list-style: none; }
+.about-commits li { margin-bottom: 2px; }
+.about-commits .muted { margin-left: 6px; }
 
 /* ---- shared panes ---- */
 .button-row { display: flex; flex-wrap: wrap; gap: 4px; flex: none; }

@@ -100,7 +100,7 @@ def parse_coordinates(text: str) -> tuple[float, float] | None:
     return a, b
 
 
-def _ssl_context():
+def ssl_context():
     # python.org builds for macOS come without a CA store; certifi's, when installed, fills the gap
     try:
         import certifi
@@ -111,7 +111,7 @@ def _ssl_context():
 
 def _get(url: str):
     req = Request(url, headers={"User-Agent": f"mikes-app/{version('mikes-app')}"})
-    with urlopen(req, timeout=TIMEOUT_S, context=_ssl_context()) as r:
+    with urlopen(req, timeout=TIMEOUT_S, context=ssl_context()) as r:
         return json.load(r)
 
 

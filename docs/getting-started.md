@@ -36,6 +36,14 @@ To update the app, hrmodel and vertmaxxer:
 uv tool upgrade mikes-app
 ```
 
+Or from the app: **Help > About Mike's App…** shows the version and commit you have and how the app is installed.
+**Check for updates** lists the commits on GitHub since yours. **Update** runs `uv tool upgrade mikes-app` as a
+job, shown in the status bar; then **Restart now** closes the window and opens it again on the same port, so the
+interface keeps its preferences, or, in a browser, reloads the page once the server is back. Neither starts while
+a job is queued or running in any profile. After a restart the app runs on detached from the terminal that
+started it, with its output in `restart.log` in the data folder. A development checkout is not updated from the
+app; the dialog says how.
+
 ### macOS and Linux
 
 macOS needs nothing more. The window is drawn by the system's web view through
