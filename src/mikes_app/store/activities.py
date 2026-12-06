@@ -406,11 +406,13 @@ def fingerprint(root: Path, pid: str, aid: str) -> list:
 # Samples no person can produce are left out like flagged stretches. They are found on the session as loaded (a
 # run's grade and speed depend on the grade window and speed source), never stored, and listed as "automatic".
 
-DETECTOR_VERSION = 1  # bump when a rule changes, so caches of detected stretches are rebuilt
+DETECTOR_VERSION = 2  # bump when a rule changes, so caches of detected stretches are rebuilt
 HR_MIN_BPM = 30.0  # nobody running or riding is below this; lower readings are a strap losing contact
 HR_MAX_BPM = 250.0  # above the highest heart rates measured in people (about 220-230 bpm)
 MAX_RUN_SPEED = 12.5  # m/s: faster than the fastest human sprint (about 12.4 m/s): a GPS or distance jump
 MAX_GRADE_PCT = 100.0  # steeper than 45 degrees is climbing, not running: altitude changing with no distance
+# Vertical speed v * grade, m/s: the vertical-kilometre record climbs at about 0.6 m/s; faster means an altitude jump.
+MAX_CLIMB, MAX_DESCENT = 1.0, 2.0
 AUTO_MARGIN_S = 5.0  # neighbours go too: speed is a +-2 s difference, so a glitch spreads into the next records
 
 
@@ -427,10 +429,13 @@ def detect(s: S.Session) -> list[dict]:
         v, g = np.asarray(s.channels["v"], float), np.asarray(s.channels["g"], float)
         found += [(t[i], "speed", v[i], v[i]) for i in np.flatnonzero(v > MAX_RUN_SPEED)]
         found += [(t[i], "grade", g[i], abs(g[i])) for i in np.flatnonzero(np.abs(g) > MAX_GRADE_PCT)]
+        vz = v * g / 100
+        found += [(t[i], "vertical", vz[i], abs(vz[i])) for i in np.flatnonzero((vz > MAX_CLIMB) | (vz < -MAX_DESCENT))]
     if not found:
         return []
     span = float(t[-1]) if len(t) else 0.0
-    text = {"hr": "heart rate {:.0f} bpm", "speed": "speed {:.1f} m/s", "grade": "grade {:+.0f} %"}
+    text = {"hr": "heart rate {:.0f} bpm", "speed": "speed {:.1f} m/s", "grade": "grade {:+.0f} %",
+            "vertical": "vertical speed {:+.1f} m/s"}  # fmt: skip
     out, worst = [], []
     for ti, rule, value, badness in sorted(found):
         a, b = round(max(0.0, ti - AUTO_MARGIN_S), 1), round(min(span, ti + AUTO_MARGIN_S), 1)
@@ -441,7 +446,7 @@ def detect(s: S.Session) -> list[dict]:
         if rule not in worst[-1] or badness > worst[-1][rule][1]:
             worst[-1][rule] = (value, badness)
     for r, w in zip(out, worst, strict=True):
-        r["reason"] = "; ".join(text[k].format(w[k][0]).replace("-", "−") for k in ("hr", "speed", "grade") if k in w)
+        r["reason"] = "; ".join(text[k].format(w[k][0]).replace("-", "−") for k in text if k in w)
     return out
 
 

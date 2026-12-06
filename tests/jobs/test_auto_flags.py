@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from hrmodel.sessions import make_session
 
@@ -36,21 +37,29 @@ def test_each_rule_fires_on_its_sample_and_margin():
     hr, v, g = np.full(900, 140.0), np.full(900, 3.0), np.zeros(900)
     hr[100], hr[200], v[300], g[400] = 12.0, 252.0, 20.0, -150.0
     hr[500], hr[507] = 260.0, 255.0  # two close together: one stretch
+    g[600], g[700] = 40.0, -80.0  # at 3 m/s: climbing at 1.2 m/s, descending at 2.4 m/s
     out = A.detect(make_session(t, hr, {"v": v, "g": g}))
     assert [(r["from"], r["to"], r["reason"]) for r in out] == [
         (95.0, 105.0, "heart rate 12 bpm"),
         (195.0, 205.0, "heart rate 252 bpm"),
         (295.0, 305.0, "speed 20.0 m/s"),
-        (395.0, 405.0, "grade −150 %"),
+        (395.0, 405.0, "grade −150 %; vertical speed −4.5 m/s"),
         (495.0, 512.0, "heart rate 260 bpm"),
+        (595.0, 605.0, "vertical speed +1.2 m/s"),
+        (695.0, 705.0, "vertical speed −2.4 m/s"),
     ]
     assert all(r["auto"] for r in out)
     # at the bounds nothing fires: a sprint, a wall of a hill, a low or high but human heart rate
     hr[:], v[:], g[:] = 140.0, 3.0, 0.0
     hr[10], hr[20], v[30], g[40], g[50] = A.HR_MIN_BPM, A.HR_MAX_BPM, A.MAX_RUN_SPEED, A.MAX_GRADE_PCT, -99.0
+    v[40], v[50] = 0.9, 2.0  # vertically 0.9 m/s up and 1.98 m/s down
+    g[60], v[60] = 25.0, 4.0  # climbing at MAX_CLIMB
     assert A.detect(make_session(t, hr, {"v": v, "g": g})) == []
     # a 20 s hill sprint: fast, steep, the heart rate lagging low
-    v[600:620], g[600:620], hr[600:620] = 9.5, 35.0, 95.0
+    v[600:620], g[600:620], hr[600:620] = 7.0, 13.0, 95.0
+    # a steep hike and a fast steep descent: 0.24 m/s up, 0.9 m/s down
+    v[700:800], g[700:800] = 0.6, 40.0
+    v[800:880], g[800:880] = 3.0, -30.0
     assert A.detect(make_session(t, hr, {"v": v, "g": g})) == []
     # rides have no speed or grade; the stretch stops at the ends of the session
     w = np.full(900, 200.0)
@@ -181,3 +190,20 @@ def test_best_efforts_cut_at_the_detected_stretch(tmp_path):
             a, b = line.env.start[j], line.env.start[j] + SE.E.DURATIONS[j]
             assert all(b <= r["from"] or a >= r["to"] for r in auto)
     assert np.nanmax(line.env.best) < 10.0  # nothing near the planted 40 m/s
+
+
+def test_a_steep_hike_and_a_fast_steep_descent_as_recorded_are_not_flagged(tmp_path):
+    """+40 % at 0.6 m/s (0.24 m/s vertically) and -30 % at 3 m/s (0.9 m/s), with their grade and speed computed
+    from the recording as for any run."""
+    create_profile(tmp_path, "Me", pid="me")
+    t = np.arange(0.0, 2400.0)
+    v = np.where((t >= 600) & (t < 1500), 0.6, 3.0)
+    slope = np.where((t >= 600) & (t < 1500), 0.40, np.where((t >= 1700) & (t < 2000), -0.30, 0.0))
+    alt = 300.0 + np.cumsum(slope * v)
+    raw = fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0, speed=v, altitude=alt)
+    (row,) = A.add_files(tmp_path, "me", [("9500_ACTIVITY.fit", raw)])["added"]
+    s = A.load_session(tmp_path, "me", row["id"])
+    vz = s.channels["v"] * s.channels["g"] / 100
+    hike, down = (s.t > 700) & (s.t < 1400), (s.t > 1750) & (s.t < 1950)
+    assert np.median(vz[hike]) == pytest.approx(0.24, abs=0.01) and np.median(vz[down]) == pytest.approx(-0.9, abs=0.01)
+    assert A.detect(s) == []

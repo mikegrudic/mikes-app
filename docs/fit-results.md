@@ -103,8 +103,10 @@ after each. A fit records the stretches it left out, so one of its sessions whos
 marked **flags differ** until you refit.
 
 Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
-outside 30 to 250 bpm, and on a run a speed over 12.5 m/s or a grade steeper than 100 %. They are hatched in
-maroon and listed as automatic, with the value that gave them away; they cannot be removed.
+outside 30 to 250 bpm, and on a run a speed over 12.5 m/s, a grade steeper than 100 %, or a vertical speed (speed
+times grade) over 1 m/s climbing or 2 m/s descending, which an altitude jump gives and no runner does (the vertical
+kilometre record climbs at about 0.6 m/s). They are hatched in maroon and listed as automatic, with the value that
+gave them away; they cannot be removed.
 
 ## Trends
 
@@ -159,8 +161,8 @@ The best sustained effort against duration, up to the longest you recorded: for 
 grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws; for rides from
 1 s, the power curve. The
 grade factor is the fit's at every grade, extrapolated past the grades its data cover as in the published
-adjustment, and it grows fast there: a false steep grade from an altitude glitch can set a short record, to be
-flagged.
+adjustment, and it grows fast there: a false steep grade from an altitude glitch too small for the automatic
+vertical-speed check can set a short record, to be flagged.
 
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.

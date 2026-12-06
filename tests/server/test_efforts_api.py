@@ -676,3 +676,47 @@ def test_capability_is_for_the_main_range_only(root, client):
     assert out["capability"]["y"] == alone["capability"]["y"]  # the comparison range does not enter it
     t = [c["title"] for c in out["table"]["columns"]]
     assert t[-4:] == ["Estimate", "Estimate, 68 %", f"Time, From {days[4]}", f"Pace, From {days[4]}"]
+
+
+# --- altitude spikes ----------------------------------------------------------------------------------------------
+
+
+def altitude_spike_run(root, height, aid="9600", day=16):
+    """A flat run at 3 m/s whose altitude jumps by ``height`` m for 6 s (18 m of running) at 600 s."""
+    t = np.arange(0.0, 1200.0)
+    alt = np.where((t >= 600) & (t < 606), 300.0 + height, 300.0)
+    raw = fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0 + timedelta(days=day), speed=np.full(len(t), 3.0),
+                          altitude=alt)  # fmt: skip
+    (row,) = A.add_files(root, "me", [(f"{aid}_ACTIVITY.fit", raw)])["added"]
+    return row["id"]
+
+
+def records(root, fid):
+    _, (line,), _ = SE.best_efforts(root, "me", fid, [(None, None)], capability=True)
+    at = {d: int(np.searchsorted(E.DURATIONS, d)) for d in (5, 60)}
+    return {d: (line.env.best[j], line.rows[line.env.which[j]]["id"]) for d, j in at.items()}, line.cap
+
+
+@pytest.mark.parametrize("height", [15.0, 22.0])
+def test_an_altitude_spike_sets_no_minute_record_and_leaves_the_capability_estimate(root, height):
+    """The spike's false grades (about ±58 % and ±85 % at 3 m/s) are flagged by their vertical speed, so the run
+    sets no 1 min record and the capability estimate does not move."""
+    _, fid = model_ui.seed(root)
+    before, cap = records(root, fid)
+    aid = altitude_spike_run(root, height)
+    assert any("vertical speed" in r["reason"] for r in A.detect(A.load_session(root, "me", aid)))
+    after, cap2 = records(root, fid)
+    assert after[60] == before[60]
+    assert np.array_equal(cap2.v, cap.v)
+
+
+SHORT_SPIKE = pytest.mark.xfail(strict=True, reason="its descending side, -1.7 m/s vertically, is under MAX_DESCENT")
+
+
+@pytest.mark.parametrize("height", [pytest.param(15.0, marks=SHORT_SPIKE), 22.0])
+def test_an_altitude_spike_sets_no_five_second_record(root, height):
+    _, fid = model_ui.seed(root)
+    before, _ = records(root, fid)
+    altitude_spike_run(root, height)
+    after, _ = records(root, fid)
+    assert after[5] == before[5]

@@ -489,7 +489,8 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     )
     rules = ("Windows never span a pause, a recording gap or a stretch flagged as bad data or found automatically "
              f"(heart rate outside {A.HR_MIN_BPM:.0f}–{A.HR_MAX_BPM:.0f} bpm"
-             + (f", speed over {A.MAX_RUN_SPEED:g} m/s or grade steeper than {A.MAX_GRADE_PCT:.0f} %" if run else "")
+             + (f", speed over {A.MAX_RUN_SPEED:g} m/s, grade steeper than {A.MAX_GRADE_PCT:.0f} % or climbing faster "
+                f"than {A.MAX_CLIMB:g} m/s or descending faster than {A.MAX_DESCENT:g} m/s vertically" if run else "")
              + f", with {A.AUTO_MARGIN_S:.0f} s either side); excluded activities are left out. ")  # fmt: skip
     if run:
         note = ("Grade-adjusted pace: speed × the fit's grade factor f(grade), past the grades its data cover too, "
