@@ -347,12 +347,12 @@ export class RouteMap {
   locate() {
     // The desktop window (pywebview) never answers a location request: the system gives it no location.
     if ('pywebview' in window) {
-      return Promise.reject(new Error('The desktop window cannot get this device\'s location. Use Go to… with a ' +
-        'place name or coordinates, or open the app in a phone\'s browser.'));
+      return Promise.reject(new Error('The desktop window cannot get this device\'s location. My location needs a ' +
+        'browser on a device that can find its location; here, use Go to… with a place name or coordinates.'));
     }
     if (!window.isSecureContext) {
-      return Promise.reject(new Error('This browser only shares your location with pages opened over HTTPS or ' +
-        'from localhost. Open the app through its HTTPS address to use My location.'));
+      return Promise.reject(new Error('This browser does not share its location with the app at this address. My ' +
+        'location works in a browser on the computer running the app, at localhost.'));
     }
     if (!navigator.geolocation) return Promise.reject(new Error('This browser has no location service.'));
     return new Promise((resolve, reject) => {

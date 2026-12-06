@@ -96,8 +96,7 @@ export async function mount(el, ctx) {
     h('div', { class: 'button-row' },
       button('Pick on map', pickStart),
       button('My location', locate, { class: 'finder-locate-small', title: 'Start where this device is' }),
-      button('Add start', () => { st.starts.push(''); current = st.starts.length - 1; keep(); renderStarts(); }, { title: 'Several starts: the search uses the best' })),
-    window.isSecureContext ? null : h('p', { class: 'finder-note' }, 'My location needs HTTPS: open the app at its https:// address, or on this computer at localhost.'));
+      button('Add start', () => { st.starts.push(''); current = st.starts.length - 1; keep(); renderStarts(); }, { title: 'Several starts: the search uses the best' })));
 
   // ---- budget ----
   const paceKey = () => (st.budget === 'time_gap' ? 'gap' : 'pace');

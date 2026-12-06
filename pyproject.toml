@@ -16,8 +16,8 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "python-multipart",
-    # The window. macOS: WKWebView through PyObjC, installed with it. Windows: the WebView2 runtime (part of
-    # Windows 11). Linux: the gtk extra with the system's GTK and WebKit2GTK, or the qt extra.
+    # The window. macOS: WKWebView through PyObjC, installed with it. Linux: the gtk extra with the system's GTK
+    # and WebKit2GTK, or the qt extra. Native Windows is not supported: run the app under WSL, in a browser.
     "pywebview>=6.2.1",
 ]
 
