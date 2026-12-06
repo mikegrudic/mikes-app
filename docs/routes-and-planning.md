@@ -1,22 +1,23 @@
 # Routes and Planning
 
 The map and the selected route's elevation profile fill the centre, with **Plots** and **Splits** tabs under
-them. On the right are the route list and three side tabs: [Pacing Plan](pacing-plan.md),
-[Vertmaxxer](vertmaxxer.md) and **Info**.
+them. On the right are the route list and three side tabs: [Pacing Plan](pacing-plan.md), which paces the
+route; [Vertmaxxer](vertmaxxer.md), which searches for the route with the most or the least climbing; and
+**Info**.
 
 ```{image} images/window.png
 :alt: Routes and Planning with the Pacing Plan of the Escarpment race route
 ```
 
 The thin bar under the map folds the plots and splits away, leaving the map; the thin bar beside the side panel
-folds the side panel away. Each remembers its state. On a phone (a window narrower than 760 pixels, or a touch
-screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** and **Splits** are tabs under it.
+folds the side panel away. Each remembers its state. On a phone (a window 760 pixels wide or narrower, or a
+touch screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** and **Splits** are tabs
+under it.
 
 ## Map
 
 **Layers ▾**
-: The basemap, **USGS Topo** (the United States only), **OpenTopoMap** or **OpenStreetMap**, and **Hillshade**
-  over it.
+: The basemap, **USGS Topo (US only)**, **OpenTopoMap** or **OpenStreetMap**, and **Hillshade** over it.
 
 **+** and **−**
 : Zoom in and out.
@@ -25,10 +26,10 @@ screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** a
 : Zoom to the selected route.
 
 **Go to…**
-: Coordinates or a place name. Coordinates are read in the usual forms (decimal degrees, degrees and minutes,
-  with hemisphere letters or signs) and nothing is sent anywhere; a place name is searched with OpenStreetMap
-  Nominatim, and when several places match you choose one. The place is marked until the next search or a click
-  on the mark.
+: Coordinates or a place name. Coordinates are read by the app and sent nowhere: decimal degrees
+  (`42.31273, -74.18982`), or degrees and minutes (and seconds) with their marks (`42° 18.764' N, 74° 11.389' W`),
+  with signs or hemisphere letters. Anything else is searched as a place name with OpenStreetMap Nominatim; when
+  several places match you choose one. The place is marked until the next search or a click on the mark.
 
 **My location**
 : Centres the map on where this device is. Only in a browser, on a device that can find its location; not in
@@ -37,16 +38,16 @@ screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** a
 The route is drawn in magenta, or coloured by grade or planned pace (**Colour route** in the Pacing Plan), with
 its start, its finish and its waypoints. Moving the pointer along the route moves the cursor on the profile and
 on every plot, and the other way round. A right-click (a long press on a touch screen) opens a menu with
-**Start a search here** and **End the search here** for [Vertmaxxer](vertmaxxer.md), and **Copy** the point's
-latitude and longitude.
+**Start a search here** and **End the search here** for Vertmaxxer, and **Copy** for the point's latitude and
+longitude.
 
 The map reopens where it was, per profile.
 
 ## Route list
 
-The list shows each route's name, distance, gain and source (**Src**): **GPX** for an imported file, **Vmx** for
-a route Vertmaxxer found, and **Act** for an activity sent from Data and Modeling. The gain follows the route
-elevation smoothing in [Settings](settings.md).
+The list shows each route's name, distance, gain and source (**Src**), newest first: **GPX** for an imported
+file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data and Modeling. The gain
+follows the route elevation smoothing in [Settings](settings.md).
 
 **Import…**
 : A GPX file, with an optional name (otherwise the file's own). **File > Import GPX…** does the same.
@@ -59,10 +60,10 @@ elevation smoothing in [Settings](settings.md).
 
 **Export ▾**
 : **GPX** (the route as stored), **GPX with plan times** (the route as planned, its points timed by the
-  pacing plan) or **Course (.fit) for the watch**, whose timestamps carry the plan, so the watch's virtual partner
-  follows it. The same items are under **File** as **Export route: …**.
+  pacing plan) or **Course (.fit) for the watch**, whose timestamps carry the plan, so the watch's virtual
+  partner follows it. The same items are under **File** as **Export route: …**.
 
-The arrow keys move through the list while it has the keyboard focus.
+The up and down arrow keys move through the list while it has the keyboard focus.
 
 ## Elevation profile and plots
 
@@ -72,9 +73,9 @@ and **Heart rate**, and **Actual (GPX times)** for a route recorded with times. 
 [Pacing Plan](pacing-plan.md#plots).
 
 Every chart shows the values under the cursor in a tooltip, with the interval where it draws a band. A drag
-across the profile or a strip selects a stretch: the map highlights it and the Pacing Plan shows its numbers,
-with **Zoom to selection**. A click clears the selection, and a double-click on a chart shows the whole route
-again. The **□** button by a plot's title fills the screen with it; Esc returns.
+across the profile or a strip selects a stretch, which the map highlights and the Pacing Plan describes (see
+[Selection](pacing-plan.md#selection)); a double-click on a chart clears it and shows the whole route again. The
+**□** button by a plot's title fills the screen with it; Esc returns.
 
 Pace axes put the faster pace at the top. A planned pace is drawn however slow it is; a recorded pace breaks
 where the runner stopped, at a pause in the recording or a speed under 0.2 m/s (134 min/mi, 83 min/km). A pace

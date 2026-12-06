@@ -16,22 +16,21 @@ uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mi
 mikes-app
 ```
 
-`uv tool install` puts the app in an environment of its own and the `mikes-app` command in `~/.local/bin`; if
-that folder is not on your `PATH`, `uv tool update-shell` adds it.
-
-If you use GitHub over SSH, the address `git+ssh://git@github.com/mikegrudic/mikes-app` works as well.
+`uv tool install` puts the `mikes-app` command in `~/.local/bin`; if that folder is not on your `PATH`,
+`uv tool update-shell` adds it. Over SSH, the address `git+ssh://git@github.com/mikegrudic/mikes-app` works as
+well.
 
 The heart-rate engine, [hrmodel](https://github.com/mikegrudic/hrmodel), comes from GitHub with the app. The
 extras add the rest:
 
 `finder`
 : The route finder, [vertmaxxer](https://github.com/mikegrudic/vertmaxxer), also from GitHub. Without it the
-  Vertmaxxer panel says it is unavailable.
+  Vertmaxxer side tab still shows, but a search fails with `No module named 'vertmaxxer'`.
 
 `garmin`
-: Garmin sync, through Garmin Connect's Personal API.
+: Garmin sync, through Garmin Connect's Personal API. Without it **Garmin > Sync…** says how to add it.
 
-To update the app, hrmodel and vertmaxxer to their latest versions on GitHub:
+To update the app, hrmodel and vertmaxxer:
 
 ```
 uv tool upgrade mikes-app
@@ -49,9 +48,9 @@ browser.
 
 ### Windows
 
-The app runs on Windows under WSL 2, in the browser: start it with `mikes-app serve` and open
-<http://localhost:8765> in a Windows browser. Inside WSL you also need to install uv and git; then the install
-command above works as on Linux. The desktop window is not used under WSL.
+The app runs on Windows under WSL 2, in the browser. Install uv and git inside WSL; the install command above
+then works as on Linux. Start the app with `mikes-app serve` and open <http://localhost:8765> in a Windows
+browser. The desktop window is not used under WSL.
 
 ## Run
 
@@ -60,24 +59,23 @@ mikes-app
 ```
 
 This starts the app's server on `127.0.0.1:8765` and opens the app in its own window, which keeps its size and
-position from one run to the next. Closing the window, or quitting, stops the server. Jobs already running, such
-as a fit or a route search, carry on in their own processes, and the next start picks them up.
+position between runs. Closing the window, or quitting, stops the server; jobs already running, such as a fit or
+a route search, carry on, and the next start picks them up.
 
-If port 8765 is busy, the window uses a free port. The window keeps the interface's preferences (map view and
-layers, typed workouts, panel layout) per port, so on another port they start empty; `--port` chooses the port.
-Running `mikes-app` again while the app is open opens a second window on the same server.
+Running `mikes-app` again while the app is open opens a second window on the same server. If something else
+holds port 8765, the window uses a free port, where the interface's preferences (map view and layers, typed
+workouts, panel layout) start empty, since they are kept per port. `--port` chooses the port.
 
 In the window:
 
-- **View > Reload** (Cmd+R on macOS) loads the pages afresh, for example after an update. A change to the
-  Python code needs a restart instead.
+- **View > Reload** (Cmd+R on macOS), in the window's menu bar rather than the app's own **View** menu, loads the
+  pages afresh, for example after an update. A change to the Python code needs a restart instead.
 - Saving a file (GPX, course, CSV) asks where, with the system's Save dialog.
 - Links to other sites, and **Help > Documentation**, open in your browser.
-- **My location** is not available, because the system gives the window no location. Use **Go to…** or **Pick
-  on map** instead.
+- **My location** is not available: the system gives the window no location. Use **Go to…** or **Pick on map**.
 
-`mikes-app serve` opens the app in your browser instead of its own window. **My location** works only in a
-browser, on a device that can find its location. See [Command line](command-line.md) for the options.
+`mikes-app serve` opens the app in your browser instead, where **My location** works on a device that can find
+its location. See [Command line](command-line.md) for the options.
 
 ## First steps
 
@@ -85,7 +83,7 @@ browser, on a device that can find its location. See [Command line](command-line
 2. **A route**: **File > Import GPX…**, or **Import…** under the route list on Routes and Planning. The
    [Pacing Plan](pacing-plan.md) paces it at once, with a default target time.
 3. **Activities**: on Data and Modeling, **Import FIT…** brings in FIT files, and **Garmin > Sync…** downloads
-   new runs and rides from Garmin Connect. See [Data and Modeling](data-and-modeling.md).
+   new runs and virtual rides from Garmin Connect. See [Data and Modeling](data-and-modeling.md).
 4. **A fit**: choose the sport and a window of dates, then press **Fit**. The [results](fit-results.md) open
    beside the form.
 5. **A forecast**: on [Predict](predict.md), type a workout and press **Predict**.

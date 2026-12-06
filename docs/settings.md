@@ -10,10 +10,10 @@ default; **Defaults** restores them all.
 | Route elevation smoothing | 30 m | Smooths a route's elevation for the planner (profile, grade, splits) and the gain in the route list. Also the **Smoothing** slider in the Pacing Plan. |
 | Vertmaxxer search smoothing | 50 m | Smooths elevation inside a route search; **Sicko** overrides it with none. Also in Vertmaxxer's **Advanced…** dialog. |
 | Model grade window | 20 m | Half-width of the window that turns recorded altitude into grade for the running model. |
-| Running speed source | Distance | Where the running model takes speed from: the change in distance over ±2 s, or the watch's own speed, which lags grade by a few seconds. |
+| Running speed source | Distance | Where the running model takes speed from: **Distance**, the change in distance over ±2 s, or **Watch**, the watch's own speed, which lags grade by a few seconds. |
 
-Lengths are in metres, from 0 to 5000 (the grade window from 1 to 1000). A stored fit keeps the grade window
-and speed source it was made with; fits made before the choice existed used the watch's speed. A fit made with
+The two smoothings take 0 to 5000 m, the grade window 1 to 1000 m. A stored fit keeps the grade window and
+speed source it was made with; fits made before the choice existed used the watch's speed. A fit made with
 other values than the profile's current ones is marked in the **Result** list, with the details in its tooltip,
 and refitting brings it in line.
 

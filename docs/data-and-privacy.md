@@ -44,8 +44,10 @@ on screen, along with what any web request carries (your IP address, and the web
 
 ### Go to
 
-A place name typed in **Go to…** is sent to OpenStreetMap Nominatim's search (`nominatim.openstreetmap.org`).
-Coordinates typed there are read by the app itself and sent nowhere.
+Text typed in **Go to…** that the app reads as coordinates is sent nowhere; anything else goes, as typed, to
+OpenStreetMap Nominatim's search (`nominatim.openstreetmap.org`). Degrees and minutes without the minute mark
+(`42 18.764 N, 74 11.389 W`) are not read as coordinates: write `42° 18.764' N, 74° 11.389' W`, or decimal
+degrees.
 
 ### Place names
 
@@ -58,10 +60,8 @@ What is sent
   profile detail. Indoor and virtual activities have no start position and send nothing.
 
 When
-: After you agree once: the first time a Garmin sync or FIT import brings activities with a GPS start, its
-  message asks, with **Look up** and **Not now**; **Garmin > Look up places…** asks too, the first time. From then
-  on the starts of new activities are looked up after each sync or import. Requests go one per second at most,
-  together with **Go to** searches. Listing activities never sends anything.
+: Once you agree, every start not yet named, then the starts of new activities after each sync or import.
+  Requests go one per second at most, together with **Go to** searches. Listing activities never sends anything.
 
 Kept
 : In `places.json`, one entry per rounded start with its short label, full name and the date looked up, so no
@@ -82,11 +82,13 @@ you chose and downloads the FIT files of those not yet in the library. Nothing i
 
 ### Route searches
 
-A Vertmaxxer search, or **Add summit side trips…**, downloads the OpenStreetMap trails and roads around its starts
-and end from the Overpass API (`overpass-api.de`, with `overpass.openstreetmap.fr` as a fallback), and the
-elevation of that area from the USGS 3DEP elevation service in the United States or the AWS terrain tiles
-elsewhere (the **Elevation** advanced option chooses). The requests name the area's bounding box; vertmaxxer keeps
-what it downloads in its cache, so a second search nearby may send nothing.
+A Vertmaxxer search, or **Add summit side trips…**, downloads the area's OpenStreetMap trails and roads (and, for
+side trips, named summits) from the Overpass API (`overpass-api.de`, with `overpass.openstreetmap.fr` as a
+fallback), and its elevation from the USGS 3DEP elevation service (`elevation.nationalmap.gov`) in the United
+States or the AWS terrain tiles elsewhere (the **Elevation** advanced option chooses). The map requests name
+points with a radius around each: the starts and end, or for side trips points along the route. The elevation
+requests name the tiles that cover the area. Vertmaxxer caches what it downloads, so a second search nearby may
+send nothing.
 
 ### Installing and updating
 

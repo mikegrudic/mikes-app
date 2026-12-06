@@ -30,7 +30,8 @@ Runs the server without a window and opens the app in your browser, once the ser
 : The address to listen on, `127.0.0.1` (this computer only) by default.
 
 `--port`
-: The port, 8765 by default. Unlike the window, `serve` does not move to a free port.
+: The port, 8765 by default. Unlike the window, `serve` does not move to a free port: on a busy one it stops
+  with an error.
 
 `--data`
 : As for `mikes-app`.

@@ -15,26 +15,20 @@ factor of flat running, f(grade). An even-effort plan spends time on each stretc
 it is slower on climbs and on steep descents and faster on gentle descents. The route's length weighted by the
 factor is its **flat-equivalent distance**, and the time over it is the **grade-adjusted pace (GAP)**.
 
-Technical sections raise the effort on stretches you name. **Fatigue** slows the GAP steadily through the run
-while the total time stays the target. The **up/down bias** shifts time between climbs and descents without
-changing the grade adjustment, so the GAP figures stay unbiased and the bias shows as slower or faster GAP on the
-climbs than on the descents.
-
 ## Target
 
 **Total time**, **Average GAP**, **Average pace**
-: Type any one; the other two follow from the plan. The one you typed is the target and shows in bold. When the
-  grade adjustment has uncertainty, the other two show an interval under them.
+: Type any one, the time as h:mm:ss or a pace as m:ss; the other two follow from the plan. The one you typed is
+  the target and shows in bold. When the grade adjustment has uncertainty, the other two show an interval.
 
 **Default**
 : Back to the default target: the time a recording took, for a route recorded with times; otherwise twice the
-  world-record pace over the route's flat-equivalent distance.
+  world-record time for the route's flat-equivalent distance.
 
 ## Effort
 
 **Fatigue** (% / h)
-: How much the GAP slows per hour, from 0 to 50 %. The plan starts faster and ends slower than the average, with
-  the same total.
+: How much the GAP slows per hour. The plan starts faster and ends slower, with the same total time.
 
 **Split** (%)
 : The final GAP over the initial GAP, less one: 5 means the end is 5 % slower than the start. Overrides fatigue
@@ -42,7 +36,8 @@ climbs than on the descents.
 
 **Up/down bias**
 : From −0.05 to +0.05, added to the grade factor per % of grade when the time is shared out. A positive bias runs
-  the climbs easier and the descents harder; a negative one the reverse.
+  the climbs easier and the descents harder; a negative one the reverse. GAP figures are still measured with the
+  unbiased grade adjustment, so the bias shows as a slower or faster GAP on the climbs than on the descents.
 
 ## Grade adjustment
 
@@ -64,15 +59,16 @@ parameter draws it carries.
   intervals are the spread of those plans. They cover the grade model's uncertainty only, not how you feel on the
   day. 95 % needs at least 200 draws.
 
-Under the controls, a note says how much of the route lies at grades outside the adjustment's support (there it
-follows Strava's adjustment, scaled to meet it) and how the intervals were made.
+A note under the controls gives the share of the route at grades outside the adjustment's support. There an
+imported or fitted adjustment follows Strava's, scaled to meet it; Strava's and Garmin's go on in a straight
+line, and Minetti's polynomial is extrapolated.
 
 ### Routes from a search
 
-For a route [Vertmaxxer](vertmaxxer.md) found, an **Elevation and grade adjustments** box offers **Plan as
-searched**: the search's own elevation and its road and trail grade adjustments, and the GAP or pace of its time
-budget, so the plan starts where the search's scoring left off. **Plan ordinarily** returns to this route's
-smoothed elevation and one grade adjustment.
+A route [Vertmaxxer](vertmaxxer.md) found is first planned as searched: on the search's own elevation, with its
+road and trail grade adjustments, and for a time budget with the budget's GAP or pace as the target, so the
+plan's time is the time the search budgeted. In the **Elevation and grade adjustments** box, **Plan ordinarily**
+changes to the route's smoothed elevation and one grade adjustment, and **Plan as searched** changes back.
 
 ## Course
 
@@ -84,9 +80,8 @@ smoothed elevation and one grade adjustment.
 : Plan the route in the other direction.
 
 **Technical sections**
-: One per line, `start-end percent`, in miles or kilometres along the route as shown: `3.2-4.5 20` makes that
-  stretch cost 20 % more effort. A negative percent makes a stretch easier. With a stretch selected on the
-  profile, **Add as technical section** writes the line for you.
+: Stretches that cost more effort. One per line, `start-end percent`, in miles or kilometres along the route as
+  shown: `3.2-4.5 20` makes that stretch cost 20 % more. A negative percent makes a stretch easier.
 
 ## Splits and display
 
@@ -98,7 +93,7 @@ smoothed elevation and one grade adjustment.
 : Imperial or metric for this plan, whatever the profile's units.
 
 **Per-unit step averages**
-: Draws the strips as averages over each mile or kilometre instead of point by point.
+: Draws the Effort, Pace, Vert. speed and GAP strips as averages over each mile or kilometre.
 
 **Colour route**
 : Colours the route on the map by **Grade** or **Planned pace**, with a legend.
@@ -107,9 +102,6 @@ smoothed elevation and one grade adjustment.
 : The plan for the watch, its timestamps following the plan, or as a GPX file with timed points.
 
 ## The numbers
-
-Distance
-: The route's length.
 
 Flat-equivalent
 : The distance weighted by the grade adjustment and technical sections; the bias does not change it.
@@ -120,23 +112,23 @@ Total gain
 Grade range
 : The steepest descent and climb.
 
-Time, Average pace, Average speed
-: Of the whole plan.
-
 Average GAP
 : The time over the flat-equivalent distance.
 
 Initial GAP, Final GAP
 : Where the fatigue trend starts and ends. Without fatigue both are the average GAP.
 
-With **Actual (GPX times)**, the recorded time, pace and GAP are added beside the plan's. With intervals, each
-number that depends on the grade adjustment shows its range.
+Distance, Time, Average pace and Average speed are the whole plan's. With **Actual (GPX times)**, **Recorded
+time** and **Recorded GAP** are added. With intervals, each number that depends on the grade adjustment shows its
+range.
 
 ## Selection
 
 A drag across the profile or a strip selects a stretch. The **Selection** box gives its length, gain and loss,
-average and steepest grades, flat-equivalent distance, planned time, arrival time and average pace and GAP, with
-**Zoom to selection** and **Add as technical section**.
+average and steepest grades, flat-equivalent distance, planned time, arrival time and average pace and GAP.
+**Zoom to selection** shows only that stretch on the profile and the strips, and **Add as technical section**
+writes its line, asking for the extra effort. A double-click on a chart clears the selection and shows the whole
+route again.
 
 ## Plots
 
@@ -149,11 +141,12 @@ Effort
 : The effort per metre as a multiple of flat running: the grade factor with technical sections.
 
 Pace, Elapsed, Vert. speed, GAP
-: The plan along the route, with bands when the grade adjustment has uncertainty.
+: The plan along the route. Pace and Elapsed carry a band when the grade adjustment has uncertainty.
 
 Heart rate
 : The [Predict](predict.md) tab's forecast for this plan, with its defaults: the current run fit and the trend
   baseline for today. Off until ticked, and computed only while shown.
 
-**Actual (GPX times)**, offered for a route recorded with times, draws the recorded pace and time over the plan's
-and adds the recorded times and GAP to the splits.
+Actual (GPX times)
+: For a route recorded with times: draws the recording over the plan in the Pace, Elapsed, Vert. speed and GAP
+  strips, and adds its split times and GAP to the splits.

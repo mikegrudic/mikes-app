@@ -1,8 +1,8 @@
 # Fit results
 
-The views beside the fit form show the fit chosen under **Result**. The charts in them show the values under the
-cursor in a tooltip, with the interval where a band is drawn; a drag across a chart zooms to that stretch, and a
-double-click shows everything again.
+The views beside the fit form show the fit chosen under **Result**. Their charts show the values under the
+cursor in a tooltip, with the interval where a band is drawn. A drag across a chart zooms to that stretch (in
+Sessions, a menu offers it), and a double-click shows everything again.
 
 ## Parameters
 
@@ -51,12 +51,14 @@ The table lists every session of the fit's sport with its errors under the fit: 
 minus measured), **Held-out** (the cross-validated error, for sessions in the fit), the session's **Baseline**,
 the number of stretches flagged as **Bad**, and **Sample**: **in-sample** (in the fit, with its own fitted
 baseline) or **out-of-sample** (not in the fit: only its baseline was fitted, with the fit's parameters held).
-A click on a heading sorts by it; a click on a row plots the session.
+Every session is scored after its first 2 minutes. A click on a heading sorts by it; a click on a row plots the
+session.
 
 The plots, one above the other on one time axis:
 
 Heart rate
-: Measured, the model, the held-out model (refitted without this session), and the model without its slow stage.
+: Measured, the model, the held-out model (its parameters refitted without this session's cross-validation
+  fold), and the model without its slow stage.
 
 Error
 : Model minus measured, and held-out minus measured.
@@ -79,8 +81,8 @@ data…** with an optional reason (a strap dropout, a GPS spike). Flagged stretc
 under **Flagged as bad data**, and kept with the activity; **Remove** uses a stretch again.
 
 Every fit made afterwards leaves flagged stretches out, restarting the modeled heart rate at the measured value
-after each. A fit records the stretches it left out, so a session whose flags have changed since is marked
-**flags differ** until you refit.
+after each. A fit records the stretches it left out, so one of its sessions whose flags have changed since is
+marked **flags differ** until you refit.
 
 Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
 outside 30 to 250 bpm, and on a run a speed over 12.5 m/s or a grade steeper than 100 %. They are hatched in
@@ -98,7 +100,7 @@ them, and **All** or a double-click shows everything.
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
   ticked (drawn in the parameter's colour). The band list chooses 68 %, 95 % or both. Bands come from the
-  jackknife and are drawn only where a window holds enough sessions.
+  jackknife and are drawn only where a window holds at least 10 effective sessions.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
@@ -113,11 +115,10 @@ bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover;
 each grade.
 
 **Publish…**
-: Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface,
-  optionally making it the current one for that surface. The [Pacing Plan](pacing-plan.md) and
-  [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Past the grades the fit covers,
-  a published factor follows Strava's adjustment, scaled to meet it. Each published copy is listed with **Set
-  current road** and **Set current trail**.
+: Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or
+  none, optionally making it the current one for that surface. The [Pacing Plan](pacing-plan.md) and
+  [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Each published copy is listed
+  with **Set current road** and **Set current trail**.
 
 ## Best efforts
 
@@ -125,9 +126,9 @@ each grade.
 :alt: Best efforts: the best grade-adjusted pace by duration, and the race-distance table
 ```
 
-The best sustained effort against duration, from 5 s to hours: for runs, the best grade-adjusted pace under the
-selected fit's grade factor, with bands from its parameter draws; for rides, the power curve, with a
-constant-work reference curve, and a second chart of work against duration.
+The best sustained effort against duration, up to the longest you recorded: for runs from 5 s, the best
+grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws; for rides from
+1 s, the power curve, with a constant-work reference curve, and a second chart of work against duration.
 
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.
@@ -156,11 +157,12 @@ table, and ▼ folds it.
 
 ## Calibration
 
-**Baseline trend: one-step-ahead forecasts**
+**Baseline trend: one-step-ahead forecasts of each session**
 : Each session's baseline forecast from the sessions before it: the spread of the z-scores (1 when the bands
   are right), the share inside the 68 % band, and the trend's timescale, with the z-scores plotted against date.
 
-**Recorded forecast errors of new sessions**
-: Each run or ride imported or synced while a fit of its sport was current gets a forecast before any fit uses
-  it: its baseline beside the forecast one, the z-score, and the heart-rate error with the forecast baseline and
-  with its own. These are true out-of-sample checks of the model.
+**Recorded forecast errors of new sessions (out-of-sample)**
+: A run or ride that arrives after the current fit of its sport (see
+  [Bringing in activities](data-and-modeling.md#bringing-in-activities)) gets a forecast before any fit uses it:
+  its baseline beside the forecast one, the z-score, and the heart-rate error with the forecast baseline and with
+  its own. These are true out-of-sample checks of the model.

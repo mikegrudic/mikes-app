@@ -11,8 +11,8 @@ The left column holds the fit form, the result picker and your activity library;
 ## Bringing in activities
 
 **Import FIT…**
-: FIT files, or zips of them as Garmin Connect exports them. Files already in the library are skipped, and so
-  are files that cannot be read; the message after the import lists them with the reason.
+: FIT files, or zips of them as Garmin Connect exports them. Files already in the library, duplicates and files
+  that cannot be read are skipped; the message after the import lists them with the reason.
 
 **Sync Garmin…** (also **Garmin > Sync…**)
 : Downloads new runs and virtual rides with Garmin Connect's Personal API (the `garmin` extra). The first time,
@@ -22,31 +22,35 @@ The left column holds the fit form, the result picker and your activity library;
   this computer's key** copies it. The same dialog replaces the stored key or removes it. The key is kept in the
   profile's `secrets/` folder and never sent back to the page.
 
-  **How far back**: **New since my latest activity** (the default, with a week of overlap; with an empty
-  library, a year of runs and every ride), **Since a date**, or **Everything**. Going far back downloads each
-  missing activity at about a second apiece; **Stop** keeps what has arrived, and syncing again with the same
-  choice carries on.
+  **How far back**: **New since my latest activity** (the default: from a week before the newest activity of
+  each sport; with none, a year of runs and every ride), **Since a date**, or **Everything**. Going far back
+  downloads each missing activity at about a second apiece; **Stop** keeps what has arrived, and syncing again
+  with the same choice carries on.
 
 `mikes-app import-legacy`
 : Copies a folder of FIT files, and optionally grade tables, into a profile. See [Command line](command-line.md).
 
-When new sessions arrive while a fit of their sport is current, each gets its forecast error under that fit
-(shown in [Calibration](fit-results.md#calibration)), and the message offers to refit the current fit's newest
-window with them: a warm start, with bands from the jackknife. Sessions older than the current fit's newest get
-no forecast and prompt no refit. After the first sync into an empty library, or one that brings more than 10
-activities from the last 90 days, the summary suggests fitting the model, with a button that opens this tab.
+A new session later than every session of the current fit of its sport, and of a surface and heart-rate source
+that fit admits, gets its forecast error under that fit (shown in [Calibration](fit-results.md#calibration)); the
+message then offers to refit the fit's newest window with it, as a warm start with bands from the jackknife.
+Older sessions get no forecast and prompt no refit. After the first sync into an empty library, or one that
+brings more than 10 activities from the last 90 days, the summary suggests fitting the model, with a button that
+opens this tab.
 
 ## Places
 
-The library names the town each activity starts in (a **Place** column, shown when the window is at least 1440
-pixels wide and otherwise in the Date tooltip; the Sessions table; a session's Activity box), with the full
-address in the tooltip. A FIT file holds positions, not names, so the app asks OpenStreetMap Nominatim, but only
-after you agree. [Data and privacy](data-and-privacy.md#place-names) says exactly what is sent and when.
+The library names the town each activity starts in: in a **Place** column (shown when the window is at least
+1440 pixels wide, otherwise in the Date tooltip), in the Sessions table and in a session's Activity box, with
+the full address in the tooltip. A FIT file holds positions, not names, so the app asks OpenStreetMap Nominatim,
+but only after you agree. [Data and privacy](data-and-privacy.md#place-names) says exactly what is sent and
+when.
 
 The first time a sync or an import brings activities with a GPS start, its message asks, with **Look up** and
-**Not now**. Closing the message without either leaves the question for a later sync or import. **Garmin > Look
-up places…** asks too, the first time, and then looks up every start not yet named. After you agree, new
-activities are looked up after each sync or import; untick **Garmin > Look up places after imports** to stop that.
+**Not now**. Closing the message without either leaves the question for the first sync or import after the app
+is reopened or reloaded.
+**Garmin > Look up places…** asks too, until you agree, and then looks up every start not yet named. Once you
+agree, new activities are looked up after each sync or import; untick **Garmin > Look up places after imports**
+to stop that.
 
 ## Library
 
@@ -73,8 +77,10 @@ hatched square
 : Stretches of it are flagged as bad data (see [Sessions](fit-results.md#sessions)).
 
 **!**
-: **×** for an activity you excluded, **!** for one the selection rules leave out (no heart rate, no altitude,
-  no power, shorter than 15 minutes); the tooltip says why.
+: **×** for an activity you excluded, **!** for one the selection rules leave out; the tooltip says why.
+
+The selection rules: a run needs heart rate, altitude, at least 15 minutes and the fit's surface; a ride needs
+heart rate, power and at least 15 minutes; an excluded activity is never used.
 
 A click on an activity opens it in [Sessions](fit-results.md#sessions). The tick box in the first column picks
 activities for a fit by hand: the foot of the table says **Fit uses the N ticked** or **Fit uses the selection
@@ -89,9 +95,6 @@ rules**. **Clear ticks** clears them.
 **To routes**
 : Sends the activity's GPS track, with its recorded times, to the route list on Routes and Planning, where the
   Pacing Plan can compare a plan with it (**Actual (GPX times)**).
-
-The selection rules: a run needs heart rate, altitude, at least 15 minutes and the fit's surface; a ride needs
-heart rate, power and at least 15 minutes; an excluded activity is never used.
 
 ## Fitting
 
@@ -110,7 +113,8 @@ heart rate, power and at least 15 minutes; an excluded activity is never used.
 **Window**
 : Which sessions count, and how much. **Boxcar**: every session in the last N days counts fully (91 days for
   runs, 120 for rides when empty). **Exponential**: a session's weight falls off with its age as
-  exp(−age / τ), with τ of N days. **Every session**: all eligible sessions, equally.
+  exp(−age / τ), with τ of N days, and sessions older than 5 τ are left out. **Every session**: all eligible
+  sessions, equally.
 
 **From**
 : For a fit, no session before this date is used. For a rolling fit, the first window's end (blank: one window
@@ -139,22 +143,22 @@ heart rate, power and at least 15 minutes; an excluded activity is never used.
   use are strap runs. Ticked activities are fitted whatever their source.
 
 **Fit**
-: Fits the window ending at **Through**, as a job shown in the status bar and under the form. After the fit
-  come its checks: cross-validation, the comparison with fixed grade adjustments (runs) and the bootstrap.
-  **Stop** in the status bar during the checks skips the rest and stores the fit (a stopped bootstrap keeps its
-  replicates once it has 10, otherwise the bands come from the jackknife); during the fit itself, it stores
-  nothing.
+: Fits the window ending at **Through**, as a job shown in the status bar and under the form. A fit needs at
+  least two sessions. After the fit come its checks: cross-validation (with three sessions or more), the
+  comparison with fixed grade adjustments (runs) and the bootstrap. **Stop** in the status bar during the checks
+  skips the rest and stores the fit (a stopped bootstrap keeps its replicates once it has 10, otherwise the
+  bands come from the jackknife); during the fit itself, it stores nothing.
 
 **Rolling fit** every N days
-: The same fit on a series of window ends, N days apart, from **From** to **Through**, for
-  [Trends](fit-results.md#trends). The newest window gets everything a fit gets (cross-validation, the comparison
-  with fixed grade adjustments, the bootstrap), as a fit through that day with no From date. Windows already
-  computed are reused, so a repeat recomputes only what changed. Needs a boxcar or exponential window.
+: The same fit on a series of window ends, N days apart (7 by default), from **From** to **Through**, for
+  [Trends](fit-results.md#trends). The newest window gets a fit's checks, as a fit through that day with no From
+  date. Windows already computed are reused, so a repeat recomputes only what changed. Needs a boxcar or
+  exponential window.
 
 ## Results
 
 **Result** lists the stored fits, newest first, each with its number of sessions, held-out error and date; ★
-marks the current fit of its sport; a sport's first fit becomes current by itself. The current fit is the one
+marks the current fit of its sport. A sport's first fit becomes current by itself. The current fit is the one
 Predict and the Pacing Plan's heart-rate strip use by default, and the one new sessions are forecast with.
 
 **Set as current**, **Rename…** (an empty name gives back the automatic one) and **Delete** act on the selected

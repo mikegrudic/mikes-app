@@ -1,13 +1,13 @@
 # Mike's App
 
 Mike's App fits a personal heart-rate model to your runs and rides, paces routes, predicts heart rate for a
-workout or a route, and finds the route with the most climbing. It runs on your own machine: a local Python
-server does the work, and the interface opens in a window of its own.
+workout or a route, and finds the route with the most or the least climbing. It runs on your own machine: a
+local Python server does the work, and the interface opens in a window of its own.
 
 ![Mike's App: the Pacing Plan of a route](docs/images/window.png)
 
-**Full documentation: <https://mikes-app.readthedocs.io/>**, also under **Help > Documentation** in the app
-(sources in [docs/](docs/)).
+**Full documentation: <https://mikes-app.readthedocs.io/>** (sources in [docs/](docs/)), also under
+**Help > Documentation** in the app.
 
 ## Features
 
@@ -15,9 +15,9 @@ server does the work, and the interface opens in a window of its own.
 
 - **Pacing Plan**: even-effort splits for a route from a target time, pace or grade-adjusted pace (GAP), with
   fatigue, technical sections and a choice of grade adjustment; intervals when the adjustment has uncertainty.
-- **Vertmaxxer**: searches OpenStreetMap trails and roads for the route with the most climbing within a distance,
-  time or climb target, drawn live on the map.
-- **Route list and export**: import GPX; export it, timed by the plan, or as a course for the watch.
+- **Vertmaxxer**: searches OpenStreetMap trails and roads for the route with the most or the least climbing
+  within a distance or time, or the shortest route that climbs a target, drawn live on the map.
+- **Route list**: import GPX; export a route as it is, timed by the plan, or as a course for the watch.
 
 ![Pacing Plan: the plan's numbers, elevation, pace, GAP and forecast heart rate](docs/images/pacing-plan.png)
 
@@ -25,9 +25,9 @@ server does the work, and the interface opens in a window of its own.
 
 ### Data and Modeling
 
-- **Fitting**: import FIT files or sync from Garmin Connect, then fit the model to a window of sessions, or to a
-  series of rolling windows.
-- **Equations**: the fitted model's equations, each parameter with its value and interval.
+- **Fitting**: import FIT files or sync from Garmin Connect, then fit the model to a window of sessions or to
+  rolling windows.
+- **Parameters**: the fitted model's equations, each parameter with its value and interval.
 - **Sessions**: any session's measured and modeled heart rate; drag across it to flag bad data.
 - **Trends**: baselines and parameters over time, with bands.
 - **Grade adjustment**: your fitted grade factor beside Strava's, Garmin's and Minetti's, published for planning.
@@ -68,7 +68,7 @@ P = v\,f(g), \qquad
 f(g) = \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,g^2) & g < 0 \end{cases}
 ```
 
-For rides, it is power plus a cadence term, 0 while coasting (quadratic, cubic or no cadence term are options):
+For rides, it is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
 
 ```math
 P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{cad} - 80)
@@ -88,16 +88,17 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | power, cad | recorded power and cadence | | W, rpm |
 | $c_{\mathrm{cad}}$ | cadence cost | | W per rpm |
 
-**Fitted**: all of $k$, $\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms are
-shared by the sessions in the window; $h$ is fitted per session. The held-out error comes from cross-validation.
+**Fitted**: $k$, $\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms are shared by
+the sessions in the window; $h$ is fitted per session. For rides $p_{\mathrm{d}}$ is 0 unless you fit it. The
+held-out error comes from cross-validation.
 
-**Uncertainty**: a bootstrap over sessions gives each parameter's interval. Rolling windows use a delete-one-session
-jackknife instead, with intervals on derived quantities by the delta method, centred on the estimate.
+**Uncertainty**: a bootstrap over sessions gives each parameter's interval; rolling windows use a
+delete-one-session jackknife instead.
 
 ![A road run's measured heart rate and its held-out prediction, their difference, pace and grade](docs/images/heldout.png)
 
-*A road run held out of a 90-day road fit: 1.97 bpm RMS error after its first 2 minutes. Held out: the parameters were
-fitted without this run (and the rest of its cross-validation third); only its baseline was fitted to the run.*
+*A road run held out of a 90-day road fit: 1.97 bpm RMS error after its first 2 minutes. The parameters were
+fitted without this run and the rest of its cross-validation fold; only its baseline was fitted to it.*
 
 ## Install and run
 
@@ -110,9 +111,9 @@ mikes-app                    # opens the app in its own window
 uv tool upgrade mikes-app    # later: update to the latest version
 ```
 
-`mikes-app serve` opens the app in your browser instead of its own window. **My location** works only in a
-browser, on a device that can find its location. Linux needs the `gtk` or `qt` extra; on Windows, run it under
-WSL, with uv and git installed there. See [Getting started](https://mikes-app.readthedocs.io/en/latest/getting-started.html).
+`mikes-app serve` opens the app in your browser instead; **My location** works only there. Linux needs the
+`gtk` or `qt` extra; on Windows, run it under WSL, with uv and git installed there. See
+[Getting started](https://mikes-app.readthedocs.io/en/latest/getting-started.html).
 
 Your data stays on your machine, in `~/mikes-app-data/`.
 
@@ -125,5 +126,10 @@ uv run playwright install chromium    # for the browser tests
 uv run pytest
 ```
 
-More in the [development notes](https://mikes-app.readthedocs.io/en/latest/development.html), including the
+The [development notes](https://mikes-app.readthedocs.io/en/latest/development.html) cover the tests, the
 screenshot script and the documentation build.
+
+## License
+
+GPL-3.0; see [LICENSE](LICENSE). The libraries bundled in `src/mikes_app/static/vendor` keep their own licenses:
+MIT and BSD, and CC BY-SA 3.0 for the pixel fonts.

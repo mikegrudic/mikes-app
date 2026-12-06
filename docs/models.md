@@ -65,27 +65,30 @@ The Parameters view shows the run threshold $p_{\mathrm{d}}$ as a pace too, and 
 
 ## Parameters
 
-$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$ and $c_{\mathrm{cad2}}$
-(rides), are shared by every session in the fit's window. The baselines $h$ are fitted per session, or per hour
-of each session with **Hourly baselines**. The typical baseline, quoted in the tables, is their weighted median.
+$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$ and
+$c_{\mathrm{cad2}}$ (rides), are shared by every session in the fit's window. The baselines $h$ are fitted per
+session, or per hour of each session with **Hourly baselines**. The typical baseline, quoted in the tables, is
+their weighted median.
 
 Some parameters are held rather than fitted:
 
-- With **Slow stage** unticked, $d = 0$; $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ then have no effect and are not identified.
+- With **Slow stage** unticked, $d = 0$; $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ then have no effect and are
+  not identified.
 - For rides, $p_{\mathrm{d}} = 0$ unless **Threshold p_d** is ticked: the slow stage builds from any power.
 - $c_{\mathrm{cad}}$ is 0 with no cadence term, and $c_{\mathrm{cad2}}$ is 0 except with the quadratic one.
 
 The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
 between them) are less correlated than the parameters, so they are often the better thing to follow in
-[Trends](fit-results.md#trends). The steady state solves the equations with $dW/dt = 0$:
+[Trends](fit-results.md#trends). The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 
 ## Fitting
 
 A fit minimises the squared difference between modeled and measured heart rate over the window's sessions, each
-weighted by the window (a boxcar, or an exponential in the session's age), or a soft-L1 loss with **Robust loss**,
-which pulls less on a few bad stretches. The fit starts from several values of $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ and keeps the
-best.
+weighted by the window (a boxcar, or an exponential in the session's age). With **Robust loss** it minimises a
+soft-L1 loss instead, which a few bad stretches pull less. The fit starts from several values of
+$p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ and keeps the best. The first 2 minutes of each session, which the
+starting heart rate sets, are left out of every error quoted.
 
 The **held-out error** comes from three-fold cross-validation by session: each third of the sessions is left out
 in turn, the parameters are refitted on the rest, and only the left-out sessions' baselines are fitted. For runs,
@@ -115,9 +118,8 @@ With a few dozen sessions, the width of a band is itself uncertain by 15 to 20 %
 A road run of 11 November 2026 under a 90-day road fit, drawn from the series the
 [Sessions](fit-results.md#sessions) view shows. The fit's 24 runs are split into three folds, every third run in
 date order. For this run's fold, the shared parameters are refitted on the other 16 runs; then only this run's
-baseline is fitted to it, with those parameters held, and the model runs with them. That is the held-out line,
-and its error is 1.97 bpm RMS after the run's first 2 minutes, which the app leaves unscored in every session.
-`tools/heldout_figure.py` draws the figure from a copy of a data folder.
+baseline is fitted to it, with those parameters held. That is the held-out line, and its error is 1.97 bpm RMS
+after the run's first 2 minutes. `tools/heldout_figure.py` draws the figure from a copy of a data folder.
 
 ## Writing your own model
 
@@ -178,8 +180,9 @@ What a model needs:
 `predict(theta, h, s)`
 : The modeled heart rate at each sample of session `s`, for parameter values `theta` (in the order of `params`)
   and baseline `h` (an array, one value per sample). `s.t` is the time in s, `s.dt` the step, `s.reset` marks
-  where the state restarts (the first sample, after a pause), `s.hr` the measured heart rate (only the first
-  value for a planned session) and `s.channels` the series. It must not change `s`.
+  where the state restarts (the first sample, after a pause), `s.gap` the length of that pause, `s.hr` the
+  measured heart rate (only the first value for a planned session) and `s.channels` the series. It must not
+  change `s`.
 
 Optional:
 

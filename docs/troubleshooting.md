@@ -17,25 +17,26 @@ The app opens with an empty map view, panels unfolded, and no typed workout
   holds 8765, or always start with the same `--port`.
 
 After an update, the window still shows the old interface
-: **View > Reload** loads the pages afresh. A change to the Python code needs the app restarted.
+: **View > Reload** in the window's menu bar (not the app's own **View** menu) loads the pages afresh. A change
+  to the Python code needs the app restarted.
 
-"The route finder is unavailable"
+A route search fails with "No module named 'vertmaxxer'"
 : The app was installed without the `finder` extra. Install again with `mikes-app[finder,garmin]`.
 
 A route search fails while downloading
 : The search downloads map data from the Overpass API, which is sometimes busy (vertmaxxer retries for about five
   minutes), and US elevation from the USGS, whose service sometimes fails. Try again later, or set
-  **Elevation** to the AWS terrain tiles in Vertmaxxer's **Advanced…** dialog.
+  **Elevation** to `terrarium` (the AWS terrain tiles) in Vertmaxxer's **Advanced…** dialog.
 
 Garmin sync is unavailable, or fails
-: The dialog says what is wrong: without the `garmin` extra there is no sync; a rejected key needs a new one from
-  Garmin Connect > Settings > Personal API token, pasted into the same dialog.
+: A message says what is wrong: without the `garmin` extra there is no sync; a rejected key needs a new one from
+  Garmin Connect > Settings > Personal API token, pasted in **Garmin > Sync…**.
 
 Places stay blank
 : Either you have not agreed to look them up (**Garmin > Look up places…**), or Nominatim refused or failed;
   the lookup's message says which. Running it again carries on where it stopped.
 
-**My location** says it is not available
+**My location** cannot get a location
 : The desktop window never gets a location from the system: use **Go to…** or **Pick on map**. In a browser,
   My location works on the computer running the app, with the app opened at `localhost` or `127.0.0.1`, once you
   allow the browser to share your location.

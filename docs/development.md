@@ -31,21 +31,22 @@ packages it names come ahead of the environment's own (pytest itself then fails 
 ## Tests
 
 ```
-uv run pytest                                # everything that needs no private data and no internet
-uv run pytest -m "local or not local"        # also tests that read private fixtures in tests/local/, and slow ones
+uv run pytest                                # all but the slow and network tests
+uv run pytest -m "local or not local"        # every test, slow and network ones too
 ```
 
 The browser tests (`tests/ui`) drive the real server in Playwright's Chromium, with map tiles answered locally.
-Fixtures derived from real activities live only in `tests/local/`, which git ignores.
+Fixtures derived from real activities live only in `tests/local/`, which git ignores; tests marked `local` need
+such private data and skip without it. Two tests marked `network` query Nominatim and run a real route search.
 `tests/tools/make_pacing_goldens.py` and `make_model_goldens.py` regenerate regression fixtures from the scripts
 this app replaced.
 
 ## Screenshots
 
-The images in `docs/images/` come from `tools/screenshots.py`, which starts the app on a temporary data folder
-with synthetic runs, a rolling fit of them, the public Escarpment race route from `tests/data`, and one short
-route search on OpenStreetMap data from the bandstand on the Cold Spring, NY waterfront, and captures each panel in Chromium at 1100 × 780
-CSS pixels, device scale 2. Run it after interface changes:
+The images in `docs/images/` come from `tools/screenshots.py`. It starts the app on a temporary data folder with
+synthetic runs, a rolling fit of them, the public Escarpment race route from `tests/data`, and one short route
+search on OpenStreetMap data from the bandstand on the Cold Spring, NY waterfront, and captures each panel in
+Chromium at 1100 × 780 CSS pixels, device scale 2. Run it after interface changes:
 
 ```
 uv run python tools/screenshots.py                       # all of them, into docs/images/
