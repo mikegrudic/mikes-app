@@ -19,7 +19,10 @@ const DEFAULTS = {
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effSessions: '',
+  libSort: { key: 'date_str', dir: -1 },
 };
+const FILTER_TIP = 'Show only the activities whose date, type, place, heart-rate source or exclusion reason contain every '
+  + 'word typed here. Hidden activities stay ticked. Esc clears it.';
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
@@ -78,12 +81,18 @@ export async function mount(el, ctx) {
   const countEl = h('span', { class: 'm-count' });
   const tableBox = h('div', { class: 'm-table' });
   const checkedNote = h('span', { class: 'm-checked' });
+  // not kept with the panel's state: a filter left from an earlier visit would seem to lose activities
+  const filterIn = h('input', { type: 'text', class: 'm-filter', placeholder: 'Filter', title: FILTER_TIP, oninput: () => renderActivities() });
+  filterIn.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && filterIn.value) { filterIn.value = ''; renderActivities(); }
+  });
   const libBar = h('div', { class: 'toolbar' },
     sportSel,
     check('showExcluded', 'Excluded', { onchange: () => renderActivities() }),
     h('span', { class: 'm-grow' }),
     button('Import FIT…', () => importDialog()),
-    button('Sync Garmin…', () => garminDialog()));
+    button('Sync Garmin…', () => garminDialog()),
+    filterIn);
   const rowBar = h('div', { class: 'toolbar' },
     button('Exclude…', () => excludeSelected(), { id: `m-exclude-${uid}`, class: 'm-exclude' }),
     button('Include', () => annotate(selectedAid, { exclude: false })),
@@ -103,8 +112,20 @@ export async function mount(el, ctx) {
     await refreshStrapDefault(); // it follows the library
   }
 
+  let filteredOut = []; // activities the filter hides; their ticks still count
+  // what the filter matches: the text shown, and the place's and the exclusion's tooltips
+  const filterText = (a) => [a.date_str, a.type_str, a.place_str, a.place_tip, a.hr_source_str, a.exclude ? a.reason : '']
+    .join('\n').toLowerCase();
+
   function renderActivities() {
-    const rows = activities.filter((a) => st.showExcluded || !a.exclude);
+    const words = filterIn.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = [];
+    filteredOut = [];
+    for (const a of activities) {
+      if (!st.showExcluded && a.exclude) continue;
+      const t = filterText(a);
+      (words.every((w) => t.includes(w)) ? rows : filteredOut).push(a);
+    }
     const box = (a) => {
       const id = `m-cb-${a.id}-${uid}`;
       const cb = h('input', { type: 'checkbox', id, checked: checked.has(a.id) });
@@ -115,27 +136,35 @@ export async function mount(el, ctx) {
     // Flags and exclusion reasons are long: a one-character mark here, the text in its tooltip.
     const mark = (a) => (a.exclude ? '×' : a.flags_str ? '!' : '');
     const why = (a) => (a.exclude ? `Excluded: ${a.reason || 'yes'}` : '') + (a.flags_str ? `${a.exclude ? '\n' : ''}Left out by the selection rules: ${a.flags_str}` : '');
+    const noun = st.sport === 'run' ? 'runs' : 'rides';
+    // Sorted on the values, not the text shown. A first click puts the latest, longest or highest first; on the flag
+    // column, the excluded, then the flagged.
     const cols = [
       { key: 'cb', title: '', width: '22px', render: box },
-      { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}${a.place_str ? ` · ${a.place_tip}` : ''}` },
-      { key: 'type_str', title: 'Type', width: '64px' },
-      { key: 'duration_str', title: 'Time', align: 'right', width: '42px' },
-      { key: 'avg_hr_num_str', title: 'HR', align: 'right', width: '28px', tip: (a) => a.avg_hr_str }, // bpm in the tooltip, for room
-      { key: 'hr_source_str', title: 'Src', width: '36px', tip: (a) => a.hr_source_tip }, // strap / wrist / mixed
+      { key: 'date_str', title: 'Date', tip: (a) => `${a.date_str} · ${a.distance_str}${a.place_str ? ` · ${a.place_tip}` : ''}`,
+        sort: (a) => (a.start ? Date.parse(a.start) : null), desc: true },
+      { key: 'type_str', title: 'Type', width: '64px', sort: true },
+      { key: 'duration_str', title: 'Time', align: 'right', width: '42px', sort: (a) => a.timer_s, desc: true },
+      { key: 'avg_hr_num_str', title: 'HR', align: 'right', width: '28px', tip: (a) => a.avg_hr_str, // bpm in the tooltip, for room
+        sort: (a) => a.avg_hr, desc: true },
+      { key: 'hr_source_str', title: 'Src', width: '36px', tip: (a) => a.hr_source_tip, sort: (a) => a.hr_source }, // strap / wrist / mixed
       // shown only where the column is wide enough (model.css); the Date tooltip names the place too
-      { key: 'place_str', title: 'Place', width: '96px', cls: 'm-placecol', render: placeCell, tip: (a) => a.place_tip },
+      { key: 'place_str', title: 'Place', width: '96px', cls: 'm-placecol', render: placeCell, tip: (a) => a.place_tip, sort: true },
       { key: 'bad', title: '', width: '14px', render: badMark, tip: (a) => a.bad_str },
-      { key: 'mark', title: '!', width: '16px', render: mark, tip: why },
+      { key: 'mark', title: '!', width: '22px', render: mark, tip: why, sort: (a) => (a.exclude ? 2 : a.flags_str ? 1 : null), desc: true },
     ];
     const t = renderTable(cols, rows, {
       selected: selectedAid,
       onSelect: (a) => openSession(a.id),
-      empty: `No ${st.sport === 'run' ? 'runs' : 'rides'} yet. Import FIT files or sync Garmin.`,
+      sort: st.libSort,
+      onSort: (s) => { st.libSort = s; keep(); renderActivities(); },
+      rowClass: (a) => (a.exclude ? 'm-excluded' : null),
+      empty: filteredOut.length ? `No ${noun} match the filter.` : `No ${noun} yet. Import FIT files or sync Garmin.`,
     });
-    t.el.querySelectorAll('tbody tr').forEach((tr, i) => rows[i]?.exclude && tr.classList.add('m-excluded'));
     clear(tableBox, t.el);
-    countEl.textContent = `${rows.length} ${st.sport === 'run' ? 'runs' : 'rides'}`
-      + (activities.length > rows.length ? ` (${activities.length - rows.length} excluded hidden)` : '');
+    const shown = words.length ? `${rows.length} of ${rows.length + filteredOut.length} ${noun}` : `${rows.length} ${noun}`;
+    const excluded = activities.length - rows.length - filteredOut.length;
+    countEl.textContent = shown + (excluded ? ` (${excluded} excluded hidden)` : '');
     noteChecked();
   }
 
@@ -145,7 +174,9 @@ export async function mount(el, ctx) {
   const placeCell = (a) => h('span', { class: 'm-place' }, a.place_str);
 
   function noteChecked() {
-    checkedNote.textContent = checked.size ? `Fit uses the ${checked.size} ticked` : 'Fit uses the selection rules';
+    const hidden = filteredOut.filter((a) => checked.has(a.id)).length;
+    checkedNote.textContent = !checked.size ? 'Fit uses the selection rules'
+      : `Fit uses the ${checked.size} ticked` + (hidden ? ` (${hidden} hidden by the filter)` : '');
   }
 
   async function annotate(aid, patch) {
@@ -506,34 +537,21 @@ export async function mount(el, ctx) {
 
   function drawPerf() {
     const cols = [
-      { key: 'start', title: 'Date', render: (r) => r.date_str, width: '108px' },
+      { key: 'start', title: 'Date', render: (r) => r.date_str, width: '108px', desc: true },
       { key: 'type_str', title: 'Type', width: '84px' },
       { key: 'place_str', title: 'Place', width: '104px', cls: 'm-perfplace', render: placeCell, tip: (r) => r.place_tip },
-      { key: 'timer_s', title: 'Time', render: (r) => r.duration_str, align: 'right', width: '58px' },
-      { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px' },
+      { key: 'timer_s', title: 'Time', render: (r) => r.duration_str, align: 'right', width: '58px', desc: true },
+      { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px', desc: true },
       { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
-      { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px' },
+      { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px', desc: true },
       { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px', cls: 'm-hcol' },
       { key: 'n_bad', title: 'Bad', render: (r) => (r.n_bad ? [badMark(r), ` ${r.n_bad}`] : ''), tip: (r) => r.bad_str, width: '36px' },
       { key: 'status', title: 'Sample', render: (r) => [r.status, r.bad_mark ? h('span', { class: 'm-differs' }, ` · ${r.bad_mark}`) : null],
         tip: (r) => (r.bad_differs ? 'Its flagged stretches are not the ones this fit left out: refit to apply them.' : null) },
-    ];
-    const k = perfSort.key;
-    const rows = [...perfRows].sort((a, b) => {
-      const x = a[k], y = b[k];
-      if (x == null) return 1;
-      if (y == null) return -1;
-      return (x < y ? -1 : x > y ? 1 : 0) * perfSort.dir;
-    });
-    const t = renderTable(cols, rows, { selected: selectedAid, onSelect: (r) => openSession(r.id), empty: 'No sessions.' });
-    t.el.querySelectorAll('thead th').forEach((th, i) => {
-      const c = cols[i];
-      th.classList.add('m-sortable');
-      if (c.key === k) th.textContent += perfSort.dir > 0 ? ' ▲' : ' ▼';
-      th.addEventListener('click', () => {
-        perfSort = { key: c.key, dir: c.key === k ? -perfSort.dir : (['rms', 'rms_heldout', 'start', 'timer_s'].includes(c.key) ? -1 : 1) };
-        drawPerf();
-      });
+    ].map((c) => ({ sort: true, ...c }));
+    const t = renderTable(cols, perfRows, {
+      selected: selectedAid, onSelect: (r) => openSession(r.id), empty: 'No sessions.',
+      sort: perfSort, onSort: (s) => { perfSort = s; drawPerf(); },
     });
     clear(perfBox, h('div', { class: 'm-perfhead' },
       h('b', {}, 'Errors of every session under this fit'), h('span', { class: 'muted' }, ' — click a column to sort, a row to plot it.')), t.el);

@@ -60,7 +60,11 @@ to stop that.
 **Excluded**
 : Shows activities you excluded, greyed; untick to hide them.
 
-The columns:
+**Filter**
+: Shows only the activities whose date, type, place, heart-rate source or exclusion reason contain every word you
+  type; **Esc** clears it. Hidden activities stay ticked, and the foot of the table says how many.
+
+The columns (a click on a heading sorts by it, a second click the other way; the order is remembered):
 
 Date, Type, Time, HR
 : When the activity started, its sport and surface (road or trail, from the FIT file unless you set it), its

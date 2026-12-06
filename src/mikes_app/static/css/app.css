@@ -118,6 +118,7 @@ input.wide, .field-row-stacked input[type=text] { width: 100%; }
 .table-scroll td { overflow: hidden; text-overflow: ellipsis; }
 .table-scroll table:focus { outline: none; }
 td.num, th.num { text-align: right; }
+th.sortable { cursor: pointer; user-select: none; }
 tr.empty td { white-space: normal; color: var(--shadow); padding: 6px; }
 table.kv { background: transparent; }
 table.kv th { text-align: left; font-weight: normal; padding-right: 12px; }

@@ -162,16 +162,31 @@ function lookupRef(schema, ref) {
 
 // ---- table ---------------------------------------------------------------
 
-// columns: [{key, title, align, width, cls, tip(row), render(row) -> string | Node}]; cls is a class for the column's
-// cells. Returns {el, select(key)}; rows are keyed by row[keyField]. Arrow keys move the selection when the table has
-// focus.
+// columns: [{key, title, align, width, cls, tip(row), render(row) -> string | Node, sort, desc}]; cls is a class for the
+// column's cells. Returns {el, select(key)}; rows are keyed by row[keyField]. Arrow keys move the selection when the
+// table has focus. rowClass(row) gives a row's class.
+// Sorting: a column with sort (true to sort on row[key], or a function of the row giving the value) sorts on a header
+// click, first descending if desc; a second click reverses. The option sort: {key, dir} (1 ascending, -1 descending)
+// orders the rows, those without a value last and ties as given; onSort({key, dir}) gets the clicks, to keep the
+// choice and draw the table again.
 const cellClass = (c) => [c.align === 'right' ? 'num' : null, c.cls].filter(Boolean).join(' ') || null;
 
-export function renderTable(columns, rows, { key = 'id', selected = null, onSelect, onActivate, onDelete, empty = '' } = {}) {
+function sortRows(rows, col, dir) {
+  const v = typeof col.sort === 'function' ? col.sort : (r) => r[col.key];
+  const none = (x) => x == null || x === '' || Number.isNaN(x);
+  const cmp = (x, y) => (typeof x === 'string' ? x.localeCompare(y) : x < y ? -1 : x > y ? 1 : 0);
+  return rows.map((r) => [v(r), r])
+    .sort(([x], [y]) => (none(x) || none(y) ? none(x) - none(y) : dir * cmp(x, y)))
+    .map(([, r]) => r);
+}
+
+export function renderTable(columns, rows, { key = 'id', selected = null, onSelect, onActivate, onDelete, empty = '', sort, onSort, rowClass } = {}) {
+  const sortCol = sort && columns.find((c) => c.sort && c.key === sort.key);
+  if (sortCol) rows = sortRows(rows, sortCol, sort.dir);
   const trs = new Map();
   const body = h('tbody');
   for (const row of rows) {
-    const tr = h('tr', {}, columns.map((c) =>
+    const tr = h('tr', { class: rowClass?.(row) || null }, columns.map((c) =>
       h('td', { class: cellClass(c), title: c.tip ? c.tip(row) : null },
         c.render ? c.render(row) : row[c.key])));
     tr.addEventListener('click', () => pick(row[key], true));
@@ -180,9 +195,16 @@ export function renderTable(columns, rows, { key = 'id', selected = null, onSele
     body.append(tr);
   }
   if (!rows.length && empty) body.append(h('tr', { class: 'empty' }, h('td', { colspan: columns.length }, empty)));
-  const table = h('table', { class: 'interactive', tabindex: 0 },
-    h('thead', {}, h('tr', {}, columns.map((c) => h('th', { class: cellClass(c), style: c.width ? { width: c.width } : null }, c.title)))),
-    body);
+  const th = (c) => {
+    const on = c === sortCol ? sort.dir : 0;
+    return h('th', {
+      class: [cellClass(c), c.sort ? 'sortable' : null].filter(Boolean).join(' ') || null,
+      style: c.width ? { width: c.width } : null,
+      'aria-sort': on > 0 ? 'ascending' : on < 0 ? 'descending' : null,
+      onclick: c.sort && onSort ? () => onSort({ key: c.key, dir: on ? -on : c.desc ? -1 : 1 }) : null,
+    }, c.title, on > 0 ? ' ▲' : on < 0 ? ' ▼' : null);
+  };
+  const table = h('table', { class: 'interactive', tabindex: 0 }, h('thead', {}, h('tr', {}, columns.map(th))), body);
   let current = null;
   function pick(k, fire) {
     if (current != null) trs.get(current)?.[0].classList.remove('highlighted');

@@ -75,6 +75,17 @@ def test_each_result_view_draws(model):
     model.get_by_role("tab", name="Sessions").click()
     rows(model, ".m-perf").first.wait_for()
     assert rows(model, ".m-perf").count() == 6
+    # the error table: largest RMS first, and the other way on a click of its header
+    rms_head = model.locator(".m-perf thead th", has_text="RMS")
+
+    def rms():
+        return [float(t.split()[0]) for t in rows(model, ".m-perf").locator("td:nth-child(5)").all_inner_texts()]
+
+    expect(rms_head).to_have_text("RMS ▼")
+    assert rms() == sorted(rms(), reverse=True)
+    rms_head.click()
+    expect(rms_head).to_have_text("RMS ▲")
+    assert rms() == sorted(rms())
     model.get_by_role("tab", name="Trends").click()
     model.locator(".m-base canvas").first.wait_for()
     model.get_by_role("tab", name="Grade adjustment").click()
