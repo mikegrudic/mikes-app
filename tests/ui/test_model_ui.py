@@ -121,6 +121,22 @@ def test_starting_a_fit_shows_the_job(model):
     model.wait_for_function("document.querySelectorAll('.m-fitsel option').length === 2", timeout=20_000)
 
 
+def test_from_and_through_clear(model):
+    form = model.locator(".m-form")
+    dates = form.locator("input[type=date]")
+    for i in range(2):
+        dates.nth(i).fill("2026-09-03")
+    model.reload()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
+    assert [dates.nth(i).input_value() for i in range(2)] == ["2026-09-03"] * 2  # kept
+    form.get_by_role("button", name="Clear From").click()
+    form.get_by_role("button", name="Clear Through").click()
+    assert [dates.nth(i).input_value() for i in range(2)] == ["", ""]
+    model.reload()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
+    assert [dates.nth(i).input_value() for i in range(2)] == ["", ""]  # and cleared for good
+
+
 def height(page, sel):
     return page.locator(sel).bounding_box()["height"]
 

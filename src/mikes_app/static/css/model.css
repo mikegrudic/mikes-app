@@ -35,6 +35,7 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-check { display: inline-flex; align-items: center; margin-right: 4px; }
 .m-num { width: 52px; }
 .m-date { width: 118px; }
+.m-row button.m-clear { min-width: 0; padding: 0 5px; }
 .m-jobline { color: var(--navy); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .m-jobline:empty { display: none; }
 

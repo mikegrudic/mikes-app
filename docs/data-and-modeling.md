@@ -127,7 +127,8 @@ rules**. **Clear ticks** clears them.
   earlier.
 
 **Through**
-: The last day of the window (for a rolling fit, the last window's end). Blank: today.
+: The last day of the window (for a rolling fit, the last window's end). Blank: today. The **×** beside each
+  date clears it.
 
 **Bootstrap**
 : The number of bootstrap replicates, 200 by default (0 to 2000). With 0, the bands come from the jackknife

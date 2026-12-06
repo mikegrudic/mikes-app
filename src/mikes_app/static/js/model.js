@@ -226,6 +226,9 @@ export async function mount(el, ctx) {
   fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling: one window length after the first session). '
     + "A rolling fit's checks (cross-validation, comparison, bootstrap) run on its newest window as a fit with no From date.";
   untilIn.title = 'The last day of the window (rolling: the last window end). Blank: today.';
+  // a date input has no clear control in every browser; × empties it, restoring the default
+  const clearer = (name, inp, what) => button('×', () => { inp.value = ''; st[name] = ''; keep(); },
+    { class: 'm-clear', title: `Clear: ${what}`, 'aria-label': `Clear ${name === 'from' ? 'From' : 'Through'}` });
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
   const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
@@ -257,8 +260,9 @@ export async function mount(el, ctx) {
     h('div', { class: 'm-row' }, lab('Model'), modelSel),
     runOpts, rideOpts,
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
-    h('div', { class: 'm-row' }, lab('From'), fromIn, h('span', { class: 'muted', title: fromIn.title }, 'rolling: first window end')),
-    h('div', { class: 'm-row' }, lab('Through'), untilIn, h('label', {}, 'Bootstrap'), bootIn),
+    h('div', { class: 'm-row' }, lab('From'), fromIn, clearer('from', fromIn, 'no lower bound'),
+      h('span', { class: 'muted', title: fromIn.title }, 'rolling: first window end')),
+    h('div', { class: 'm-row' }, lab('Through'), untilIn, clearer('until', untilIn, 'today'), h('label', {}, 'Bootstrap'), bootIn),
     h('div', { class: 'm-row' }, check('robust', 'Robust loss'), check('hourly', 'Hourly baselines'), check('slow', 'Slow stage'), strapBox),
     h('div', { class: 'm-row' }, fitBtn, rollBtn, h('label', {}, 'every'), stepIn, h('label', {}, 'days')),
     jobLine);
