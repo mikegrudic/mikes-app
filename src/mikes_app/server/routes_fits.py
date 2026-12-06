@@ -56,6 +56,7 @@ LABELS = {
 PARAM_LABELS = {
     "k": "HR per unit effort",
     "tau": "Fast time constant (s)",
+    "tau_dn": "Fast time constant, falling (s)",
     "d": "Slow-stage gain",
     "p_d": "Slow-stage threshold",
     "tau_w": "Slow time constant (s)",

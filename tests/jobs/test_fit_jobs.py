@@ -145,7 +145,8 @@ def test_ride_fit(root):
     )
     fid = fit_kind.run(ctx)["fit_id"]
     f = F.load_fit(root, "me", fid)
-    assert f.model_name == "ride_power" and F.model_for(f).options == {"cad_form": "linear", "threshold": False}
+    opts = {"cad_form": "linear", "threshold": False, "slow_fall": True}
+    assert f.model_name == "ride_power" and F.model_for(f).options == opts and "tau_dn" in f.free
     assert not (F.fit_dir(root, "me", fid) / "curve.npz").exists()
 
 

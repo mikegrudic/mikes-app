@@ -25,7 +25,7 @@ SPORT = {"running": 1, "cycling": 2}
 SUB_SPORT = {"generic": 0, "trail": 3, "virtual_activity": 58}
 T0 = datetime(2026, 9, 1, 7, tzinfo=UTC)
 RUN_THETA = np.array([12.0, 45.0, 0.0, 2.5, 600.0, 4.0, 15.0, 14.0])  # slow stage off
-RIDE_THETA = np.array([15.0, 40.0, 0.0, 1.5, 600.0, 0.3, 0.0])
+RIDE_THETA = np.array([15.0, 40.0, 0.0, 1.5, 600.0, 0.3, 0.0, 40.0])  # tau_dn = tau: HR rises and falls alike
 
 
 def _u(x, scale=1.0, offset=0.0, bad=0xFFFFFFFF):

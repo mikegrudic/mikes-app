@@ -15,7 +15,7 @@ from mikes_app.server import fmt
 
 # One colour per parameter name. Each reads as text on white (contrast 4.5:1 or more) and stands apart from black
 # text; the nine are spread as far as such colours go under protanopia and deuteranopia. Runs and rides never share
-# a view, so the cadence terms take the grade terms' colours.
+# a view, so the rides' cadence terms and falling time constant take the grade terms' colours.
 PARAM_COLORS = {
     "h": "#907326",
     "k": "#0f64bf",
@@ -28,6 +28,7 @@ PARAM_COLORS = {
     "c": "#433a77",
     "c_cad": "#a82b40",
     "c_cad2": "#0f7f7b",
+    "tau_dn": "#433a77",
 }
 SPARE = list(dict.fromkeys(PARAM_COLORS.values()))  # for other models' parameters, in this order
 
@@ -43,12 +44,13 @@ SYMBOLS = {
     "c": "c",
     "c_cad": r"c_{\mathrm{cad}}",
     "c_cad2": r"c_{\mathrm{cad2}}",
+    "tau_dn": r"\tau_{\downarrow}",
 }
 UNITS = {
     "run_gap": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
                 "a": "", "b": "", "c": ""},
     "ride_power": {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
-                   "c_cad": "W per rpm", "c_cad2": "W per rpm²"},
+                   "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s"},
 }  # fmt: skip
 WHERE = {
     "run_gap": "Model units: speed v in m/s, grade g as a fraction (5 % = 0.05), so P is in m/s and W (P × s) in m. "
@@ -100,8 +102,14 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
     """hrmodel's run_gap or ride_power equations as the fit used them, aligned on "=", with ``@name`` for each
     parameter. A parameter held at 0 drops its term."""
     slow = held.get("d") != 0.0
+    relax = r"(\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,"
+    rate = relax + "@tau"
+    if opts.get("slow_fall"):  # rides: HR falls with its own time constant
+        eq = r"\mathrm{HR}_{\mathrm{eq}}"
+        rate = (rf"\begin{{cases}} {relax}@tau & \mathrm{{HR}} \le {eq} \\"
+                rf" {relax}@tau_dn & \mathrm{{HR}} > {eq} \end{{cases}}")  # fmt: skip
     lines = [
-        r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,@tau",
+        r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= " + rate,
         r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P" + (r" + @d\,W" if slow else ""),
     ]
     if slow:
@@ -219,4 +227,4 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
 
 def symbol_text(name: str) -> str:
     """A parameter's symbol in plain text, for notes: ``τ_w``."""
-    return {"tau": "τ", "tau_w": "τ_w"}.get(name, name)
+    return {"tau": "τ", "tau_w": "τ_w", "tau_dn": "τ↓"}.get(name, name)

@@ -25,13 +25,19 @@ fx = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fx)
 
 COLORS = {"h": "#907326", "k": "#0f64bf", "tau": "#602101", "d": "#0c02ac", "p_d": "#9b2f9d", "tau_w": "#34590d",
-          "a": "#a82b40", "b": "#0f7f7b", "c": "#433a77", "c_cad": "#a82b40", "c_cad2": "#0f7f7b"}  # fmt: skip
+          "a": "#a82b40", "b": "#0f7f7b", "c": "#433a77", "c_cad": "#a82b40", "c_cad2": "#0f7f7b",
+          "tau_dn": "#433a77"}  # fmt: skip
 TEX = {"h": "h", "k": "k", "tau": r"\tau", "d": "d", "p_d": r"p_{\mathrm{d}}", "tau_w": r"\tau_{\mathrm{w}}", "a": "a",
-       "b": "b", "c": "c", "c_cad": r"c_{\mathrm{cad}}", "c_cad2": r"c_{\mathrm{cad2}}"}  # fmt: skip
+       "b": "b", "c": "c", "c_cad": r"c_{\mathrm{cad}}", "c_cad2": r"c_{\mathrm{cad2}}",
+       "tau_dn": r"\tau_{\downarrow}"}  # fmt: skip
 RUN = ("k", "tau", "d", "p_d", "tau_w", "a", "b", "c")
-RIDE = ("k", "tau", "d", "p_d", "tau_w", "c_cad", "c_cad2")
+RIDE = ("k", "tau", "d", "p_d", "tau_w", "c_cad", "c_cad2", "tau_dn")
 
 HR = r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,@tau"
+# rides: the time constant while HR falls is tau_dn
+HR_RIDE = (r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= \begin{cases} (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,@tau"
+           r" & \mathrm{HR} \le \mathrm{HR}_{\mathrm{eq}} \\ (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,@tau_dn"
+           r" & \mathrm{HR} > \mathrm{HR}_{\mathrm{eq}} \end{cases}")  # fmt: skip
 GRADE = [
     r"P &= v\,f(g)",
     (
@@ -141,7 +147,7 @@ def check_list(e, fit, units, held=(), unidentified=()):
 
 RUN_UNITS = {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s", "a": "", "b": "", "c": ""}
 RIDE_UNITS = {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
-              "c_cad": "W per rpm", "c_cad2": "W per rpm²"}  # fmt: skip
+              "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s"}  # fmt: skip
 
 
 def test_run_with_the_slow_stage_off(client, seeded):
@@ -180,7 +186,7 @@ def test_ride_in_each_cadence_form(client, seeded, form):
     threshold = form == "quad"
     effort = (r"P &= \text{power}\,/\,100\ \mathrm{W}",) if form == "none" else (
         r"P &= (\text{power} + C)\,/\,100\ \mathrm{W}", CADENCE[form])  # fmt: skip
-    assert e["latex"] == tex(HR, r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P + @d\,W",
+    assert e["latex"] == tex(HR_RIDE, r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P + @d\,W",
                              rf"\mathrm{{d}}W/\mathrm{{d}}t &= \max(0,\ {'P - @p_d' if threshold else 'P'}) - W/@tau_w",
                              *effort)  # fmt: skip
     fit = stored(root, fits[f"ride_{form}"])

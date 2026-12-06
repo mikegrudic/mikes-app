@@ -311,6 +311,40 @@ def test_ride_session_view(tmp_path):
         assert c.get(f"/api/p/me/fits/{fid}/curve").status_code == 400
 
 
+def as_ride_version_1(d):
+    """Rewrites a stored ride fit as ride_power v1 stored it: no tau_dn, no slow_fall option."""
+    res = read_json(d / "result.json")
+    res["model"]["version"] = 1
+    del res["model"]["options"]["slow_fall"]
+    for k in ("names", "values"):
+        res["params"][k] = res["params"][k][:7]
+    res["params"]["free"].remove("tau_dn")
+    write_json(d / "result.json", res)
+    with np.load(d / "samples.npz") as z:
+        arrays = dict(z)
+    arrays["draws"] = arrays["draws"][:, :7]
+    np.savez(d / "samples.npz", **arrays)
+
+
+def test_a_version_1_ride_fit_is_refused_but_warm_starts_a_new_one(tmp_path):
+    create_profile(tmp_path, "Me", pid="me")
+    files = [(f"{60 + i}_ACTIVITY.fit", fx.synth_ride(i, fx.T0 + timedelta(days=i))) for i in range(3)]
+    fx.A.add_files(tmp_path, "me", files)
+    ids = ["60", "61", "62"]
+    fid = run_fit(tmp_path, sport="ride", ids=ids, cv=False, n_boot=0)
+    cold = F.load_fit(tmp_path, "me", fid)
+    as_ride_version_1(F.fit_dir(tmp_path, "me", fid))
+    old = F.load_fit(tmp_path, "me", fid)
+    assert old.model_version == 1 and old.names == cold.names[:7] and old.ensemble.draws.shape[1] == 7
+    with pytest.raises(ValueError, match="ride_power v1"):
+        F.model_for(old)
+    new = F.load_fit(tmp_path, "me", run_fit(tmp_path, sport="ride", ids=ids, cv=False, n_boot=0, start_from=fid))
+    assert new.model_version == 2 and new.names == cold.names and "tau_dn" in new.free
+    assert new.cost <= cold.cost * (1 + 1e-6)
+    j = [new.names.index(n) for n in ("k", "tau", "tau_dn")]  # c_cad is not identified at a constant cadence
+    assert np.allclose(new.theta[j], cold.theta[j], rtol=1e-3)
+
+
 def test_upload_records_forecast_and_offers_refit(client, seeded):
     root, _, seeded_fid = seeded
     fid = run_fit(root, n_boot=0, cv=False)  # by the selection rules, so a refit of its newest window is offered
