@@ -146,12 +146,27 @@ grade-adjusted pace under the selected fit's grade factor, with bands from its p
 : Ticked, each curve is drawn monotone (at each duration, the best effort held that long or longer) over the
   observed one, dotted; unticked, the observed curve alone, with its own bands.
 
+**Capability estimate** (runs)
+: Ticked, the estimate below, in teal, for the main set (not the comparison).
+
 No window spans a pause, a recording gap or a flagged stretch, and excluded activities are left out. A click on a
 point opens the session that set it in [Sessions](#sessions), zoomed to that stretch, so a bogus record can be
 flagged.
 
+The capability estimate is the fastest grade-adjusted pace you could hold for each duration from 1 min to 12 h,
+including durations you never ran hard. Curve shapes drawn from a population of runners (a Riegel-like power law,
+with a faster short end and an extra slowdown past about 4 h) are each lowered until they touch the monotone curve
+from 1 min up; the estimate is their median, and its bands come from resampling the runs. It is solid where an
+effort comes within 5 % of it, dashed where none does, and past your longest run its band is grey: there it rests
+on the population's shape alone, least known past about 4 h. The key names the effort that sets its level, where
+most shapes touch. The estimate assumes that effort was near all-out: if it was easier, the whole curve is too
+slow by as much, and the band does not show it; a bogus record that sets the level lifts it instead. On simulated
+runners it came within about 6 % (one standard deviation) at durations never run hard, and 8 % past the longest
+run.
+
 The table, from the monotone curve, gives for runs the time and pace in which you covered standard race
-distances, grade-adjusted: flat-equivalent efforts, not race results, and nothing past your longest effort. For
+distances (the record), grade-adjusted: flat-equivalent efforts, not race results, and nothing past your longest
+effort. With the capability estimate it adds the estimate's time for each distance and its 68 % range. For
 rides it gives the best power at standard durations. A row opens the session that set it; **Save CSV…** saves the
 table, and ▼ folds it.
 

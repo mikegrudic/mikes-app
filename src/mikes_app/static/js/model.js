@@ -18,7 +18,7 @@ const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
-  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effSessions: '',
+  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
 };
 const FILTER_TIP = 'Show only the activities whose date, type, place, heart-rate source or exclusion reason contain every '
@@ -899,14 +899,47 @@ export async function mount(el, ctx) {
     cmpDates.hidden = st.effCmp !== 'dates';
     surfBox.hidden = fits.find((f) => f.id === fitId)?.sport !== 'run';
     if (st.effSurface) surfSel.value = st.effSurface;
+    const capBox = check('effCap', 'Capability estimate', { onchange: () => renderView() });
+    capBox.hidden = surfBox.hidden; // runs only
     return h('div', { class: 'toolbar m-range' }, surfBox, h('label', {}, 'Sessions '), sessSel,
       h('span', { class: 'm-effdates' }, effFromIn, h('label', {}, '–'), effThroughIn), // so later labels are not greyed with them
       h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates,
-      check('effMono', 'Monotone', { onchange: () => renderView() }));
+      check('effMono', 'Monotone', { onchange: () => renderView() }), capBox);
   };
   // per range: the main curve with bands, its points naming their sessions (the monotone curve, or the observed one
   // when Monotone is off), and with the monotone one the observed curve thin and dotted
   const LINE_STYLE = [{ color: VGA.black, band: VGA.navy, width: 3 }, { color: VGA.maroon, band: VGA.maroon, width: 1 }];
+  const CAP_STYLE = { color: VGA.teal, beyond: VGA.silver, dash: [6, 4] };
+
+  // The capability estimate: solid where tested, dashed elsewhere, its band lighter past the longest run. Its
+  // value and band show at the cursor from an undrawn series.
+  function addCapability(m, cap) {
+    const reg = cap.regime;
+    const tested = (i) => reg[i] === 'tested';
+    const inRange = (i) => tested(i) || reg[i] === 'untested';
+    let lastIn = -1;
+    reg.forEach((r, i) => { if (inRange(i)) lastIn = i; });
+    const only = (ys, keep) => ys.map((v, i) => (keep(i) ? v : null));
+    m.series.push({ label: cap.label, color: CAP_STYLE.color, line: false });
+    m.data.push(cap.y);
+    const at = m.data.length - 1;
+    const band = (keep, color) => {
+      for (const level of ['95', '68']) {
+        m.series.push({ label: `${level} % low`, color, line: false }, { label: `${level} % high`, color, line: false });
+        m.data.push(only(cap[`lo${level}`], keep), only(cap[`hi${level}`], keep));
+        m.bands.push({ lower: m.data.length - 2, upper: m.data.length - 1, level: Number(level), color, of: at });
+      }
+    };
+    band(inRange, CAP_STYLE.color);
+    band((i) => reg[i] === 'beyond' || i === lastIn, CAP_STYLE.beyond); // joined to the first at the longest run
+    // the dashes reach into the tested points either side, so the two pieces join
+    const dashed = (i) => reg[i] && (!tested(i) || [i - 1, i + 1].some((j) => reg[j] && !tested(j)));
+    m.series.push({ label: `${cap.label}, tested`, color: CAP_STYLE.color, width: 2, tip: false },
+      { label: `${cap.label}, untested`, color: CAP_STYLE.color, width: 2, dash: CAP_STYLE.dash, tip: false });
+    m.data.push(only(cap.y, tested), only(cap.y, dashed));
+    m.items.push([cap.label, CAP_STYLE.color], ['untested', CAP_STYLE.color, 'dash'], ['68 %', CAP_STYLE.color, 'band68'],
+      ['95 %', CAP_STYLE.color, 'band95'], [cap.beyond, CAP_STYLE.beyond, 'band68'], [cap.anchor.note, CAP_STYLE.color, 'dot']);
+  }
 
   async function renderEfforts(panel, token) {
     const bar = effortsBar();
@@ -959,6 +992,7 @@ export async function mount(el, ctx) {
     };
     const x = { label: 'duration', log: true, ticks: e.x_ticks, range: e.x_range, format: e.x_format };
     const main = build(e.lines.map((ln) => ln.y), e.lines.map((ln) => ln.observed?.y), true);
+    if (e.capability) addCapability(main, e.capability);
     if (e.reference) {
       main.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
       main.data.push(e.reference.y);
@@ -994,7 +1028,7 @@ export async function mount(el, ctx) {
     });
   }
 
-  const effortsQuery = () => new URLSearchParams({ sessions: effMode(), monotone: st.effMono ? 'true' : 'false', surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+  const effortsQuery = () => new URLSearchParams({ sessions: effMode(), monotone: st.effMono ? 'true' : 'false', capability: st.effCap ? 'true' : 'false', surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
 
   // The table from the monotone curve; a row opens the session that set it. Under a plot it folds under its
   // heading; in a side column the column folds instead.

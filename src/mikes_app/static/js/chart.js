@@ -227,7 +227,8 @@ export function chart(el, opts = {}) {
         const r = `${fmtValue(Math.min(lo, hi), f, false, true)}–${fmtValue(Math.max(lo, hi), f, false, true)}`;
         return own.length > 1 ? `${b.level} %: ${r}` : r;
       }).filter(Boolean);
-      if (ranges.length) v += ` (${ranges.join(', ')})`;
+      // a band drawn in two pieces repeats the interval where they meet
+      if (ranges.length) v += ` (${[...new Set(ranges)].join(', ')})`;
       lines.push(label ? `${label} ${v}` : v);
       if (sr.notes?.[i]) lines.push(`  ${sr.notes[i]}`);
     });

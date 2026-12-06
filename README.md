@@ -31,7 +31,8 @@ local Python server does the work, and the interface opens in a window of its ow
 - **Sessions**: any session's measured and modeled heart rate; drag across it to flag bad data.
 - **Trends**: baselines and parameters over time, with bands.
 - **Grade adjustment**: your fitted grade factor beside Strava's, Garmin's and Minetti's, published for planning.
-- **Best efforts**: best grade-adjusted pace or power by duration, and a table of race distances.
+- **Best efforts**: best grade-adjusted pace or power by duration, for runs an estimate of the pace you could
+  hold at any duration, and a table of race distances.
 - **Calibration**: how well the baseline trend forecast each new session.
 
 ![Data and Modeling: the fit form, the library and the Parameters view](docs/images/parameters.png)

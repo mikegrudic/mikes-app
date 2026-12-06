@@ -13,6 +13,7 @@ from hrmodel.models import quad_f
 
 from mikes_app.core import efforts as E
 from mikes_app.core.curves import GradeCurve
+from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
 from mikes_app.store import efforts as SE
@@ -108,7 +109,7 @@ def test_run_curve_is_speed_times_the_fits_grade_factor(root):
 
 def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
     ids, fid = model_ui.seed(root)
-    out = efforts(client, fid)
+    out = efforts(client, fid, capability="false")  # the estimate runs on past the longest run
     assert out["sport"] == "run" and out["title"] == "Best grade-adjusted pace by duration, road runs"
     assert (
         out["x"][0] == 5
@@ -131,7 +132,8 @@ def test_runs_over_the_api_with_bands_ranges_and_a_comparison(root, client):
 
     # From and Through, and a second line over dates of its own
     days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]
-    out = efforts(client, fid, **{"from": days[2], "through": days[4], "compare": "dates", "cmp_from": days[5]})
+    q = {"from": days[2], "through": days[4], "compare": "dates", "cmp_from": days[5], "capability": "false"}
+    out = efforts(client, fid, **q)
     main, cmp = out["lines"]
     assert main["label"] == f"{days[2]} to {days[4]} (3 road runs)" and set(main["aid"]) <= set(ids[2:5])
     assert cmp["label"] == f"From {days[5]} (1 road run)" and set(cmp["aid"]) == {ids[5]}
@@ -147,7 +149,7 @@ def test_draws_equal_to_the_fit_give_a_zero_width_band(root, client):
     fit = Fit.load(d)
     fit.ensemble.draws = np.tile(fit.theta, (len(fit.ensemble.draws), 1))
     fit.save(d)
-    (line,) = efforts(client, fid)["lines"]
+    (line,) = efforts(client, fid, capability="false")["lines"]
     y = np.array(line["y"], float)
     for lv in (68, 95):
         assert np.allclose(line[f"lo{lv}"], y, rtol=1e-12) and np.allclose(line[f"hi{lv}"], y, rtol=1e-12)
@@ -234,7 +236,7 @@ def test_curves_are_cached_per_session_and_flags_invalidate(root, monkeypatch):
 
 def test_runs_monotone_line_and_race_table(root, client):
     ids, fid = model_ui.seed(root)
-    out = efforts(client, fid)
+    out = efforts(client, fid, capability="false")
     (line,) = out["lines"]
     mono, obs = np.array(line["y"], float), np.array(line["observed"]["y"], float)
     assert np.all(np.diff(mono) >= -1e-12) and np.all(mono <= obs + 1e-12)  # pace: never faster for longer
@@ -244,8 +246,9 @@ def test_runs_monotone_line_and_race_table(root, client):
     assert line["notes"][k].startswith("held ") and line["to_min"][k] - line["from_min"][k] > out["x"][k] / 60
 
     t = out["table"]
-    assert t["title"] == "Grade-adjusted distance covered, from the monotone curve" and "not race results" in t["note"]
-    assert [c["title"] for c in t["columns"]] == ["Distance", "Time", "Pace (/mi)", "Time, 68 %", "Set by"]
+    assert t["title"] == "Grade-adjusted distance covered: records from the monotone curve"
+    assert "not race results" in t["note"] and "estimate" not in t["note"]
+    assert [c["title"] for c in t["columns"]] == ["Distance", "Record", "Record pace (/mi)", "Record, 68 %", "Set by"]
     rows = {r["name"]: r for r in t["rows"]}
     assert list(rows)[:6] == ["400 m", "800 m", "1500 m", "1 mile", "3 km", "5 km"] and list(rows)[-1] == "100 miles"
     # the 20 min runs cover a mile but not 5 km
@@ -283,7 +286,7 @@ def test_a_run_covering_a_distance_in_one_stretch_counts_whole_between_grid_dura
     raw = fx.activity_fit(t, np.full(n, 140.0), start=fx.T0 + timedelta(days=16), speed=np.full(n, 4.0),
                           altitude=np.full(n, 300.0))  # fmt: skip
     (row,) = A.add_files(root, "me", [("9200_ACTIVITY.fit", raw)])["added"]
-    out = efforts(client, fid)
+    out = efforts(client, fid, capability="false")
     assert out["x"][-1] == lo and 4.0 * lo < 5000
     five = next(r for r in out["table"]["rows"] if r["name"] == "5 km")
     assert five["aid"] == row["id"] and five["time_s"] == pytest.approx(1250.0, rel=1e-9)
@@ -304,8 +307,8 @@ def test_comparison_columns_and_csv(root, client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     assert "best%20efforts%20road%20runs.csv" in r.headers["content-disposition"]
     lines = r.text.splitlines()
-    assert lines[0] == ("Distance,Distance (m),Time,Pace (/mi),Time 68 % low,Time 68 % high,Set on,From,To,Held for,"
-                        f'"Time, From {days[4]}","Pace, From {days[4]}"')  # fmt: skip
+    assert lines[0] == ("Distance,Distance (m),Record,Record pace (/mi),Record 68 % low,Record 68 % high,Set on,From,To,"
+                        f'Held for,Estimate,Estimate 68 % low,Estimate 68 % high,"Time, From {days[4]}","Pace, From {days[4]}"')  # fmt: skip
     cells = next(x for x in lines if x.startswith("1 mile,")).split(",")
     assert cells[1] == "1609.34" and cells[2] == mile["time"] and cells[3] == mile["pace"]
     assert cells[-2:] == [mile["cmp_time"], mile["cmp_pace"]]
@@ -354,7 +357,7 @@ def test_surface_selects_the_runs_and_everything_follows(root, client, monkeypat
     ids, fid = model_ui.seed(root)
     trail = add_trail_runs(root)
     assert [A.get_activity(root, "me", a)["surface"] for a in trail] == ["trail", "trail"]
-    out = {s: efforts(client, fid, surface=s) for s in ("road", "trail", "all")}
+    out = {s: efforts(client, fid, surface=s, capability="false") for s in ("road", "trail", "all")}
     assert efforts(client, fid)["surface"] == "road"  # the fit's own surface by default
     labels = {s: o["lines"][0]["label"] for s, o in out.items()}
     assert labels == {"road": "All (6 road runs)", "trail": "All (2 trail runs)", "all": "All (8 runs)"}
@@ -494,7 +497,7 @@ def test_a_steep_hike_is_not_a_record_by_the_bare_quadratic(root, client):
 
 def test_without_the_monotone_curve_the_observed_line_has_its_own_bands_and_notes(root, client):
     ids, fid = model_ui.seed(root)
-    on, off = efforts(client, fid), efforts(client, fid, monotone="false")
+    on, off = efforts(client, fid, capability="false"), efforts(client, fid, monotone="false", capability="false")
     (m,), (o,) = on["lines"], off["lines"]
     assert "observed" in m and "observed" not in o and o["label"] == m["label"]
     assert np.allclose(np.array(o["y"], float), np.array(m["observed"]["y"], float), equal_nan=True)
@@ -556,8 +559,8 @@ def test_the_fits_sessions_against_all(root, client, monkeypatch):
     ids, fid = model_ui.seed(root)  # the fit has the first 4 of 6 runs
     raw = fx.synth_run(60, fx.T0 + timedelta(days=5), corrupt=fast_stretch)
     (planted,) = A.add_files(root, "me", [("8800_ACTIVITY.fit", raw)])["added"]
-    every = efforts(client, fid, sessions="all")
-    fit = efforts(client, fid, sessions="fit")
+    every = efforts(client, fid, sessions="all", capability="false")
+    fit = efforts(client, fid, sessions="fit", capability="false")
     assert every["lines"][0]["label"] == "All (7 road runs)" and at(every, 0, 300, "aid") == planted["id"]
     assert fit["lines"][0]["label"] == "The fit's 4 road runs" and set(fit["lines"][0]["aid"]) <= set(ids[:4])
     assert fit["title"] == "Best grade-adjusted pace by duration, the fit's road runs" and fit["sessions_note"] is None
@@ -606,3 +609,79 @@ def test_rides_the_fits_sessions(root, client):
     out = efforts(client, fid, sessions="fit", compare="all")
     assert [ln["label"] for ln in out["lines"]] == ["The fit's 4 rides", "All (6 rides)"]
     assert out["title"] == "Best power by duration, the fit's rides"
+
+
+# --- the capability estimate ------------------------------------------------------------------------------------
+
+
+def test_runs_capability_series_and_its_column(root, client):
+    ids, fid = model_ui.seed(root)
+    out = efforts(client, fid)
+    cap, x = out["capability"], out["x"]
+    assert x[-1] >= 12 * 3600  # past the 20 min runs, to 12 h
+    assert all(len(cap[k]) == len(x) for k in ("y", "lo68", "hi68", "lo95", "hi95", "regime"))
+    y = np.array(cap["y"], float)
+    assert np.isnan(y[np.array(x) < 60]).all() and np.isfinite(y[np.array(x) >= 60]).all()
+    assert np.all(np.diff(y[np.isfinite(y)]) >= 0)  # pace: never faster for longer
+    for lo, hi in (("lo95", "lo68"), ("lo68", "y"), ("y", "hi68"), ("hi68", "hi95")):
+        a, b = np.array(cap[lo], float), np.array(cap[hi], float)
+        assert np.all(a[np.isfinite(y)] <= b[np.isfinite(y)] * (1 + 1e-12))
+    # tested where the record's pace is within 5 % of the estimate's, beyond past the longest run
+    rec = np.array(out["lines"][0]["y"], float)
+    reg = cap["regime"]
+    for k, d in enumerate(x):
+        if d < 60:
+            assert reg[k] is None
+        elif np.isnan(rec[k]):
+            assert reg[k] == "beyond"
+        else:
+            assert (reg[k] == "tested") == (y[k] >= 0.95 * rec[k]) and rec[k] >= y[k] * (1 - 1e-12)
+    assert {"tested", "untested", "beyond"} <= set(reg) and cap["beyond"] == "population shape only"
+    anchor = cap["anchor"]
+    assert anchor["note"].startswith("Level set by ") and "into it" in anchor["note"] and anchor["aid"] in ids
+    assert anchor["from_min"] < anchor["to_min"]
+    assert "near all-out" in out["note"]
+
+    # the table: the record's columns and the estimate's, its time where its pace covers the distance
+    t = out["table"]
+    assert [c["title"] for c in t["columns"]] == ["Distance", "Record", "Record pace (/mi)", "Record, 68 %", "Set by",
+                                                  "Estimate", "Estimate, 68 %"]  # fmt: skip
+    assert t["title"].endswith("and estimates") and "near all-out" not in t["note"] and "12 h" in t["note"]
+    rows = {r["name"]: r for r in t["rows"]}
+    five = rows["5 km"]
+    assert five["time_s"] is None and five["est_s"] > 0  # beyond the record, not the estimate
+    assert five["est_lo_s"] <= five["est_s"] <= five["est_hi_s"]
+    pace = np.interp(np.log(five["est_s"]), np.log(np.array(x)[np.isfinite(y)]), y[np.isfinite(y)])  # min/mi
+    assert pace * 60 / 1609.344 * 5000 == pytest.approx(five["est_s"], rel=2e-3)
+    assert five["est"] == fmt.duration(five["est_s"]) and five["est_interval"].count("–") == 1
+    assert rows["100 miles"]["est"] == "over 12 h"
+    mile = rows["1 mile"]
+    assert mile["est_s"] <= mile["time_s"]  # never slower than the record
+    # the CSV
+    csv = client.get(f"/api/p/me/fits/{fid}/efforts.csv").text.splitlines()
+    assert csv[0].endswith("Set on,From,To,Held for,Estimate,Estimate 68 % low,Estimate 68 % high")
+    cells = next(x for x in csv if x.startswith("5 km,")).split(",")
+    assert cells[-3:] == [five["est"], fmt.duration(five["est_lo_s"]), fmt.duration(five["est_hi_s"])]
+
+
+def test_capability_off_and_rides_have_none(root, client):
+    _ids, fid = model_ui.seed(root)
+    off = efforts(client, fid, capability="false")
+    assert off["capability"] is None and off["x"][-1] == E.DURATIONS[E.DURATIONS <= 1199][-1]
+    assert "Estimate" not in [c["title"] for c in off["table"]["columns"]] and "near all-out" not in off["note"]
+    csv = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"capability": "false"}).text.splitlines()
+    assert "Estimate" not in csv[0]
+    _, ride_fid = seed_rides(root)
+    ride = efforts(client, ride_fid, capability="true")
+    assert ride["capability"] is None and "Estimate" not in [c["title"] for c in ride["table"]["columns"]]
+    assert "Estimate" not in client.get(f"/api/p/me/fits/{ride_fid}/efforts.csv").text.splitlines()[0]
+
+
+def test_capability_is_for_the_main_range_only(root, client):
+    ids, fid = model_ui.seed(root)
+    days = [SE.local_date(A.get_activity(root, "me", a)).isoformat() for a in ids]
+    out = efforts(client, fid, compare="dates", cmp_from=days[4])
+    alone = efforts(client, fid)
+    assert out["capability"]["y"] == alone["capability"]["y"]  # the comparison range does not enter it
+    t = [c["title"] for c in out["table"]["columns"]]
+    assert t[-4:] == ["Estimate", "Estimate, 68 %", f"Time, From {days[4]}", f"Pace, From {days[4]}"]

@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 from hrmodel.fit import Fit
 
+from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
 from mikes_app.core.curves import outside_with_strava
 from mikes_app.store import activities as A
@@ -41,7 +42,8 @@ class Line:
     seconds on its session's clock; ``env.which`` indexes ``rows``. ``draws`` (K, D) is the envelope under each
     parameter draw, for runs under a fit with draws. ``mono`` and ``mono_draws`` are the same made monotone.
     ``tail`` holds the sessions' longest windows that lie off the grid and set the monotone curve (see
-    ``E.tail_points``), ``tail_draws`` (K, T) their means under each draw."""
+    ``E.tail_points``), ``tail_draws`` (K, T) their means under each draw. ``cap`` is the capability estimate
+    (see ``mikes_app.core.capability``), for the first range of runs when asked."""
 
     lo: date | None
     hi: date | None
@@ -52,6 +54,7 @@ class Line:
     tail_draws: np.ndarray | None = None
     mono: E.Envelope | None = None
     mono_draws: np.ndarray | None = None
+    cap: C.Capability | None = None
 
 
 SURFACES = ("road", "trail", "all")
@@ -254,11 +257,11 @@ def fit_range(meta: dict) -> tuple[date | None, date | None]:
     return lo, date.fromisoformat(w["until"])
 
 
-def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None):
+def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None, capability: bool = False):
     """(source, [Line per range], skipped): the best efforts of the fit's sport in each range. A range is (from,
     through), inclusive local dates (None for open), over the runs of ``surface`` (see ``candidates``; None: the
     fit's own, see ``fit_surface``, which ``source.surface`` then holds); or (from, through, ids), exactly the
-    sessions in ``ids``, whatever their dates and surface."""
+    sessions in ``ids``, whatever their dates and surface. With ``capability``, runs' first line has its estimate."""
     src = Source(root, pid, fid)
     src.surface = None if src.sport != "run" else surface or fit_surface(src.meta)
     if src.surface not in (None, *SURFACES):
@@ -284,6 +287,8 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=No
         held, mean, at = np.array([by_id[r["id"]][2] for r in rs], float).reshape(len(rs), 3).T
         env = E.envelope(best, start)
         lines.append(Line(rng[0], rng[1], rs, env, E.tail_points(env, held, mean, at)))
+        if capability and src.sport == "run" and len(lines) == 1:  # the main range only
+            lines[0].cap = C.estimate(best, start, np.c_[held, mean, at])
     ens = src.fit.ensemble
     if src.sport == "run" and ens is not None and len(ens.draws):
         draw_envelopes(src, lines, by_id)

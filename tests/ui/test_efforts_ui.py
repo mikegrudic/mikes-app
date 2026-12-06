@@ -17,8 +17,10 @@ _spec = importlib.util.spec_from_file_location("efforts_api", TESTS / "server" /
 efforts_api = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(efforts_api)
 
-POINT = """el => { const u = el.chart.u, i = Math.floor(u.data[0].length * 0.6);
+# 60 % of the way along the main line (the estimate takes the axis on past it)
+POINT = """el => { const u = el.chart.u, i = Math.floor((u.data[1].findLastIndex((v) => v != null) + 1) * 0.6);
   return { i, x: u.valToPos(u.data[0][i], 'x'), y: u.valToPos(u.data[1][i], 'y') }; }"""
+CAP_SERIES = 11  # the estimate's readout, 4 band edges in the runs' range and 4 past it, its tested and untested lines
 
 
 def open_view(page):
@@ -68,8 +70,8 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     cmp_from.dispatch_event("change")
     head = model.locator("[data-tab=efforts] .m-plothead").first
     expect(head).to_contain_text("From 2026-09-05 (4 road runs)")
-    # x, 2 monotone lines, 8 band edges, 2 observed lines
-    model.wait_for_function("document.querySelector('.m-eff').chart.u.series.length === 13")
+    # x, 2 monotone lines, 8 band edges, 2 observed lines; the estimate's readout, 8 band edges and 2 lines
+    model.wait_for_function("document.querySelector('.m-eff').chart.u.series.length === 24")
 
     efforts_api.seed_rides(tmp_path / "data")
     model.reload()
@@ -81,6 +83,7 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     expect(head.first).to_contain_text("Power = work / time")
     expect(head.nth(1)).to_contain_text("Work at best average power")
     expect(head.first).not_to_contain_text("68 %")  # recorded power: no band
+    expect(model.locator("[data-tab=efforts] label", has_text="Capability estimate")).to_be_hidden()  # runs only
     model.wait_for_timeout(300)
     over = model.locator(".m-eff .u-over").bounding_box()
     p = model.locator(".m-eff").evaluate(POINT)
@@ -111,9 +114,9 @@ def test_race_table_monotone_line_and_row_click(model):
 
     table = model.locator("[data-tab=efforts] .m-efftable")
     expect(model.locator("[data-tab=efforts] .m-efftablehead")).to_contain_text(
-        "Grade-adjusted distance covered, from the monotone curve"
+        "Grade-adjusted distance covered: records from the monotone curve"
     )
-    expect(table.locator("thead")).to_contain_text("Time, 68 %")
+    expect(table.locator("thead")).to_contain_text("Record, 68 %")
     mile = table.locator("tbody tr", has_text="1 mile")
     expect(mile).to_have_class(re.compile("m-pickable"))
     expect(mile.locator("td").nth(1)).to_have_text(re.compile(r"^\d+:\d\d$"))
@@ -175,11 +178,11 @@ def test_monotone_toggle(model):
     before = table.inner_text()
     expect(head).to_contain_text("All, observed")
     n_on = model.locator(".m-eff").evaluate("el => el.chart.u.series.length")
-    assert n_on == 7  # x, the monotone line, 4 band edges, the observed line
+    assert n_on == 7 + CAP_SERIES  # x, the monotone line, 4 band edges, the observed line, and the estimate's
 
     model.locator("[data-tab=efforts] label", has_text="Monotone").click()  # 98.css hides the box itself
     expect(head).not_to_contain_text("observed")
-    model.wait_for_function("document.querySelector('.m-eff')?.chart?.u.series.length === 6")
+    model.wait_for_function(f"document.querySelector('.m-eff')?.chart?.u.series.length === {6 + CAP_SERIES}")
     labels = model.locator(".m-eff").evaluate("el => el.chart.u.series.map((s) => s.label)")
     assert labels[1] == "All (6 road runs)" and not any("observed" in x for x in labels)
     note = model.locator("[data-tab=efforts] .m-note").last.inner_text()
@@ -209,7 +212,7 @@ def test_monotone_toggle(model):
     model.get_by_role("tab", name="Best efforts").click()
     model.locator(".m-eff canvas").first.wait_for()
     expect(model.locator("[data-tab=efforts] .m-plothead").first).not_to_contain_text("observed")
-    assert not model.locator("[data-tab=efforts] input[type=checkbox]").last.is_checked()
+    assert not model.locator("[data-tab=efforts] .m-check", has_text="Monotone").locator("input").is_checked()
 
 
 def test_sessions_choice_follows_the_fit(model, tmp_path):
@@ -269,3 +272,53 @@ def test_sessions_choice_follows_the_fit(model, tmp_path):
     model.get_by_role("tab", name="Best efforts").click()
     expect(model.locator("select[aria-label='Sessions']")).to_have_value("fit")
     expect(model.locator("[data-tab=efforts] .m-plothead").first).to_contain_text("The fit's 2 road runs")
+
+
+def test_capability_estimate_its_regimes_anchor_column_and_toggle(model):
+    open_view(model)
+    head = model.locator("[data-tab=efforts] .m-plothead").first
+    table = model.locator("[data-tab=efforts] .m-efftable")
+    cap = httpx.get(f"{model.base}/api/p/me/fits/{model.fid}/efforts").json()["capability"]
+    expect(head).to_contain_text("Capability estimate")
+    expect(head).to_contain_text("population shape only")
+    expect(head).to_contain_text(cap["anchor"]["note"])  # "Level set by <date>, <stretch> into it"
+    expect(table.locator("thead")).to_contain_text("Estimate, 68 %")
+    expect(table.locator("tbody tr", has_text="10 km")).to_contain_text(re.compile(r"\d+:\d\d–\d+:\d\d"))
+
+    # solid where tested, dashed elsewhere: the dashes join the solid pieces at their ends
+    u = model.locator(".m-eff").evaluate(
+        "el => { const u = el.chart.u; return u.series.map((s, k) => ({ label: s.label, dash: s.dash || null,"
+        " data: u.data[k] })); }"
+    )
+    by = {s["label"]: s for s in u}
+    solid, dashed = by["Capability estimate, tested"], by["Capability estimate, untested"]
+    reg = cap["regime"]
+    assert solid["dash"] is None and dashed["dash"]
+    assert [v is not None for v in solid["data"]] == [r == "tested" for r in reg]
+    assert all((v is not None) == (r in ("untested", "beyond")) for v, r in zip(dashed["data"], reg, strict=True)
+               if r != "tested")  # fmt: skip
+
+    # the cursor readout past the longest run: the estimate and its band
+    i = len(reg) - 10
+    assert reg[i] == "beyond"
+    over = model.locator(".m-eff .u-over").bounding_box()
+    px = model.locator(".m-eff").evaluate(f"el => el.chart.u.valToPos(el.chart.u.data[0][{i}], 'x')")
+    model.mouse.move(over["x"] + px, over["y"] + over["height"] / 2)
+    expect(model.locator(".m-eff .chart-tip")).to_contain_text(
+        re.compile(r"Capability estimate \d+:\d\d /mi \(68 %: \d+:\d\d–\d+:\d\d, 95 %: \d+:\d\d–\d+:\d\d\)")
+    )
+
+    # off: no series, key, column or anchor, and it stays off
+    n = len(u)
+    model.locator("[data-tab=efforts] label", has_text="Capability estimate").click()
+    model.wait_for_function(f"document.querySelector('.m-eff')?.chart?.u.series.length === {n - CAP_SERIES}")
+    expect(head).not_to_contain_text("Level set by")
+    expect(head).not_to_contain_text("Capability estimate")
+    expect(table.locator("thead")).not_to_contain_text("Estimate")
+    model.reload()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
+    model.get_by_role("tab", name="Best efforts").click()
+    model.locator(".m-eff canvas").first.wait_for()
+    expect(model.locator("[data-tab=efforts] .m-plothead").first).not_to_contain_text("Capability estimate")
+    box = model.locator("[data-tab=efforts] .m-check", has_text="Capability estimate").locator("input")
+    assert not box.is_checked()

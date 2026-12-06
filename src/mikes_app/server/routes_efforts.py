@@ -1,6 +1,6 @@
 """The Model tab's Best efforts view: best grade-adjusted pace (runs) or power (rides) held for each duration, as
-observed and made monotone, and a table from the monotone curve (race distances for runs, standard durations for
-rides), also as CSV."""
+observed and made monotone, for runs with a capability estimate, and a table from the monotone curve (race
+distances for runs, with the estimate's times; standard durations for rides), also as CSV."""
 
 import csv
 import io
@@ -11,6 +11,7 @@ from urllib.parse import quote
 import numpy as np
 from fastapi import APIRouter, Query, Request, Response
 
+from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
@@ -38,6 +39,13 @@ MONO_STR = ("The monotone curve takes, at each duration, the best effort held fo
             "longer effort was also held for every shorter time.")  # fmt: skip
 SESSIONS = ("", "all", "range", "fit", "custom")  # all dates, the fit's dates, the fit's sessions, typed dates
 SURFACE_STR = {"road": "road runs", "trail": "trail runs", "all": "all runs"}
+BEYOND_STR = "population shape only"
+CAP_STR = ("The capability estimate, the fastest pace you could hold for each duration, is the median of curve "
+           "shapes from a population of runners, each lowered until it touches your best efforts from 1 min, with "
+           "bands from resampling the runs: solid where an effort comes within 5 % of it, dashed where none does, "
+           "and past your longest run resting on the population's shape alone. It assumes the effort that sets its "
+           "level (named in the key) was near all-out; if that effort was easier, the whole curve is too slow by as "
+           "much.")  # fmt: skip
 
 
 def _day(value: str, what: str) -> date | None:
@@ -156,6 +164,27 @@ def line_out(line: SE.Line, label: str, cols: np.ndarray, to_y, ens, monotone: b
     return out
 
 
+def capability_out(cap: C.Capability, line: SE.Line, cols: np.ndarray, to_y) -> dict:
+    """The estimate at the durations ``cols`` (null off its grid) with its 68 / 95 % bands, each point's regime,
+    and the effort it is set by."""
+    on = np.isin(E.DURATIONS[cols], cap.d)
+    k = np.searchsorted(cap.d, E.DURATIONS[cols])
+
+    def put(a):
+        return np.where(on, np.asarray(a)[np.minimum(k, len(cap.d) - 1)], np.nan)
+
+    out = {"label": "Capability estimate", "y": to_y(put(cap.v)), "beyond": BEYOND_STR,
+           "regime": [str(cap.regime[i]) if o else None for i, o in zip(k, on, strict=True)]}  # fmt: skip
+    for level in LEVELS:
+        a, b = to_y(put(getattr(cap, f"lo{level}"))), to_y(put(getattr(cap, f"hi{level}")))
+        out[f"lo{level}"], out[f"hi{level}"] = np.fmin(a, b), np.fmax(a, b)
+    who, start, held = cap.anchor
+    w = Where(line.rows[who], start, held, held)
+    lo, hi = w.zoom()
+    out["anchor"] = {"note": f"Level set by {w.note()}", "aid": w.row["id"], "from_min": lo, "to_min": hi}
+    return out
+
+
 def _finite(arrays) -> np.ndarray:
     v = np.concatenate([np.asarray(a, float) for a in arrays if a is not None] or [np.zeros(0)])
     return v[np.isfinite(v)]
@@ -179,17 +208,21 @@ def table_curve(line: SE.Line, lo: float) -> tuple[np.ndarray, E.Envelope, np.nd
 def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: str, ens) -> dict:
     """For each race distance, the first duration at which the monotone grade-adjusted speed covers it (see
     ``E.cover_times`` and ``table_curve``), with the pace, a 68 % interval from the draws and the session that set
-    it."""
+    it; and with the main line's capability estimate, its time and 68 % interval."""
     unit = pace_unit(units)
     main = lines[0]
     d, mono, mono_draws = table_curve(main, E.DURATIONS[cols[0]])
     banded = main.mono_draws is not None and ens is not None and _band(ens, main.mono_draws[:, :1], 68)[0] is not None
     cmp_label = labels[1].split(" (")[0] if len(lines) > 1 else None
-    columns = [{"key": "name", "title": "Distance"}, {"key": "time", "title": "Time", "num": True},
-               {"key": "pace", "title": f"Pace (/{unit})", "num": True}]  # fmt: skip
+    cap = main.cap
+    columns = [{"key": "name", "title": "Distance"}, {"key": "time", "title": "Record", "num": True},
+               {"key": "pace", "title": f"Record pace (/{unit})", "num": True}]  # fmt: skip
     if banded:
-        columns.append({"key": "interval", "title": "Time, 68 %", "num": True})
+        columns.append({"key": "interval", "title": "Record, 68 %", "num": True})
     columns.append({"key": "set", "title": "Set by"})
+    if cap:
+        columns += [{"key": "est", "title": "Estimate", "num": True},
+                    {"key": "est_interval", "title": "Estimate, 68 %", "num": True}]  # fmt: skip
     if cmp_label:
         columns += [{"key": "cmp_time", "title": f"Time, {cmp_label}", "num": True},
                     {"key": "cmp_pace", "title": f"Pace, {cmp_label}", "num": True}]  # fmt: skip
@@ -213,6 +246,12 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
                 r["interval"] = f"{fmt.duration(lo)}–" + (fmt.duration(hi) if np.isfinite(hi) else NOT_COVERED)
         else:
             r.update(time=fmt.MISSING, pace="", set=NOT_COVERED)
+        if cap:
+            ts = cap.race(dist)  # the faster band edge gives the shorter time
+            cells = [fmt.duration(t) if np.isfinite(t) else outside(cap, v, dist)
+                     for t, v in zip(ts, (cap.v, cap.hi68, cap.lo68), strict=True)]  # fmt: skip
+            r.update(est_s=ts[0], est_lo_s=ts[1], est_hi_s=ts[2], est=cells[0],
+                     est_interval=f"{cells[1]}–{cells[2]}" if np.isfinite(ts[1:]).any() else "")  # fmt: skip
         if cmp_label:
             ct, _ = E.cover_times(cmp_mono.best, dist, cmp_d)
             ok = np.isfinite(ct)
@@ -221,13 +260,23 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
             r["cmp_pace"] = pace_cell(ct / dist, units) if ok else ""
         rows.append(r)
     note = (
-        "Flat-equivalent, not race results: where the monotone curve's grade-adjusted pace first covers "
-        "each distance, interpolated between its durations, and a session's longest stretch counts whole where "
-        "it ends between them. Nothing is extrapolated past the longest effort. "
+        "Flat-equivalent, not race results: the record is where the monotone curve's grade-adjusted pace first "
+        "covers each distance, interpolated between its durations, and a session's longest stretch counts whole "
+        "where it ends between them; it is not extrapolated past the longest effort. "
         f"{MONO_STR}"
     )
-    return {"title": "Grade-adjusted distance covered, from the monotone curve", "columns": columns, "rows": rows,
-            "note": note, "unit": unit, "banded": banded, "cmp_label": cmp_label}  # fmt: skip
+    if cap:
+        note += (" The estimate is where the capability estimate covers it, from 1 min to 12 h; it is as fast as the "
+                 "effort that sets its level was hard.")  # fmt: skip
+    title = "Grade-adjusted distance covered: records from the monotone curve" + (", and estimates" if cap else "")
+    return {"title": title, "columns": columns, "rows": rows, "note": note, "unit": unit, "banded": banded,
+            "cmp_label": cmp_label, "estimate": bool(cap)}  # fmt: skip
+
+
+def outside(cap: C.Capability, v: np.ndarray, dist: float) -> str:
+    """Why the curve ``v`` (on the estimate's grid) gives no time for ``dist``: covered by its first duration, or
+    not by its last (which is past C.T_MAX)."""
+    return f"under {duration_name(cap.d[0])}" if v[0] * cap.d[0] >= dist else f"over {C.T_MAX / 3600:g} h"
 
 
 def ride_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray) -> dict:
@@ -270,9 +319,10 @@ def table_csv(sport: str, table: dict) -> str:
     w = csv.writer(out, lineterminator="\n")
     cmp = table["cmp_label"]
     if sport == "run":
-        head = ["Distance", "Distance (m)", "Time", f"Pace (/{table['unit']})"]
-        head += ["Time 68 % low", "Time 68 % high"] if table["banded"] else []
+        head = ["Distance", "Distance (m)", "Record", f"Record pace (/{table['unit']})"]
+        head += ["Record 68 % low", "Record 68 % high"] if table["banded"] else []
         head += ["Set on", "From", "To", "Held for"]
+        head += ["Estimate", "Estimate 68 % low", "Estimate 68 % high"] if table["estimate"] else []
         head += [f"Time, {cmp}", f"Pace, {cmp}"] if cmp else []
         w.writerow(head)
         for r in table["rows"]:
@@ -282,6 +332,8 @@ def table_csv(sport: str, table: dict) -> str:
                 lo, hi = r.get("lo_s"), r.get("hi_s")
                 row += [fmt.duration(lo) if lo else "", fmt.duration(hi) if hi and np.isfinite(hi) else ""]
             row += [c.get("set_on", ""), c.get("from", ""), c.get("to", ""), c.get("held", "")]
+            if table["estimate"]:
+                row += [fmt.duration(r[k]) if np.isfinite(r[k]) else "" for k in ("est_s", "est_lo_s", "est_hi_s")]
             row += [r["cmp_time"] if r["cmp_s"] else "", r["cmp_pace"]] if cmp else []
             w.writerow(row)
     else:
@@ -306,7 +358,8 @@ def plural(n: int, what: str) -> str:
 
 
 def compute(request: Request, pid: str, fid: str, from_: str, through: str, compare: str, cmp_from: str,
-            cmp_through: str, surface: str, monotone: bool = True, sessions: str = "") -> dict:  # fmt: skip
+            cmp_through: str, surface: str, monotone: bool = True, sessions: str = "",
+            capability: bool = True) -> dict:  # fmt: skip
     root = request.app.state.root
     units = get_profile(root, pid)["units"]
     meta = F.read_meta(root, pid, fid)
@@ -342,7 +395,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         today = datetime.now().astimezone().date()
         ranges.append((today - timedelta(days=int(compare) - 1), today))
         labels.append(range_label(None, None, int(compare)))
-    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges, surface or None)
+    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges, surface or None, capability)
     run = src.sport == "run"
     ens = src.fit.ensemble
     what = "rides" if not run else "runs" if src.surface == "all" else f"{src.surface} runs"
@@ -377,6 +430,9 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     lo_s = RUN_MIN_S if run else 1
     top = np.flatnonzero(reach)
     last = E.DURATIONS[top[-1]] if len(top) else 0
+    cap = lines[0].cap
+    if cap:
+        last = max(last, cap.d[-1])  # the estimate goes on past the longest run
     cols = np.flatnonzero((E.DURATIONS >= lo_s) & (E.DURATIONS <= last))
     d = E.DURATIONS[cols]
 
@@ -391,7 +447,8 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
             return np.asarray(v, float)
 
     out_lines = [line_out(ln, lab, cols, to_y, ens, monotone) for ln, lab in zip(lines, labels, strict=True)]
-    arrays = [ln.get(k) for ln in out_lines for k in ("y", "lo95", "hi95", "lo68", "hi68")]
+    cap_out = capability_out(cap, lines[0], cols, to_y) if cap else None
+    arrays = [ln.get(k) for ln in out_lines + [cap_out or {}] for k in ("y", "lo95", "hi95", "lo68", "hi68")]
     values = _finite(arrays + [ln["observed"]["y"] for ln in out_lines if "observed" in ln])
     out = {
         "sport": src.sport,
@@ -408,6 +465,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         "x_ticks": [[k, v] for k, v in E.TICKS.items() if len(d) and d[0] <= k <= d[-1]],
         "x_format": fmt.hint("clock"),
         "lines": out_lines,
+        "capability": cap_out,
         "reference": None,
         "work": None,
     }
@@ -459,6 +517,8 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
                      "sessions at each duration), so a draw's own best elsewhere is missed. ")  # fmt: skip
         else:
             note += "The fit has too few parameter draws for a band. "
+        if cap:
+            note += f"{CAP_STR} "
     else:
         note = (f"Recorded power. {mono}{rules}The dashed curve is constant work, P = W / t, fitted to the first "
                 f"{'monotone' if monotone else 'observed'} line. ")  # fmt: skip
@@ -482,16 +542,19 @@ def efforts(
     surface: str = "",
     monotone: bool = True,
     sessions: str = "",
+    capability: bool = True,
 ):
     """Best efforts of every non-excluded session of the fit's sport from ``from`` through ``through`` (local
     dates, empty for open), and with ``compare`` ("dates" for cmp_from..cmp_through, or a number of days ending
     today) a second line; for runs, those of ``surface`` (road, trail or all; empty for the fit's). With
     ``monotone`` (the default) each line comes monotone (with bands for runs under a fit with draws) and as
     observed; without, as observed only, with its own bands, notes and the reference fitted to it. Runs:
-    grade-adjusted pace under the fit's grade factor and the race-distance table; rides: power, the constant-work
-    reference curve, work against duration and the standard-duration table. The tables are always from the
-    monotone curve."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, monotone, sessions)
+    grade-adjusted pace under the fit's grade factor and the race-distance table, and with ``capability`` (the
+    default) the main line's capability estimate, from 1 min to 12 h, with its times in the table; rides: power,
+    the constant-work reference curve, work against duration and the standard-duration table. The tables' records
+    are always from the monotone curve."""
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, monotone, sessions,
+                  capability)  # fmt: skip
     if out["table"]:
         for r in out["table"]["rows"]:
             del r["csv"]
@@ -510,9 +573,11 @@ def efforts_csv(
     cmp_through: str = "",
     surface: str = "",
     sessions: str = "",
+    capability: bool = True,
 ):
-    """The Best efforts table as CSV, for the same query as the view (always from the monotone curve)."""
-    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, sessions=sessions)
+    """The Best efforts table as CSV, for the same query as the view (records always from the monotone curve)."""
+    out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, sessions=sessions,
+                  capability=capability)  # fmt: skip
     if not out["table"]:
         raise ValueError("no sessions in this range")
     name = f"best efforts {out['set']}.csv"
