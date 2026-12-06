@@ -257,3 +257,15 @@ def test_real_fit_job_matches_legacy_goldens(tmp_path):
     assert np.allclose(f.theta, z["theta"], rtol=1e-6, atol=0)
     assert np.allclose(np.concatenate(f.h), z["h"], rtol=1e-6, atol=0)
     assert f.cost == pytest.approx(float(z["cost"]), rel=1e-6)
+
+
+def test_a_stored_ride_request_normalizes_again():
+    """A ride's stored request has surface None; normalizing it again, as a refit does, must not reject it."""
+    stored = F.normalize({"sport": "ride", "window": {"kind": "boxcar", "days": 120}})
+    assert stored["surface"] is None
+    again = F.normalize(stored)
+    assert again["sport"] == "ride" and again["surface"] is None
+    meta = {"id": "x", "params": stored}
+    assert F.normalize(F.refit_request(meta))["sport"] == "ride"
+    with pytest.raises(ValueError, match="surface must be"):
+        F.normalize({"sport": "run", "surface": "gravel"})

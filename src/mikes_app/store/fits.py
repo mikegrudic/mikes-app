@@ -366,8 +366,8 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     ids = p.get("ids")
     if ids is not None and (not isinstance(ids, list) or not ids):
         raise ValueError("ids must be a non-empty list of activity ids, or null")
-    surface = p.get("surface", "road")
-    if surface not in ("road", "trail", "both"):
+    surface = p.get("surface") or "road"  # a stored ride request has None
+    if sport == "run" and surface not in ("road", "trail", "both"):
         raise ValueError("surface must be road, trail or both")
     speed = p.get("speed") or st["speed"]
     if speed not in SPEEDS:
