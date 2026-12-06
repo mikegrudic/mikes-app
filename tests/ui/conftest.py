@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -30,33 +31,47 @@ def app_url(tmp_path):
 
 
 def serve(tmp_path, env=None):
-    """Start the server on a free port with data in ``tmp_path/data``; yield its URL, then stop it."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    argv = ["serve", "--port", str(port), "--data", str(tmp_path / "data"), "--no-browser"]
-    proc = subprocess.Popen(
-        [sys.executable, "-c", "from mikes_app.cli import main; main()", *argv],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=env,
-    )
-    url = f"http://127.0.0.1:{port}"
+    """Start the server on a free port with data in ``tmp_path/data``; yield its URL, then stop it. Under parallel
+    workers a port can be taken between choosing and binding it, so the server must report this data root, and a
+    server that fails to start is retried on another port."""
+    data = tmp_path / "data"
+    for _ in range(5):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        argv = ["serve", "--port", str(port), "--data", str(data), "--no-browser"]
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "from mikes_app.cli import main; main()", *argv],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+        url = f"http://127.0.0.1:{port}"
+        if _started(proc, url, data):
+            break
+        proc.terminate()
+        proc.wait(10)
+    else:
+        raise RuntimeError("the server did not start")
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                if httpx.get(url + "/api/meta", timeout=1).status_code == 200:
-                    break
-            except httpx.HTTPError:
-                pass
-            if time.monotonic() > deadline or proc.poll() is not None:
-                raise RuntimeError("the server did not start")
-            time.sleep(0.1)
         yield url
     finally:
         proc.terminate()
         proc.wait(10)
+
+
+def _started(proc, url, data, timeout=20) -> bool:
+    """Whether ``proc`` came up at ``url`` serving ``data`` (not another worker's server on the same port)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and proc.poll() is None:
+        try:
+            r = httpx.get(url + "/api/meta", timeout=1)
+            if r.status_code == 200 and Path(r.json().get("data", "")).resolve() == data.resolve():
+                return True
+        except (httpx.HTTPError, ValueError):
+            pass
+        time.sleep(0.1)
+    return False
 
 
 @pytest.fixture

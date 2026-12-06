@@ -26,7 +26,14 @@ dependencies = [
 [project.optional-dependencies]
 finder = ["vertmaxxer @ git+https://github.com/mikegrudic/vertmaxxer"]  # not on PyPI
 garmin = ["garmin-connect-personal-api-python"]
-test = ["pytest", "httpx", "pytest-playwright", "garmin-fit-sdk", "pillow"]
+test = [
+    "pytest",
+    "httpx",
+    "pytest-playwright",
+    "garmin-fit-sdk",
+    "pillow",
+    "pytest-xdist>=3.8.0",
+]
 gtk = ["pywebview[gtk]"]  # Linux: the window through WebKitGTK
 qt = ["pywebview[qt]"]  # Linux: the window through Qt WebEngine
 
@@ -50,4 +57,5 @@ markers = [
     "local: needs private data under tests/local",
     "ui: browser smoke tests (Playwright)",
 ]
-addopts = "-m 'not network and not slow'"
+# up to 8 parallel workers: more gave no speed-up on 16 cores and made browser tests flaky; -n0 runs serially
+addopts = "-m 'not network and not slow' -n auto --maxprocesses 8"

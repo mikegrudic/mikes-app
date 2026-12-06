@@ -33,7 +33,10 @@ packages it names come ahead of the environment's own (pytest itself then fails 
 ```
 uv run pytest                                # all but the slow and network tests
 uv run pytest -m "local or not local"        # every test, slow and network ones too
+uv run pytest -n0 tests/ui/test_shell.py     # serially, e.g. to debug one test with print or pdb
 ```
+
+Tests run in parallel on up to 8 workers (pytest-xdist), about 1.5 minutes for the default set on 16 cores.
 
 The browser tests (`tests/ui`) drive the real server in Playwright's Chromium, with map tiles answered locally.
 Fixtures derived from real activities live only in `tests/local/`, which git ignores; tests marked `local` need
