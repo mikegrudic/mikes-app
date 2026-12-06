@@ -648,7 +648,7 @@ export function mount(el, ctx) {
       }, c.title, on > 0 ? ' ▲' : on < 0 ? ' ▼' : null);
     }));
     const body = h('tbody', {}, rows.map((r) => {
-      const cls = [r.kind === 'distance' ? null : 'waypoint', r.x === splitAt ? 'highlighted' : null].filter(Boolean).join(' ');
+      const cls = [r.kind === 'distance' ? null : 'split-waypoint', r.x === splitAt ? 'highlighted' : null].filter(Boolean).join(' ');
       const tr = h('tr', { class: cls || null, title: 'Show on the profile and map' },
         cols.map((c) => h('td', { class: c.align === 'right' ? 'num' : null }, r[c.key])));
       tr.addEventListener('click', () => {

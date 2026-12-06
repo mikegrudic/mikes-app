@@ -104,6 +104,24 @@ def test_splits_tab_sorts_shows_and_saves(app, import_route):
     )
 
 
+def test_waypoint_rows_line_up_and_respond(app, import_route):
+    planned(app, import_route)
+    mode = app.locator("select", has=app.locator("option", has_text="Distance + waypoints"))
+    mode.select_option("distance-waypoints")
+    app.get_by_role("tab", name="Splits", exact=True).click()
+    wpt = app.locator(".plan-splits-table tbody tr.split-waypoint")
+    wpt.first.wait_for()
+    heads = app.locator(".plan-splits-table thead th")
+    cells = wpt.first.locator("td")
+    assert cells.count() == heads.count()
+    for i in range(heads.count()):  # each cell under its column, not flowed together
+        h, c = heads.nth(i).bounding_box(), cells.nth(i).bounding_box()
+        assert abs(h["x"] - c["x"]) < 1 and abs(h["width"] - c["width"]) < 1, (i, h, c)
+    wpt.first.click()  # a waypoint row takes clicks like the others
+    expect(wpt.first).to_have_class("split-waypoint highlighted")
+    expect(app.locator(".map-cursor")).to_have_count(1)
+
+
 def test_lower_half_and_side_panel_fold_away(app, import_route):
     planned(app, import_route)
     width = "() => Math.round(document.querySelector('#route-map').getBoundingClientRect().width)"
