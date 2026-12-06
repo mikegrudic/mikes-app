@@ -95,7 +95,8 @@ The heading gives the workout's or route's time and distance, the fit (with its 
 error) and the baseline used. For a run it also gives the **grade-adjusted** distance, $\sum v\,f(g)\,\Delta t$
 with $f$ the fit's grade factor at its fitted parameters (on the chosen surface, for a route under a fit with
 separate grade curves): the distance on the flat at the same effort. It equals the distance on the flat and
-exceeds it on a treadmill incline (`2mi @ 7:00/mi +4%` covers $2 f(4\,\%)$ miles). Under it, the workout's pace or power, then the forecast heart rate: the model is
+exceeds it on a treadmill incline (`2mi @ 7:00/mi +4%` covers $2 f(4\,\%)$ miles). The **average GAP** is the time
+over that distance. Under it, the workout's pace or power, then the forecast heart rate: the model is
 run under each of the fit's parameter draws, each with its own baseline drawn from the trend forecast (or all
 with the one you typed), and the chart shows the median with a 68 % band, a 95 % band when the fit has at least
 200 draws, and the outer band when asked for. Heat, altitude and how you actually run the session are not

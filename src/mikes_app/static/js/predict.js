@@ -471,7 +471,7 @@ export function mount(el, ctx) {
     while (resultCharts.length) resultCharts.pop().destroy();
     clear(resultHead,
       h('div', { class: 'pred-title' }, h('b', {}, r.title), ` · ${r.totals.duration_str}`, r.totals.distance_str ? ` · ${r.totals.distance_str}` : '',
-        r.totals.graded_str ? h('span', { class: 'pred-graded', title: 'The distance on the flat at the same effort, under the fit’s grade factor' }, ` · ${r.totals.graded_str} grade-adjusted`) : ''),
+        r.totals.graded_str ? h('span', { class: 'pred-graded', title: 'The distance on the flat at the same effort, under the fit’s grade factor' }, ` · ${r.totals.graded_str} grade-adjusted · average GAP ${r.totals.gap_str}`) : ''),
       h('table', { class: 'kv pred-facts' }, h('tbody', {},
         h('tr', {}, h('th', {}, 'Fit'), h('td', {}, `${r.fit.label} · ${r.fit.n_draws} ${r.fit.method} draws · held-out error ${r.fit.heldout_str}`)),
         h('tr', {}, h('th', {}, 'Baseline'), h('td', {}, h('b', {}, r.baseline.str), ` ${r.baseline.detail}`)))));

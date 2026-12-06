@@ -13,6 +13,7 @@ from hrmodel.fit import fit, jackknife
 from hrmodel.models import RunGapModel, quad_f
 from hrmodel.sessions import make_session
 
+from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile
@@ -348,10 +349,13 @@ def test_grade_adjusted_distance(client):
     flat = totals("10min easy\n3x\n  3min @ 6:30/mi\n  2min jog\n1:30 rest\n10min @ easy -> threshold\n")
     assert flat["graded_m"] == pytest.approx(flat["distance_m"], rel=1e-9)
     assert flat["graded_str"] == flat["distance_str"]
+    # average GAP: the time over the grade-adjusted distance, here the plain average pace
+    assert flat["gap_str"] == fmt.pace(flat["duration_s"] / flat["distance_m"], "imperial")
     f4 = float(quad_f(*theta[5:8], 4.0))
     assert f4 > 1.1
     hill = totals("2mi @ 7:00/mi +4%\n")
     assert hill["graded_m"] == pytest.approx(2 * 1609.344 * f4, rel=1e-9)
+    assert hill["gap_str"] == fmt.pace(14 * 60 / (2 * 1609.344 * f4), "imperial")  # 2 mi in 14 min, graded
     both = totals("10min easy\n2mi @ 7:00/mi +4%\n")
     assert both["graded_m"] == pytest.approx(both["distance_m"] + 2 * 1609.344 * (f4 - 1), rel=1e-9)
 

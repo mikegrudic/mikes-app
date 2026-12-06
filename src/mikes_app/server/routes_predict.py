@@ -332,7 +332,11 @@ def predict(pid: str, body: PredictIn, request: Request):
     fc = FitCtx(root, pid, sport, body.fit or None, src.surface if src.kind == "route" else "road")
     graded = fc.graded_m(session) if sport == "run" else None
     if graded is not None:
-        tot.update(graded_m=graded, graded_str=fmt.distance(graded, units))
+        tot.update(
+            graded_m=graded,
+            graded_str=fmt.distance(graded, units),
+            gap_str=fmt.pace(tot["duration_s"] / graded if graded > 0 else None, units),
+        )  # average GAP
     if fc.joint:
         on = fc.surface
         notes.append(f"Run on {on}: the fit's {on} grade curve, and the trend of its {on} runs' baselines.")

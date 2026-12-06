@@ -12,6 +12,8 @@ from hrmodel.fit import fit, jackknife
 from hrmodel.models import RunGapModel, quad_f
 from playwright.sync_api import expect
 
+from mikes_app.server import fmt
+
 DATA = Path(__file__).parent.parent / "data"
 FID = "20261201-070000-000001"
 
@@ -157,10 +159,14 @@ def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
 
     # the heading's grade-adjusted distance: the distance when flat, more on an incline
     title = app.locator(".pred-title")
-    m = re.fullmatch(r"Workout · 30:00 · ([\d.]+) mi · ([\d.]+) mi grade-adjusted", title.inner_text())
+    m = re.fullmatch(
+        r"Workout · 30:00 · ([\d.]+) mi · ([\d.]+) mi grade-adjusted · average GAP (\d+:\d\d) /mi", title.inner_text()
+    )
     assert m and m[1] == m[2], title.inner_text()
     theta = pytest.importorskip("mikes_app.store.fits").load_fit(tmp_path / "data", "me", FID).theta
     type_workout(app, "2mi @ 7:00/mi +4%\n")
     app.locator(".pred-totals").filter(has_text="1 steps").wait_for()
     app.get_by_role("button", name="Predict", exact=True).click()
-    expect(title).to_have_text(f"Workout · 14:00 · 2.00 mi · {2 * quad_f(*theta[5:8], 4.0):.2f} mi grade-adjusted")
+    f4 = quad_f(*theta[5:8], 4.0)
+    gap = fmt.pace(14 * 60 / (2 * 1609.344 * f4), "imperial")
+    expect(title).to_have_text(f"Workout · 14:00 · 2.00 mi · {2 * f4:.2f} mi grade-adjusted · average GAP {gap}")
