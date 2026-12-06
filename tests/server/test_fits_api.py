@@ -106,12 +106,13 @@ def test_bands_when_the_ensemble_supports_them(tmp_path):
 def test_trends_and_calibration(client, seeded):
     fid = seeded[2]
     t = client.get(f"/api/p/me/fits/{fid}/trends").json()
-    assert t["rolling"] is None and len(t["baselines"]["h"]) == 4
+    assert t["rolling"] is None and len(t["baselines"]["h"]) == 4 and t["surfaces"] is None
     assert len(t["trend"]["mid"]) == 4 and "maximum likelihood" in t["trend"]["tau_str"]
     t = client.get(f"/api/p/me/fits/{fid}/trends?tau=10").json()
     assert t["trend"]["tau_days"] == pytest.approx(10, rel=0.01)
     c = client.get(f"/api/p/me/fits/{fid}/calibration").json()
     assert len(c["trend"]["z"]) == 3 and "68 % interval" in c["trend"]["coverage_str"]
+    assert "surfaces" not in c["trend"] and c["trend"]["z_sd_str"].endswith("(1 if calibrated)")
 
 
 def test_rolling_trends(tmp_path):

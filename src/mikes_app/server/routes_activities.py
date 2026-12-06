@@ -136,10 +136,11 @@ def forecast_out(rec: dict) -> dict:
         "rms_fitted_str": f"{rec['rms_fitted_baseline']:.2f} bpm",
         "z_str": "" if rec.get("z") is None else f"{rec['z']:+.2f}",
         "baseline_str": f"{rec['baseline']:.1f} bpm",
-        "baseline_forecast_str": f"{rec['baseline_forecast']:.1f} ± {rec['baseline_sd']:.1f} bpm"
-        if rec.get("baseline_sd") is not None and np.isfinite(rec["baseline_sd"])
-        else f"{rec['baseline_forecast']:.1f} bpm",
-    }
+        "baseline_forecast_str": (f"{rec['baseline_forecast']:.1f} ± {rec['baseline_sd']:.1f} bpm"
+                                  if rec.get("baseline_sd") is not None and np.isfinite(rec["baseline_sd"])
+                                  else f"{rec['baseline_forecast']:.1f} bpm")
+        + (f" ({rec['surface']} trend)" if rec.get("surface") else ""),
+    }  # fmt: skip
 
 
 @router.post("/api/p/{pid}/activities")

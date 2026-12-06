@@ -122,7 +122,9 @@ them, and **All** or a double-click shows everything.
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
   bandwidth is a number of days, or **auto** to choose it by maximum likelihood (**Apply**, **Auto**). The note
   gives the timescale, the scatter of single sessions about the trend, and the forecast for today, which Predict
-  uses as its default baseline.
+  uses as its default baseline. A Road + trail fit draws its road and trail baselines apart, in the Grade
+  adjustment view's colours, each surface with its own trend (and timescale, under **auto**) and its own line in
+  the note; a surface with fewer than three sessions shows its points only.
 
 ## Grade adjustment
 
@@ -192,9 +194,12 @@ table, and ▼ folds it.
 **Baseline trend: one-step-ahead forecasts of each session**
 : Each session's baseline forecast from the sessions before it: the spread of the z-scores (1 when the bands
   are right), the share inside the 68 % band, and the trend's timescale, with the z-scores plotted against date.
+  Under a Road + trail fit each session is forecast from its own surface's trend; the spread and the share are
+  given for all sessions, then for each surface, and the points are coloured by surface.
 
 **Recorded forecast errors of new sessions (out-of-sample)**
 : A run or ride that arrives after the current fit of its sport (see
   [Bringing in activities](data-and-modeling.md#bringing-in-activities)) gets a forecast before any fit uses it:
   its baseline beside the forecast one, the z-score, and the heart-rate error with the forecast baseline and with
-  its own. These are true out-of-sample checks of the model.
+  its own. These are true out-of-sample checks of the model. Under a Road + trail fit the forecast names the
+  surface whose trend gave it.

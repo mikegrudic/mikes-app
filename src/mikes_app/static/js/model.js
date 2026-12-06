@@ -31,6 +31,8 @@ const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
 const EFFORT_GROUP = 'model-efforts';
 const EFFORT_SURFACES = [['road', 'Road'], ['trail', 'Trail'], ['all', 'All']];
+// A joint fit's surfaces as the Grade adjustment view draws them: [points, band, line]
+const SURFACE_LOOK = { road: [VGA.navy, VGA.navy, VGA.black], trail: [VGA.maroon, VGA.maroon, VGA.maroon] };
 const COMPARE = [['', 'nothing'], ['all', 'all runs of this surface'], ['fit_range', "the fit's date range"], ['fit', "the fit's sessions"],
   ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
 const EFFORT_SESSIONS = [['all', 'All dates'], ['range', "Fit's date range"], ['fit', "Only the fit's sessions"], ['custom', 'Custom dates']];
@@ -755,26 +757,41 @@ export async function mount(el, ctx) {
         setTimeout(() => draw('roll', box, { ...ch, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: q.unit || q.key, format: q.format } }));
       }
     }
+    // a joint fit's surfaces apart, each with its own trend; any other fit's sessions together
+    const sf = t.surfaces;
+    const groups = sf ? sf.series.map((s) => ({ ...s, look: SURFACE_LOOK[s.surface] }))
+      : [{ label: 'Session', h: t.baselines.h, trend: t.trend, look: [t.colors.h, VGA.navy, VGA.black] }];
+    const keyItems = sf ? groups.flatMap((g) => [[`${g.surface} baseline`, g.look[0], 'dot'],
+      ...(g.trend ? [[`${g.surface} trend`, g.look[2]], ['68 %', g.look[1], 'band68'], ['95 %', g.look[1], 'band95']] : [])])
+      : [['session baseline', t.colors.h, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']];
+    const summary = (tr, lead) => `${lead} ${tr.tau_str}; scatter ${tr.scatter_str}; forecast for today ${tr.forecast_str}. `;
     const bbox = plotBox('m-base m-fill');
     parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Baselines and trend; bandwidth '), tauIn,
       h('label', {}, ' days or “auto” '), button('Apply', apply), button('Auto', () => { tauIn.value = 'auto'; apply(); }), h('span', { class: 'm-grow' }),
-      keys([['session baseline', t.colors.h, 'dot'], ['trend', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']])),
+      keys(keyItems)),
     bbox,
-    h('p', { class: 'm-note' }, t.trend ? `Timescale ${t.trend.tau_str}; scatter ${t.trend.scatter_str}; forecast for today ${t.trend.forecast_str}. ` : '', t.trend_note));
+    h('p', { class: 'm-note' }, sf ? groups.map((g) => `${g.label}: ${g.trend ? summary(g.trend, 'timescale') : `${g.note}. `}`).join('')
+      : t.trend ? summary(t.trend, 'Timescale') : '', t.trend_note));
     clear(panel, parts);
-    // baselines as points at session times, the smoothed level at the same times
-    const x = t.baselines.x;
-    const series = [{ label: 'Session baseline', color: t.colors.h, line: false }];
-    const data = [x, t.baselines.h];
+    // baselines as points at session times, each trend at the same times
+    const x = sf ? sf.x : t.baselines.x;
+    const series = [];
+    const data = [x];
     const bands = [];
-    if (t.trend) {
-      const b = banded(t.trend.x, t.trend.mid, t.trend, VGA.navy, 'Trend');
+    const whiskers = [];
+    for (const g of groups) {
+      series.push({ label: `${g.label} baseline`, color: g.look[0], line: false });
+      data.push(g.h);
+      whiskers.push({ mid: data.length - 1 });
+      if (!g.trend) continue;
+      const b = banded(x, g.trend.mid, g.trend, g.look[1], sf ? `${g.label} trend` : 'Trend', g.look[2]);
+      const off = data.length - 1;
       series.push(...b.series);
       data.push(...b.data.slice(1));
-      for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + 1, upper: bd.upper + 1, of: bd.of + 1 });
+      for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + off, upper: bd.upper + off, of: bd.of + off });
     }
     setTimeout(() => {
-      draw('base', bbox, { series, data, bands, whiskers: [{ mid: 1 }], group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: 'bpm', format: t.y_format } });
+      draw('base', bbox, { series, data, bands, whiskers, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: 'bpm', format: t.y_format } });
       applyTrendRange();
     });
   }
@@ -1111,10 +1128,14 @@ export async function mount(el, ctx) {
     if (token !== viewToken) return;
     const zBox = plotBox('m-z m-fill');
     const fc = c.forecasts;
+    // a joint fit's sessions each on its own surface's trend, coloured by surface
+    const zs = c.trend?.surfaces?.map((s) => ({ ...s, label: `z, ${s.surface}`, color: SURFACE_LOOK[s.surface][0] }))
+      || [{ label: 'z', z: c.trend?.z, color: VGA.navy }];
     clear(panel,
       h('h4', {}, 'Baseline trend: one-step-ahead forecasts of each session'),
       c.trend ? [kv([{ label: 'z-score spread', value: c.trend.z_sd_str }, { label: 'Coverage', value: c.trend.coverage_str },
-        { label: 'Timescale', value: c.trend.tau_str }]), zBox] : h('p', { class: 'muted' }, c.note),
+        { label: 'Timescale', value: c.trend.tau_str }]),
+      c.trend.surfaces ? h('div', { class: 'toolbar' }, keys(zs.map((s) => [s.surface, s.color, 'dot']))) : null, zBox] : h('p', { class: 'muted' }, c.note),
       h('h4', {}, 'Recorded forecast errors of new sessions (out-of-sample)'),
       fc.length ? simpleTable([{ key: 'date_str', title: 'Date' }, { key: 'baseline_str', title: 'Baseline', num: 1, color: c.colors.h },
         { key: 'baseline_forecast_str', title: 'Forecast', num: 1 }, { key: 'z_str', title: 'z', num: 1 },
@@ -1124,8 +1145,10 @@ export async function mount(el, ctx) {
     if (c.trend) {
       const x = c.trend.x;
       setTimeout(() => draw('z', zBox, {
-        series: [{ label: 'z', color: VGA.navy, line: false }, { label: '+1', color: VGA.gray, dash: [2, 2], tip: false }, { label: '−1', color: VGA.gray, dash: [2, 2], tip: false }],
-        data: [x, c.trend.z, x.map(() => 1), x.map(() => -1)], whiskers: [{ mid: 1 }], x: { time: true, format: c.x_format }, y: { label: 'z', format: c.y_format },
+        series: [...zs.map((s) => ({ label: s.label, color: s.color, line: false })),
+          { label: '+1', color: VGA.gray, dash: [2, 2], tip: false }, { label: '−1', color: VGA.gray, dash: [2, 2], tip: false }],
+        data: [x, ...zs.map((s) => s.z), x.map(() => 1), x.map(() => -1)], whiskers: zs.map((s, i) => ({ mid: i + 1 })),
+        x: { time: true, format: c.x_format }, y: { label: 'z', format: c.y_format },
       }));
     }
   }

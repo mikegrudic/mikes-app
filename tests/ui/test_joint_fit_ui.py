@@ -3,9 +3,11 @@ quantities and held-out errors, and the Grade adjustment view's two curves, each
 
 import importlib.util
 import os
+import re
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import expect
 
 _spec = importlib.util.spec_from_file_location("model_ui", Path(__file__).with_name("test_model_ui.py"))
 mu = importlib.util.module_from_spec(_spec)
@@ -78,6 +80,38 @@ def test_grade_adjustment_view_shows_and_publishes_both_curves(model):
     model.get_by_text("(trail curve)").wait_for()
     row = model.locator(".m-row", has_text="(trail curve)")
     assert "current trail" in row.inner_text() and row.get_by_role("button", name="Set current trail").is_disabled()
+
+
+def test_trends_and_calibration_show_each_surface(model):
+    model.get_by_role("tab", name="Trends").click()
+    model.locator(".m-base canvas").first.wait_for()
+    keys = model.locator(".m-key")
+    for want in ("road baseline", "road trend", "trail baseline", "trail trend"):
+        assert keys.filter(has_text=want).count() == 1, want
+    swatch = {g: mu_bg(keys.filter(has_text=f"{g} baseline").locator("i")) for g in ("road", "trail")}
+    assert swatch == {"road": "rgb(0, 0, 128)", "trail": "rgb(128, 0, 0)"}  # navy and maroon
+    note = model.locator(".m-views .m-note").last.inner_text()
+    assert note.startswith("Road: timescale") and "Trail: timescale" in note and "each surface" in note
+    # the readout names both surfaces' trends, each with its band
+    box = model.locator(".m-base .u-over").bounding_box()
+    model.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] / 2)
+    tip = model.locator(".m-base .chart-tip")
+    expect(tip).to_contain_text("Road trend")
+    text = tip.inner_text()
+    assert re.search(r"Road trend [\d.]+ bpm \(", text) and re.search(r"Trail trend [\d.]+ bpm \(", text)
+    shot(model, "joint_trends_readout")
+    model.mouse.move(0, 0)
+    shot(model, "joint_trends")
+    model.get_by_role("tab", name="Calibration").click()
+    model.locator(".m-z canvas").first.wait_for()
+    spread = model.locator(".m-kv tr", has_text="z-score spread").inner_text()
+    assert "; road " in spread and ", trail " in spread
+    assert model.locator(".m-views .m-key:visible").all_inner_texts() == ["road", "trail"]
+    shot(model, "joint_calibration")
+
+
+def mu_bg(loc):
+    return loc.first.evaluate("el => getComputedStyle(el).backgroundColor")
 
 
 def mu_color(page, selector):

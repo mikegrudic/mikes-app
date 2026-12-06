@@ -279,6 +279,14 @@ def fit_surfaces(meta: dict) -> dict:
     return meta.get("surfaces") or {}
 
 
+def surface_rows(meta: dict, ids) -> dict[str, list[int]]:
+    """{surface: positions in ``ids``} of a joint fit's sessions, for each surface it fitted any on; {} for any
+    other fit."""
+    sf = fit_surfaces(meta)
+    rows = {g: [i for i, a in enumerate(ids) if sf.get(a, "road") == g] for g in SURFACES} if sf else {}
+    return {g: k for g, k in rows.items() if k}
+
+
 def save_h_typ_by(d: Path, ens) -> None:
     """A joint fit's per-surface typical baselines and their draws (h_typ_by.npz), when it has both surfaces."""
     by = ens.h_typ_by or {}
@@ -693,8 +701,8 @@ def baselines_on(d: Path, meta: dict, surface: str | None = None) -> tuple[list[
     """(dates, baselines) from a fit's baselines.json; a joint fit's of one surface's sessions when ``surface`` is
     given (trail baselines run higher, so the surfaces' trends differ)."""
     b = read_json(d / "baselines.json")
-    sf = fit_surfaces(meta)
-    keep = [i for i, a in enumerate(b["ids"]) if surface is None or not sf or sf.get(a, "road") == surface]
+    rows = surface_rows(meta, b["ids"])
+    keep = rows.get(surface, []) if surface and rows else range(len(b["ids"]))
     return [datetime.fromisoformat(b["dates"][i]) for i in keep], [b["h"][i] for i in keep]
 
 
@@ -764,7 +772,8 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
                 s = load_for(root, pid, aid, meta["params"], surface=r["surface"])
                 o = fit.options
                 (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
-                hm, hsd = _trend_forecast(d, meta, fit, when, surface_of(s) if is_joint(model) else None)
+                surface = surface_of(s) if is_joint(model) else None
+                hm, hsd = _trend_forecast(d, meta, fit, when, surface)
                 rms_f, mean_f = errors(s, model.predict(fit.theta, np.full(len(s.t), hm), s))
                 rms_b, mean_b = errors(s, model.predict(fit.theta, h[s.seg], s))
             except (ValueError, NotFound) as e:
@@ -785,6 +794,7 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
                 "mean_forecast": mean_f,
                 "rms_fitted_baseline": rms_b,
                 "mean_fitted_baseline": mean_b,
+                **({"surface": surface} if surface else {}),  # whose trend forecast it, under a joint fit
             }
             recs[aid] = rec
             out.append(rec)

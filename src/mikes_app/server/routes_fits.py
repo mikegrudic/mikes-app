@@ -449,6 +449,81 @@ def trend_out(dates, h, tau):
     return (out, tr), None
 
 
+def merge_x(xs: dict) -> tuple[np.ndarray, dict]:
+    """(the values of several x arrays together, sorted; {key: each array's positions in it})."""
+    allx = np.concatenate([np.asarray(v, float) for v in xs.values()])
+    o = np.argsort(allx, kind="stable")
+    pos = np.empty(len(o), int)
+    pos[o] = np.arange(len(o))
+    cuts = np.cumsum([0, *map(len, xs.values())])
+    return allx[o], {k: pos[a:b] for k, a, b in zip(xs, cuts[:-1], cuts[1:])}
+
+
+def placed(n: int, pos, values) -> np.ndarray:
+    """values at positions pos of n, NaN (sent as null) elsewhere."""
+    out = np.full(n, np.nan)
+    out[pos] = values
+    return out
+
+
+def too_few(n: int) -> str:
+    return f"{n} session{'s' * (n != 1)}, too few for a trend (it needs three)"
+
+
+def surface_trends(dates, h, rows, tau) -> dict:
+    """A joint fit's baselines and their trends by surface (rows: ``F.surface_rows``), on all its session times:
+    each surface's baselines, null at the other's, and its own trend, straight between its sessions as drawn and
+    null outside them."""
+    x, pos = merge_x({g: [dates[i].timestamp() for i in k] for g, k in rows.items()})
+    series = []
+    for g, k in rows.items():
+        s = {"surface": g, "label": g.capitalize(), "h": placed(len(x), pos[g], h[k]), "trend": None,
+             "note": too_few(len(k)) if len(k) < 3 else None}  # fmt: skip
+        tr, _ = trend_out([dates[i] for i in k], h[k], tau)
+        if tr:
+            t = tr[0]
+            inside = (x >= t["x"][0]) & (x <= t["x"][-1])
+            s["trend"] = {**t, "x": x, **{c: np.where(inside, np.interp(x, t["x"], t[c]), np.nan)
+                                         for c in ("mid", "lo68", "hi68", "lo95", "hi95")}}  # fmt: skip
+        series.append(s)
+    return {"x": x, "series": series}
+
+
+def surface_calibration(dates, h, rows, tau) -> tuple[dict | None, str | None]:
+    """(calibration, note) of a joint fit: each session's one-step-ahead z-score from its own surface's trend, with
+    the pooled statistics and each surface's; (None, why) when no surface has enough sessions for a trend."""
+    trends, taus = {}, []
+    for g, k in rows.items():
+        tr, _ = trend_out([dates[i] for i in k], h[k], tau)
+        if tr:
+            trends[g] = tr[1]
+        taus.append(f"{g} {tr[0]['tau_str']}" if tr else f"{g}: {too_few(len(k))}")
+    if not trends:
+        return None, f"A trend needs at least three sessions of a surface; {'; '.join(taus)}."
+    x, pos = merge_x({g: t.t[1:] * 86400 for g, t in trends.items()})
+    z = np.full(len(x), np.nan)
+    for g, t in trends.items():
+        z[pos[g]] = t.z
+
+    def by(f):  # each surface's, after the pooled value
+        return "; " + ", ".join(f"{g} {f(t.z)}" for g, t in trends.items()) if len(trends) > 1 else ""
+
+    def spread(zz):
+        return f"{np.std(zz):.2f}"
+
+    def cover(zz):
+        return f"{100 * np.mean(np.abs(zz) < 1.0):.0f} % of {len(zz)}"
+
+    return {
+        "x": x,
+        "z": z,
+        "z_sd_str": f"{spread(z)} (1 if calibrated)" + by(spread),
+        "coverage_str": f"{cover(z)} sessions inside their 68 % interval" + by(cover),
+        "tau_str": "; ".join(taus),
+        "surfaces": [{"surface": g, "z": placed(len(x), pos[g], t.z)} for g, t in trends.items()],
+    }, None
+
+
 @router.get("/api/p/{pid}/fits/{fid}/trends")
 def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
     """Rolling windows (derived quantities and raw parameters, 68 and 95 % jackknife bands where the window
@@ -507,10 +582,17 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         }
     b = read_json(d / "baselines.json")
     dates = [datetime.fromisoformat(s) for s in b["dates"]]
-    tr, note = trend_out(dates, np.array(b["h"]), tau)
+    surfaces = None
+    if rows := F.surface_rows(meta, b["ids"]):  # a joint fit: trail baselines run higher, so a trend each
+        tr, surfaces = None, surface_trends(dates, np.array(b["h"]), rows, tau)
+        note = ("Smoothed level of each surface's baselines, each by its own local-level model; bands from the "
+                "smoother, approximate.")  # fmt: skip
+    else:
+        tr, note = trend_out(dates, np.array(b["h"]), tau)
     return NumpyJSONResponse({
         "rolling": rolling,
         "baselines": {"x": [t.timestamp() for t in dates], "h": b["h"], "ids": b["ids"]},
+        "surfaces": surfaces,
         "x_format": fmt.hint("date"),
         "y_format": fmt.hint("num", "bpm", 1),
         "trend": tr[0] if tr else None,
@@ -862,18 +944,22 @@ def calibration(pid: str, fid: str, request: Request, tau: str = "auto"):
     d, fit, meta = _load(request, pid, fid)
     b = read_json(d / "baselines.json")
     dates = [datetime.fromisoformat(s) for s in b["dates"]]
-    tr, note = trend_out(dates, np.array(b["h"]), tau)
-    out = {"trend": None, "note": note, "forecasts": []}
-    if tr:
-        t = tr[1]
-        z = t.z
-        out["trend"] = {
-            "x": (t.t[1:] * 86400),
-            "z": z,
-            "z_sd_str": f"{t.z_sd:.2f} (1 if calibrated)",
-            "coverage_str": f"{100 * t.coverage68:.0f} % of {len(z)} sessions inside their 68 % interval",
-            "tau_str": tr[0]["tau_str"],
-        }
+    h = np.array(b["h"])
+    out = {"trend": None, "note": None, "forecasts": []}
+    if rows := F.surface_rows(meta, b["ids"]):
+        out["trend"], out["note"] = surface_calibration(dates, h, rows, tau)
+    else:
+        tr, out["note"] = trend_out(dates, h, tau)
+        if tr:
+            t = tr[1]
+            z = t.z
+            out["trend"] = {
+                "x": (t.t[1:] * 86400),
+                "z": z,
+                "z_sd_str": f"{t.z_sd:.2f} (1 if calibrated)",
+                "coverage_str": f"{100 * t.coverage68:.0f} % of {len(z)} sessions inside their 68 % interval",
+                "tau_str": tr[0]["tau_str"],
+            }
     out["x_format"], out["y_format"] = fmt.hint("date"), fmt.hint("num", "", 2)
     out["forecasts"] = [forecast_out(r) for r in F.list_forecasts(_root(request), pid, meta["sport"])]
     out["colors"] = param_colors(fit.names)

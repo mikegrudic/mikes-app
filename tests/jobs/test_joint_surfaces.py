@@ -5,7 +5,7 @@ grade curve, trail on a flatter one with baselines about 6 bpm higher."""
 import importlib.util
 import json
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -13,9 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 from hrmodel.models import RunGapModel, RunGapSurfacesModel
 
+from mikes_app.core.trend import fit_trend
 from mikes_app.jobs.kinds import fit as fit_kind
 from mikes_app.jobs.kinds import rolling_fit
+from mikes_app.server import routes_fits as RF
 from mikes_app.server.app import create_app
+from mikes_app.server.routes_activities import forecast_out
 from mikes_app.server.routes_predict import FitCtx
 from mikes_app.store import activities as A
 from mikes_app.store import curves as curve_store
@@ -190,6 +193,94 @@ def test_the_other_views_open(joint, client):
     assert client.get(f"/api/p/me/fits/{fid}/calibration").json()["trend"] is not None
 
 
+def finite(v):
+    return np.array([np.nan if x is None else x for x in v], float)
+
+
+def own_trends(root, fid):
+    """Each surface's trend of the fit's baselines, as the views should fit it."""
+    d, meta = F.fit_dir(root, "me", fid), F.read_meta(root, "me", fid)
+    return {g: fit_trend(*F.baselines_on(d, meta, g)) for g in F.SURFACES}
+
+
+def test_trends_has_a_series_per_surface(joint, client):
+    """Each surface's baselines and trend apart, trail's above road's by about the offset."""
+    root, _, _, fid = joint
+    t = client.get(f"/api/p/me/fits/{fid}/trends").json()
+    assert t["trend"] is None and "each surface" in t["trend_note"]
+    x = np.array(t["surfaces"]["x"])
+    assert len(x) == 12 and np.all(np.diff(x) >= 0)
+    s = {v["surface"]: v for v in t["surfaces"]["series"]}
+    assert list(s) == ["road", "trail"] and s["trail"]["label"] == "Trail"
+    own = own_trends(root, fid)
+    mid = {}
+    for g in s:
+        h = finite(s[g]["h"])
+        assert np.isfinite(h).sum() == 6 and s[g]["note"] is None
+        assert np.allclose(h[np.isfinite(h)], own[g].y)  # its own sessions, in date order
+        mid[g] = finite(s[g]["trend"]["mid"])
+        assert np.allclose(mid[g][np.isfinite(h)], own[g].smooth_mean)  # its own local-level fit
+        assert s[g]["trend"]["tau_days"] == pytest.approx(own[g].tau_days)
+        assert " bpm" in s[g]["trend"]["forecast_str"]
+    both = np.isfinite(mid["road"]) & np.isfinite(mid["trail"])
+    assert both.sum() == 10  # each trend spans its own sessions: road days 0 to 10, trail 1 to 11
+    assert np.allclose(mid["trail"][both] - mid["road"][both], OFFSET, atol=1.5)
+    t10 = client.get(f"/api/p/me/fits/{fid}/trends?tau=10").json()["surfaces"]["series"]
+    assert all(v["trend"]["tau_days"] == pytest.approx(10, rel=0.01) for v in t10)
+
+
+def test_calibration_takes_each_runs_own_trend(joint, client):
+    """Each one-step-ahead z-score from its surface's trend, pooled and per surface; the pooled trend's forecasts
+    would be off by about the offset."""
+    root, _, _, fid = joint
+    c = client.get(f"/api/p/me/fits/{fid}/calibration").json()["trend"]
+    own = own_trends(root, fid)
+    z = {v["surface"]: finite(v["z"]) for v in c["surfaces"]}
+    for g in ("road", "trail"):
+        assert np.allclose(z[g][np.isfinite(z[g])], own[g].z)
+    pooled = np.concatenate([own[g].z for g in ("road", "trail")])
+    assert sorted(c["z"]) == pytest.approx(sorted(pooled)) and len(c["x"]) == 10
+    sd = {g: f"{np.std(own[g].z):.2f}" for g in own}
+    assert c["z_sd_str"] == f"{np.std(pooled):.2f} (1 if calibrated); road {sd['road']}, trail {sd['trail']}"
+    assert c["coverage_str"].endswith("sessions inside their 68 % interval; road "
+                                      f"{100 * np.mean(np.abs(own['road'].z) < 1):.0f} % of 5, trail "
+                                      f"{100 * np.mean(np.abs(own['trail'].z) < 1):.0f} % of 5")  # fmt: skip
+    assert c["tau_str"].startswith("road ") and "; trail " in c["tau_str"]
+    d, meta = F.fit_dir(root, "me", fid), F.read_meta(root, "me", fid)
+    together = fit_trend(*F.baselines_on(d, meta))
+    err = np.concatenate([own[g].innov[1:] for g in own])
+    assert np.sqrt(np.mean(err**2)) < OFFSET / 4 < OFFSET / 2 < np.sqrt(np.mean(together.innov[1:] ** 2))
+
+
+def test_a_surface_too_few_for_a_trend():
+    """Its points with no trend and a note; calibration from the other surface alone."""
+    days = [datetime(2026, 9, 1 + i, 7, tzinfo=UTC) for i in range(7)]
+    h = np.array([100.0, 106.0, 101.0, 107.0, 100.5, 101.5, 100.0])
+    rows = {"road": [0, 2, 4, 5, 6], "trail": [1, 3]}
+    tr = RF.surface_trends(days, h, rows, "auto")
+    s = {v["surface"]: v for v in tr["series"]}
+    assert s["trail"]["trend"] is None and s["trail"]["note"].startswith("2 sessions, too few for a trend")
+    assert np.isfinite(finite(s["trail"]["h"])).sum() == 2 and s["road"]["trend"] is not None
+    c, note = RF.surface_calibration(days, h, rows, "auto")
+    assert note is None and [v["surface"] for v in c["surfaces"]] == ["road"] and len(c["z"]) == 4
+    assert "trail: 2 sessions, too few" in c["tau_str"] and "; road" not in c["z_sd_str"]
+    c, note = RF.surface_calibration(days[:4], h[:4], {"road": [0, 2], "trail": [1, 3]}, "auto")
+    assert c is None and "road: 2 sessions" in note and "trail: 2 sessions" in note
+
+
+def test_a_new_runs_forecast_names_its_surface(tmp_path):
+    root = tmp_path
+    create_profile(root, "Me", pid="me")
+    seed_joint(root)
+    fit_kind.run(Ctx(root, {**FAST, "n_boot": 0, "surface": "both", "window": {"kind": "single", "until": UNTIL}}))
+    day = fx.T0 + timedelta(days=14)
+    A.add_files(root, "me", [("3100_ACTIVITY.fit", fx.synth_run(70, day, minutes=30, h=100 + OFFSET,
+                                                                 theta=TRAIL_THETA, sub_sport="trail"))])  # fmt: skip
+    (rec,) = F.on_arrival(root, "me", ["3100"])["forecasts"]
+    assert rec["surface"] == "trail" and rec["baseline_forecast"] == pytest.approx(100 + OFFSET + 1, abs=2)
+    assert forecast_out(rec)["baseline_forecast_str"].endswith(" bpm (trail trend)")
+
+
 def test_a_surface_change_after_the_fit(joint):
     """A run of the fit is shown as the fit had it; the efforts cache tracks the surface now."""
     root, road, _, fid = joint
@@ -209,7 +300,8 @@ def test_predict_on_a_surface(joint, client):
     assert next(f for f in fits if f["id"] == fid)["joint"]
     b = {g: client.get(f"/api/p/me/predict/baseline?fit={fid}&date=2026-09-20&surface={g}").json() for g in
          ("road", "trail")}  # fmt: skip
-    assert b["trail"]["mean"] - b["road"]["mean"] == pytest.approx(OFFSET, abs=2.5) and "trail" in b["trail"]["detail"]
+    assert b["trail"]["mean"] - b["road"]["mean"] == pytest.approx(OFFSET, abs=2.5)
+    assert b["trail"]["detail"].startswith("trail trend forecast") and b["road"]["detail"].startswith("road trend")
     w = client.post("/api/p/me/predict", json={"source": {"kind": "workout", "sport": "run", "text": "10min easy\n"},
                                                "fit": fid, "date": "2026-09-20"})  # fmt: skip
     assert w.status_code == 200 and any(n.startswith("Run on road") for n in w.json()["notes"])

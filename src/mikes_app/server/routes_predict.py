@@ -169,12 +169,12 @@ class FitCtx:
         mean, var = self.trend.forecast(pr.as_datetime(when))
         days = (when - self.last).days
         ago = f"{days} day{'s' * (days != 1)} after" if days >= 0 else f"{-days} days before"
-        of = f" {self.surface}" if self.joint else ""
+        of = f"{self.surface} " if self.joint else ""
         return {
             "mean": mean,
             "sd": float(np.sqrt(var)),
             "str": f"{mean:.0f} ± {np.sqrt(var):.0f} bpm",
-            "detail": f"trend forecast for {when.isoformat()}, {ago} the last fitted{of} session "
+            "detail": f"{of}trend forecast for {when.isoformat()}, {ago} the last fitted {of}session "
             f"({self.last.isoformat()})",
         }
 
