@@ -31,7 +31,8 @@ from mikes_app.store.fs import (
 )
 
 SOURCES = ("import", "finder", "activity")
-SUMMARY_KEYS = ("id", "name", "source", "created", "distance_m", "gain_m")
+FORMATS = ("gpx", "fit")  # the file a route came from; stored as GPX either way
+SUMMARY_KEYS = ("id", "name", "source", "format", "created", "distance_m", "gain_m")
 # FIT course_point types that are turn instructions rather than places
 TURNS = frozenset({"left", "right", "straight", "slight_left", "slight_right", "sharp_left", "sharp_right", "u_turn",
                    "left_fork", "right_fork", "middle_fork"})  # fmt: skip
@@ -47,7 +48,7 @@ def _route_dir(root: Path, pid: str, rid: str) -> Path:
 
 
 def _meta(d: Path) -> dict:
-    return {"id": d.name, **read_json(d / "meta.json")}
+    return {"id": d.name, "format": "gpx", **read_json(d / "meta.json")}  # routes stored before formats were GPX
 
 
 def add_route(
@@ -58,11 +59,15 @@ def add_route(
     source: str = "import",
     metadata: dict | None = None,
     fallback_name: str = "Route",
+    file_format: str = "gpx",
 ) -> dict:
     """Store a route from GPX bytes and return its meta. The name is ``name``, else the GPX track name, else
-    ``fallback_name``. Raises ValueError if the GPX has no usable track. Safe to call from a job worker."""
+    ``fallback_name``. ``file_format`` is that of the file the GPX was made from. Raises ValueError if the GPX has no
+    usable track. Safe to call from a job worker."""
     if source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
+    if file_format not in FORMATS:
+        raise ValueError(f"file_format must be one of {FORMATS}, not {file_format!r}")
     from mikes_app.core.gpx import read_gpx
     from mikes_app.core.pacing import build_profile, total_gain
 
@@ -85,6 +90,7 @@ def add_route(
         meta = {
             "name": (name or "").strip() or (track.name or "").strip() or fallback_name,
             "source": source,
+            "format": file_format,
             "created": now_iso(),
             "distance_m": float(profile.distance[-1]),
             "gain_m": gain,
@@ -283,7 +289,7 @@ def rename_route(root: Path, pid: str, rid: str, name: str) -> dict:
     meta = read_json(d / "meta.json")
     meta["name"] = name.strip()
     write_json(d / "meta.json", meta)
-    return {"id": rid, **meta}
+    return _meta(d)
 
 
 def delete_route(root: Path, pid: str, rid: str) -> None:

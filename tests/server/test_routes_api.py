@@ -54,8 +54,8 @@ def test_upload_list_detail(client):
     r = upload(client, gpx)
     assert r.status_code == 200, r.text
     s = r.json()
-    assert set(s) == {"id", "name", "source", "created", "distance_m", "gain_m", "distance_str", "gain_str"}
-    assert s["name"] == "Synthetic Hill" and s["source"] == "import"
+    assert set(s) == {"id", "name", "source", "format", "created", "distance_m", "gain_m", "distance_str", "gain_str"}
+    assert s["name"] == "Synthetic Hill" and s["source"] == "import" and s["format"] == "gpx"
     assert s["distance_m"] == pytest.approx(prof.distance[-1], rel=1e-12)
     assert s["gain_m"] == pytest.approx(gain, rel=1e-12)
     assert s["distance_str"] == fmt.distance(prof.distance[-1], "imperial")

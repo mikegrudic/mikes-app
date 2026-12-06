@@ -45,8 +45,8 @@ The map reopens where it was, per profile.
 
 ## Route list
 
-The list shows each route's name, distance, gain and source (**Src**), newest first: **GPX** for an imported
-file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data and Modeling. The gain
+The list shows each route's name, distance, gain and source (**Src**), newest first: **GPX** or **FIT** for an
+imported file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data and Modeling. The gain
 follows the route elevation smoothing in [Settings](settings.md).
 
 **Import…**

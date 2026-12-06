@@ -1,4 +1,4 @@
-"""A FIT course through the route list's Import… dialog."""
+"""A FIT course through the route list's Import… dialog, listed as FIT."""
 
 import httpx
 import numpy as np
@@ -24,5 +24,6 @@ def test_import_a_fit_course(app, import_route, tmp_path):
     import_route(path)  # through the route list's Import…
     selected = app.locator("#route-list tbody tr.highlighted")
     expect(selected).to_contain_text("Moffat hill course")  # the course's name, not the file's
+    expect(selected.locator("td").last).to_have_text("FIT")  # Src
     (route,) = httpx.get(app.base + "/api/p/me/routes").json()["routes"]
     assert route["name"] == "Moffat hill course"

@@ -228,7 +228,7 @@ export async function mount(el, ctx) {
       { key: 'name', title: 'Name', tip: (rt) => rt.name },
       { key: 'distance_str', title: 'Dist', align: 'right', width: '64px' },
       { key: 'gain_str', title: 'Gain', align: 'right', width: '60px' },
-      { key: 'source', title: 'Src', width: '40px', render: (rt) => SOURCE[rt.source] || rt.source, tip: (rt) => rt.source },
+      { key: 'source', title: 'Src', width: '40px', render: sourceLabel, tip: (rt) => rt.source },
     ], routes, {
       onSelect: (rt) => select(rt.id),
       onActivate: (rt) => rename(rt),
@@ -342,6 +342,7 @@ export async function mount(el, ctx) {
 }
 
 const SOURCE = { import: 'GPX', finder: 'Vmx', activity: 'Act' };
+const sourceLabel = (rt) => (rt.source === 'import' && rt.format === 'fit' ? 'FIT' : SOURCE[rt.source] || rt.source);
 
 // A GPX file, or a FIT course or activity
 async function importRoute(ctx) {

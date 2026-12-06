@@ -68,7 +68,8 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
     units = _units(request, pid)
     fallback = Path(file.filename).stem if file.filename else "Route"
     data = file.file.read()
-    if data[8:12] == b".FIT" or (file.filename or "").lower().endswith(".fit"):
+    fit = data[8:12] == b".FIT" or (file.filename or "").lower().endswith(".fit")
+    if fit:
         track, waypoints, activity = store.fit_route(data)
         if activity is not None:
             track = replace(track, name=_activity_name(activity, track))
@@ -81,6 +82,7 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
         source="import",
         metadata={"filename": file.filename},
         fallback_name=fallback or "Route",
+        file_format="fit" if fit else "gpx",
     )
     return summary(route, units)
 

@@ -1,6 +1,7 @@
 """FIT files imported into the route list: courses (the app's own export and Connect's) and recorded activities."""
 
 import importlib.util
+import json
 import struct
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from mikes_app.server.app import create_app
 from mikes_app.server.routes_activities import date_str
 from mikes_app.store import activities as A
 from mikes_app.store import routes as store
+from mikes_app.store.fs import routes_dir
 from mikes_app.store.profiles import create_profile
 
 _spec = importlib.util.spec_from_file_location("activity_fixtures", Path(__file__).with_name("test_activities_api.py"))
@@ -205,3 +207,22 @@ def test_indoor_activity_refused(client, kw):
 def test_other_files_refused(client, name, data, error):
     assert upload(client, data, name, status=400)["error"].startswith(error)
     assert client.get("/api/p/me/routes").json()["routes"] == []
+
+
+def test_the_source_format_is_recorded(client):
+    """FIT or GPX, for the route list's Src column; a route stored before formats were recorded is GPX."""
+    lat, lon, ele = hill()
+    fit = upload(client, connect_course(lat, lon, ele), "COURSE_1.fit")
+    gpx = upload(client, ESC.read_bytes(), ESC.name)
+    assert (fit["format"], gpx["format"]) == ("fit", "gpx")
+    listed = {r["id"]: r["format"] for r in client.get("/api/p/me/routes").json()["routes"]}
+    assert listed == {fit["id"]: "fit", gpx["id"]: "gpx"}
+    assert client.get(f"/api/p/me/routes/{fit['id']}").json()["format"] == "fit"
+
+    meta = routes_dir(client.root, "me") / gpx["id"] / "meta.json"
+    old = json.loads(meta.read_text())
+    del old["format"]
+    meta.write_text(json.dumps(old))
+    listed = {r["id"]: r["format"] for r in client.get("/api/p/me/routes").json()["routes"]}
+    assert listed[gpx["id"]] == "gpx"
+    assert client.patch(f"/api/p/me/routes/{gpx['id']}", json={"name": "Old"}).json()["format"] == "gpx"
