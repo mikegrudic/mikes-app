@@ -367,7 +367,8 @@ def summary(pid: str, fid: str, request: Request):
           if gw["speed"] else []),
         *([{"label": "Heart rate", "value": strap_out(meta)["strap_note"] or "any source"}]
           if meta["sport"] == "run" else []),
-        {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"},
+        {"label": "Sessions", "value": f"{fit.n_sessions} ({meta['first'][:10]} to {meta['last'][:10]})"
+         + (", in the newest window" if meta.get("kind") == "rolling" else "")},
         {"label": "Effective sessions", "value": f"{fit.ess:.1f}"},
         {"label": "Loss", "value": "soft-L1 (robust)" if fit.options.get("robust") else "least squares"},
         {"label": "Held fixed", "value": ", ".join(f"{k} = {v:g}" for k, v in fit.options.get("fix", {}).items())

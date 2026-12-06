@@ -334,7 +334,7 @@ export async function mount(el, ctx) {
     if (!fits.some((f) => f.id === fitId)) fitId = current[st.sport] || fits.find((f) => f.sport === st.sport)?.id || fits[0]?.id || null;
     // a fit made with another grade window or speed source than the profile's settings says so
     clear(fitSel, fits.length ? fits.map((f) => h('option', { value: f.id, title: [f.strap_note, f.settings_note].filter(Boolean).join('\n'), class: f.settings_differ ? 'm-settings-differ' : null },
-      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions, held-out ${f.heldout_str} (${f.created_str})${f.strap_only ? ` · ${f.strap_str}` : ''}${f.settings_mark ? ` · ${f.settings_mark}` : ''}`))
+      `${f.current ? '★ ' : ''}${f.name} — ${f.n_sessions} sessions${f.kind === 'rolling' ? ' in the newest window' : ''}, held-out ${f.heldout_str} (${f.created_str})${f.strap_only ? ` · ${f.strap_str}` : ''}${f.settings_mark ? ` · ${f.settings_mark}` : ''}`))
       : h('option', { value: '' }, 'No fits yet: press Fit'));
     pickFit(fitId);
     currentBtn.disabled = renameBtn.disabled = deleteBtn.disabled = !fitId;

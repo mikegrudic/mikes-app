@@ -126,6 +126,8 @@ def test_rolling_trends(tmp_path):
         assert len(r["x"]) == 3 and r["x"] == sorted(r["x"]) and r["derived"][0]["key"] == "HR_10"
         assert len(r["params"]) == 8 and r["params"][0]["lo68"] == [None] * 3  # too few sessions for a band
         assert len(t["baselines"]["h"]) == 6
+        sessions = {i["label"]: i["value"] for i in c.get(f"/api/p/me/fits/{fid}").json()["info"]}["Sessions"]
+        assert sessions.endswith(", in the newest window"), sessions  # not every session of the series
 
 
 # --- intervals on derived quantities -------------------------------------------------------------------------
