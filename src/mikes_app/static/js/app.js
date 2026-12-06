@@ -362,6 +362,21 @@ function jobController(ctx, field) {
   };
 }
 
+// Five clicks on the title bar's icon within two seconds open a game of solitaire, loaded only then.
+function solitaireTrigger(icon) {
+  let clicks = [];
+  icon.addEventListener('mousedown', (ev) => ev.detail > 1 && ev.preventDefault()); // no text selection
+  icon.addEventListener('click', () => {
+    const now = performance.now();
+    clicks = [...clicks.filter((t) => now - t < 2000), now];
+    if (clicks.length < 5) return;
+    clicks = [];
+    import('./solitaire/ui.js').then((m) => m.open()).catch((e) => console.error(e));
+  });
+}
+
+solitaireTrigger(document.querySelector('.title-bar .app-icon'));
+
 main().catch((e) => {
   console.error(e);
   document.getElementById('app').hidden = false;

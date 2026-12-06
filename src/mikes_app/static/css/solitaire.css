@@ -1,0 +1,83 @@
+/* Klondike solitaire (js/solitaire): its window, the green table and the cards, sized by --cw and --ch (card width
+   and height), which the script sets from the table's size. Loaded with the script. */
+
+.sol-window { width: min(940px, calc(100vw - 16px)); height: min(700px, calc(100vh - 16px)); }
+.sol-window > .dialog-buttons { display: none; }
+.sol-window > .dialog-body {
+  flex: 1; min-height: 0; margin: 2px 3px 3px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.sol-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sol-bar .menubar { padding: 0; }
+.sol-buttons { display: flex; gap: 4px; }
+.sol-buttons button { min-width: 0; padding: 0 12px; }
+.sol-status { flex: none; margin: 0; }
+.sol-status .sol-moves, .sol-status .sol-time { flex: 0 0 auto; min-width: 76px; font-variant-numeric: tabular-nums; }
+.sol-status .sol-game { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.sol-felt {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  background: #008000; box-shadow: var(--sunken);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+
+.sol-slot, .sol-card {
+  position: absolute; left: 0; top: 0; width: var(--cw); height: var(--ch);
+  border-radius: calc(var(--cw) * 0.06);
+}
+.sol-slot {
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid #004000; background: rgba(0, 0, 0, 0.12);
+  color: rgba(0, 0, 0, 0.3); font: bold calc(var(--cw) * 0.4) Arial, sans-serif;
+}
+.sol-slot-f::after { content: 'A'; }
+/* an empty stock with a waste to turn over */
+.sol-slot-s.recycle::after {
+  content: ''; width: 40%; aspect-ratio: 1; border-radius: 50%;
+  border: calc(var(--cw) * 0.06) solid rgba(255, 255, 255, 0.5);
+}
+
+.sol-card {
+  overflow: hidden; background: #fff; border: 1px solid #000; color: #000;
+  font-family: Arial, sans-serif; line-height: 1;
+}
+.sol-card.red { color: #d00000; }
+.sol-face { position: absolute; inset: 0; }
+.sol-index {
+  position: absolute; left: 5%; top: 3%;
+  display: flex; align-items: center; gap: 1px; font-size: calc(var(--cw) * 0.22);
+}
+.sol-index b { letter-spacing: -0.06em; }
+.sol-turned { left: auto; top: auto; right: 5%; bottom: 3%; transform: rotate(180deg); }
+.sol-card svg { display: block; width: 100%; height: auto; fill: currentColor; }
+.sol-small { display: block; width: calc(var(--cw) * 0.17); }
+.sol-big { position: absolute; left: 50%; top: 54%; width: 46%; transform: translate(-50%, -50%); }
+.sol-big.sol-ace { width: 62%; }
+.sol-court {
+  position: absolute; inset: 21% 15%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6%;
+  border: 1px solid currentColor; font-size: calc(var(--cw) * 0.4);
+  background: repeating-linear-gradient(135deg, transparent 0 3px, rgba(0, 0, 0, 0.06) 3px 4px);
+}
+.sol-court .sol-small { width: 34%; }
+
+/* the back: a teal lattice framed in navy, with the app's icon in the middle */
+.sol-card.down > .sol-face { display: none; }
+.sol-card.down::before {
+  content: ''; position: absolute; inset: calc(var(--cw) * 0.05);
+  border: 1px solid #000080;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Crect x='.5' y='.5' width='17' height='17' fill='%23008080' stroke='%23fff'/%3E%3Cpath d='M2 14l4-6 3 3 3-6 4 9z' fill='%23fff' stroke='%23000'/%3E%3C/svg%3E") center / 50% auto no-repeat,
+    repeating-linear-gradient(45deg, transparent 0 4px, rgba(255, 255, 255, 0.3) 4px 5px),
+    repeating-linear-gradient(-45deg, transparent 0 4px, rgba(255, 255, 255, 0.3) 4px 5px),
+    #008080;
+}
+
+/* picked up by a tap: shaded navy, as the app shows a selection */
+.sol-card.selected { outline: 2px solid #000080; outline-offset: -2px; }
+.sol-card.selected::after { content: ''; position: absolute; inset: 0; background: rgba(0, 0, 128, 0.22); }
+.sol-card.dragging { box-shadow: 3px 4px 0 rgba(0, 0, 0, 0.35); }
+
+.sol-won { position: absolute; left: 50%; top: 50%; z-index: 1000; width: min(230px, 80%); transform: translate(-50%, -50%); }
+.sol-won .window-body { margin: 8px; text-align: center; }
+.sol-won p { margin: 0 0 10px; }

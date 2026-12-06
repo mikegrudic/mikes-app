@@ -402,6 +402,7 @@ export function dialog({ title, body, buttons = [{ label: 'OK', value: true, def
   }
   function keys(ev) {
     if (layer !== [...document.querySelectorAll('.modal-layer')].pop()) return; // only the topmost dialog
+    if (ev.key === 'Escape' && openMenu) return; // closes a menu open over the dialog, not the dialog
     if (ev.key === 'Escape') {
       ev.stopPropagation();
       attempt(null);
