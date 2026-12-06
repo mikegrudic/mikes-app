@@ -397,7 +397,7 @@ wheels = [
 [[package]]
 name = "hrmodel"
 version = "0.1.0"
-source = { git = "https://github.com/mikegrudic/hrmodel#a9d37516e8085f9f4ded6cb9017220a6af0dd99e" }
+source = { git = "https://github.com/mikegrudic/hrmodel#17b20b5effd7a020a458f44ff8ec591b5485797e" }
 dependencies = [
     { name = "fitparse" },
     { name = "numba" },
