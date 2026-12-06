@@ -14,6 +14,14 @@ The left column holds the fit form, the result picker and your activity library;
 : FIT files, or zips of them as Garmin Connect exports them. Files already in the library, duplicates and files
   that cannot be read are skipped; the message after the import lists them with the reason.
 
+**Other watches (COROS, Polar, Suunto, …)**
+: Only Garmin syncs. Export FIT files and import them: on COROS, the Training Hub website's Activity List has
+  **Export Data**, which emails your activities as FIT files (choose FIT, not TCX). Import the files, or a zip of
+  them, as they come.
+  Runs need heart rate, distance or speed, and altitude; rides need heart rate and power. Road or trail comes from
+  the file's sport type; correct it with **Surface…**. The Src column (chest strap or wrist) reads fields Garmin
+  writes, so it stays empty for other watches. Leave **Chest strap only** unticked, or such runs are left out.
+
 **Sync Garmin…** (also **Garmin > Sync…**)
 : Downloads new runs and virtual rides with Garmin Connect's Personal API (the `garmin` extra). The first time,
   it asks for a key, which you create under Garmin Connect > Settings >
