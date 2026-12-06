@@ -313,10 +313,17 @@ export async function mount(el, ctx) {
   async function remove(rt = current) {
     if (!rt) return;
     if (!(await confirmBox(`Delete the route "${rt.name}"? This cannot be undone.`, { title: 'Delete route', icon: 'warning', ok: 'Delete' }))) return;
-    await ctx.api.del(ctx.p('/routes/' + rt.id));
+    // Deselect it, so nothing asks for it again and replies still due for it (its detail, its plan) are dropped as
+    // superseded; then let those requests finish, so none meets the route gone or half-deleted.
+    await select(null);
+    await ctx.api.settled(ctx.p('/routes/' + rt.id));
+    try {
+      await ctx.api.del(ctx.p('/routes/' + rt.id));
+    } catch {
+      return refresh(rt.id); // not deleted (the message box says why): select it again
+    }
     const i = routes.findIndex((x) => x.id === rt.id);
     const next = routes[i + 1] || routes[i - 1];
-    current = null;
     // the confirmation took the keyboard: the new list gets it, so the next key acts on the list
     await refresh(next ? next.id : null, true, true);
   }

@@ -12,8 +12,16 @@ export class ApiError extends Error {
 }
 
 const shown = new Set(); // messages currently on screen, so a failing poll cannot stack dialogs
+const pending = new Set(); // { path, done } for each request not yet answered
 
-async function call(method, path, { body, form, quiet = false } = {}) {
+function call(method, path, opts) {
+  const req = { path };
+  req.done = send(method, path, opts).finally(() => pending.delete(req));
+  pending.add(req);
+  return req.done;
+}
+
+async function send(method, path, { body, form, quiet = false } = {}) {
   const init = { method, headers: {} };
   if (form) init.body = form;
   else if (body !== undefined) {
@@ -66,4 +74,6 @@ export const api = {
     return call('POST', path, { ...opts, form });
   },
   url: (path) => BASE + path,
+  // Resolves once every request already sent for `path` or a path under it has been answered, failed or not.
+  settled: (path) => Promise.allSettled([...pending].filter((r) => r.path === path || r.path.startsWith(path + '/')).map((r) => r.done)),
 };

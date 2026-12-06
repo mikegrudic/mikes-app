@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -35,6 +36,15 @@ def hold_detail(app, rid):
     return held
 
 
+def wait_held(app, held, n=1):
+    """The first n held requests, once held: a route handler runs a little after the page sends its request."""
+    for _ in range(500):
+        if len(held) >= n:
+            return held[:n]
+        app.wait_for_timeout(20)
+    raise AssertionError(f"{len(held)} of {n} requests held")
+
+
 def confirm_delete(app):
     app.locator(".modal-layer").get_by_role("button", name="Delete", exact=True).click()
 
@@ -68,10 +78,40 @@ def test_delete_key_acts_before_the_next_route_has_loaded(app, import_route):
     app.keyboard.press("Delete")
     confirm_delete(app)
     app.wait_for_function("sel => document.querySelectorAll(sel).length === 1", arg=ROWS)
-    assert held  # the remaining route is selected but its detail has not arrived
+    (detail,) = wait_held(app, held)  # the remaining route is selected but its detail has not arrived
     app.keyboard.press("Delete")
     confirm_delete(app)
+    detail.continue_()  # the delete goes ahead once the route's requests have been answered
     app.locator("#route-list tr.empty").wait_for()
+
+
+def test_a_route_is_deleted_only_once_its_requests_have_been_answered(app, import_route):
+    first, second = two_routes(app, import_route)
+    gone, kept = route_id(app, second), route_id(app, first)
+    url = f"{app.base}/api/p/me/routes/{gone}"
+    plans = []  # its plan request, held until the delete has been confirmed
+    app.route(f"**/api/p/me/routes/{gone}/plan", lambda route: plans.append(route))
+    held = hold_detail(app, kept)  # the next selection waits until the plan's reply has been handled
+    log = []
+    app.on("request", lambda r: log.append(("sent", r.method, r.url)))
+    app.on("requestfinished", lambda r: log.append(("answered", r.method, r.url)))
+    app.locator(ROWS).nth(1).click()
+    (plan,) = wait_held(app, plans)
+    app.keyboard.press("Delete")
+    confirm_delete(app)
+    plan.continue_()
+    app.wait_for_function("sel => document.querySelectorAll(sel).length === 1", arg=ROWS)
+    with app.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/routes/{kept}/plan")):
+        wait_held(app, held)[0].continue_()
+
+    def of_route(kind, part):
+        return Counter((m, u) for k, m, u in part if k == kind and u.startswith(url))
+
+    i = log.index(("sent", "DELETE", url))
+    unanswered = of_route("sent", log[:i]) - of_route("answered", log[:i])
+    assert not unanswered  # when the delete was sent
+    assert not of_route("sent", log[i + 1 :])  # nothing asked for after it
+    assert app.evaluate("() => window.mikesApp.route.name") == first
 
 
 def test_a_late_detail_does_not_replace_a_newer_selection(app, import_route):
