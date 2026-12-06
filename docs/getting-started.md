@@ -25,7 +25,7 @@ extras add the rest:
 
 `finder`
 : The route finder, [vertmaxxer](https://github.com/mikegrudic/vertmaxxer), also from GitHub. Without it the
-  Vertmaxxer side tab still shows, but a search fails with `No module named 'vertmaxxer'`.
+  Vertmaxxer side tab says how to add it.
 
 `garmin`
 : Garmin sync, through Garmin Connect's Personal API. Without it **Garmin > Sync…** says how to add it.

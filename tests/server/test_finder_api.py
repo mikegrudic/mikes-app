@@ -1,6 +1,7 @@
 """Route finder API: the options schema, its agreement with vertmaxxer, validation, units, and job submission.
 No search runs here: the runner's process spawn is replaced, so submitted jobs stay queued."""
 
+import importlib.util
 import inspect
 
 import pytest
@@ -56,6 +57,18 @@ def test_spurify_options_cover_spurify_exactly():
     assert set(rf.SPURIFY_PARAMS) == set(rf.SpurifyOptions.model_fields)
     assert {p for ps in rf.SPURIFY_PARAMS.values() for p in ps} | rf.SPURIFY_NOT_OPTIONS == set(sig)
     assert rf.SpurifyOptions.model_fields["time_limit_s"].default == sig["time_limit_s"].default
+
+
+def test_without_vertmaxxer_the_finder_says_how_to_install_it(client, monkeypatch):
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "vertmaxxer" else find_spec(name, *a)
+    )
+    for r in (client.get("/api/finder/schema"),
+              client.post("/api/p/me/finder/search", json={"start": [START], "distance": 5}),
+              client.post("/api/p/me/routes/r1/spurify", json={"extra_distance": 1})):  # fmt: skip
+        assert r.status_code == 503 and "finder extra" in r.json()["error"]
+    assert not list((client.root / "profiles" / "me" / "jobs").glob("*"))
 
 
 def test_schema_lists_every_option_once_with_units(client):

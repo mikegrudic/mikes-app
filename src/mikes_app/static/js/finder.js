@@ -33,7 +33,8 @@ export async function mount(el, ctx) {
   try {
     schema = await ctx.api.get(`/finder/schema?units=${ctx.units}`, { quiet: true });
   } catch (e) {
-    clear(el, h('p', { class: 'error-text' }, `The route finder is unavailable: ${e.message}`));
+    const why = e.status === 503 ? e.message : `The route finder is unavailable: ${e.message}`;
+    clear(el, h('p', { class: 'error-text' }, why));
     return;
   }
   const u = schema.units;

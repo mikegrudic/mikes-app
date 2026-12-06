@@ -20,8 +20,9 @@ After an update, the window still shows the old interface
 : **View > Reload** in the window's menu bar (not the app's own **View** menu) loads the pages afresh. A change
   to the Python code needs the app restarted.
 
-A route search fails with "No module named 'vertmaxxer'"
-: The app was installed without the `finder` extra. Install again with `mikes-app[finder,garmin]`.
+Vertmaxxer says "The route finder needs vertmaxxer"
+: The app was installed without the `finder` extra. Install again with `mikes-app[finder,garmin]`, then restart
+  it.
 
 A route search fails while downloading
 : The search downloads map data from the Overpass API, which is sometimes busy (vertmaxxer retries for about five

@@ -2,6 +2,7 @@
 jobs. Options arrive in the profile's units (mi/ft or km/m) and leave for the job in vertmaxxer's (mi, ft, minutes
 per mile, hours; m for the short technical lengths)."""
 
+import importlib.util
 import re
 from typing import Literal
 
@@ -550,8 +551,20 @@ def _submit(request: Request, pid: str, kind: str, params: dict) -> dict:
     return runner.get(pid, runner.submit(pid, kind, params))
 
 
+NO_FINDER = (
+    "The route finder needs vertmaxxer: install the app again with the finder extra, as in "
+    'uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mikes-app", then restart it.'
+)
+
+
+def require_finder():
+    if importlib.util.find_spec("vertmaxxer") is None:
+        raise HTTPException(503, NO_FINDER)
+
+
 @router.get("/api/finder/schema")
 def finder_schema(units: Literal["imperial", "metric"] = "imperial"):
+    require_finder()
     u = Units(units)
     return {
         "schema": schema(units),
@@ -606,12 +619,14 @@ def search_params(root, pid: str, opts: SearchOptions) -> dict:
 
 @router.post("/api/p/{pid}/finder/search", status_code=202)
 def search(pid: str, request: Request, body: dict = Body(...)):
+    require_finder()
     opts = _validate(SearchOptions, body)
     return _submit(request, pid, "route_search", search_params(request.app.state.root, pid, opts))
 
 
 @router.post("/api/p/{pid}/routes/{rid}/spurify", status_code=202)
 def spurify(pid: str, rid: str, request: Request, body: dict = Body(...)):
+    require_finder()
     root = request.app.state.root
     units = get_profile(root, pid)["units"]
     opts = _validate(SpurifyOptions, body)
