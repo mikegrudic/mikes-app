@@ -1,13 +1,12 @@
 """Best efforts of a profile's sessions for the Model tab, under a stored fit (see ``mikes_app.core.efforts``).
 
-Runs: the effort is grade-adjusted speed v * f(g), with the fit's grade factor at its fitted parameters on the
-grades the fit covers (those of its stored grade table) and, past them, the published curve's rule: Strava's curve
-scaled to meet the factor at each end. Under a joint road + trail fit each run takes its own surface's curve. Each
-run is loaded as the fit loads runs (its grade window and speed source). The fit's parameter draws give intervals,
-approximately: each draw is evaluated on the windows that are best under the fitted parameters (the best window
-of each of the CONTENDERS best sessions at that duration, and the sessions' longest windows the curve takes) and
-takes the highest of them, so a window elsewhere that a draw would favour is missed. Rides: the effort is the
-recorded power, with no model in it.
+Runs: the effort is grade-adjusted speed v * f(g), with the fit's grade factor at its fitted parameters at every
+grade, as its published curve and the heart-rate model have it. Under a joint road + trail fit each run takes its
+own surface's curve. Each run is loaded as the fit loads runs (its grade window and speed source). The fit's
+parameter draws give intervals, approximately: each draw is evaluated on the windows that are best under the fitted
+parameters (the best window of each of the CONTENDERS best sessions at that duration, and the sessions' longest
+windows the curve takes) and takes the highest of them, so a window elsewhere that a draw would favour is missed.
+Rides: the effort is the recorded power, with no model in it.
 
 Sessions: every activity of the fit's sport that is not excluded and has the channel (runs need altitude, rides
 power), without the stretches flagged or detected now (see ``A.detect``), as a fit made now would see it. Each
@@ -26,14 +25,13 @@ from hrmodel.fit import Fit
 
 from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
-from mikes_app.core.curves import outside_with_strava
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.fs import read_json, write_bytes
 
 CONTENDERS = 5  # sessions per duration whose best windows each draw is evaluated on
 DRAW_BLOCK = 32  # draws evaluated at once (memory: block x seconds of a session)
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 
 
 @dataclass
@@ -102,14 +100,6 @@ class Source:
             if not hasattr(self.model, "grade_factor"):
                 raise ValueError(f"model {self.model.name} has no grade factor, so no grade-adjusted pace")
             self.cache = d / "efforts.npz"
-            self.fitted_by = {}  # surface -> the grades the fit covers, from its grade table
-            for surface in F.SURFACES:
-                if (d / F.curve_file(surface)).is_file():
-                    with np.load(d / F.curve_file(surface)) as z:
-                        g = z["grade_pct"]
-                    if len(g) >= 2:
-                        self.fitted_by[surface] = (float(g[0]), float(g[-1]))
-            self.fitted = self.fitted_by.get("road")  # the grades the (road) curve covers
             if F.is_joint(self.model):
                 self.joint, self.surfaces = True, {r["id"]: r["surface"] for r in A.list_activities(root, pid, "run")}
         else:
@@ -120,15 +110,8 @@ class Source:
         return F.load_for(self.root, self.pid, aid, {**self.params, "hourly": False}, surface=self.surfaces.get(aid))
 
     def factor(self, theta, g, surface="road") -> np.ndarray:
-        """The grade factor on a surface (a joint fit's road or trail curve): the model's on the fitted grades, the
-        published curve's rule past them."""
-        surface = surface if self.joint else "road"
-        f = F.grade_factor(self.model, theta, g, surface)
-        if surface not in self.fitted_by:
-            return f
-        lo, hi = self.fitted_by[surface]
-        f_lo, f_hi = F.grade_factor(self.model, theta, np.array([lo, hi]), surface)
-        return outside_with_strava(g, f, lo, hi, f_lo, f_hi)
+        """The model's grade factor on a surface (a joint fit's road or trail curve)."""
+        return F.grade_factor(self.model, theta, g, surface if self.joint else "road")
 
     def effort(self, s, theta=None) -> np.ndarray:
         if self.sport == "run":

@@ -25,7 +25,7 @@ from hrmodel.sessions import GAP_S
 from pydantic import BaseModel, Field
 
 from mikes_app.core import pacing
-from mikes_app.core.curves import GradeCurve
+from mikes_app.core.curves import for_search
 from mikes_app.core.fit_course import course_fit
 from mikes_app.core.gpx import Track, read_gpx, write_gpx
 from mikes_app.server import fmt
@@ -167,7 +167,7 @@ class Ctx:
             self.searched = pacing.Searched(elevation=sr["ele_m"], road=sr["road"])
             self.curve_ids = {k: used[k] for k in ("road", "trail")}
             # As table files, which is how the search read them (a built-in's formula can differ slightly).
-            self.curves = {k: as_table(curve_store.load_curve(root, pid, c)) for k, c in self.curve_ids.items()}
+            self.curves = {k: for_search(curve_store.load_curve(root, pid, c)) for k, c in self.curve_ids.items()}
             self.infos = {k: curve_store.describe(c, self.curves[k]) for k, c in self.curve_ids.items()}
             self.curve_id, self.curve, self.curve_info = self.curve_ids["road"], self.curves["road"], self.infos["road"]
             with_draws = [i for i in self.infos.values() if i["n_draws"]]
@@ -235,11 +235,6 @@ class Ctx:
             raise ValueError("This route's GPX and its searched points differ, so it cannot be exported as searched.")
         raw = Track(lat=p.lat, lon=p.lon, ele=ele, time=p.time)
         return pacing.build_profile(raw, smoothing_m=0.0, reverse=self.settings.reverse).elevation
-
-
-def as_table(curve: GradeCurve) -> GradeCurve:
-    """The curve as its (grade, factor) table with draws, evaluated the way vertmaxxer reads a table file."""
-    return GradeCurve(grade=curve.grade, f=curve.f, draws=curve.draws, meta=curve.meta, name=curve.name)
 
 
 def _range_str(lo, hi, fmt_one) -> str | None:
@@ -630,8 +625,8 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
             support = "The whole route lies within the grades its road and trail grade adjustments cover."
         else:
             support = (
-                f"{share} % of the route lies at grades outside its grade adjustment's support; there it follows "
-                "Strava's, scaled to meet it, as in the search."
+                f"{share} % of the route lies at grades outside its grade adjustments' support; there each carries on "
+                "by its own form, as in the search."
             )
         if not c.n_draws:
             unc = "Neither grade adjustment has uncertainty information, so the plan has no intervals."
@@ -646,15 +641,14 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
         return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
     info = c.curve_info
     sup = support_str(*c.curve.support)
-    beyond = (
-        "it is extended linearly"
-        if c.curve_id in ("strava", "garmin")
-        else (
-            "the polynomial is extrapolated"
-            if c.curve_id == "minetti"
-            else "it follows Strava's grade adjustment, scaled to meet it"
-        )
-    )
+    if c.curve_id in ("strava", "garmin"):
+        beyond = "it is extended linearly"
+    elif c.curve_id == "minetti":
+        beyond = "the polynomial is extrapolated"
+    elif info["kind"] == "fitted":
+        beyond = "the fit's own grade factor is extrapolated"
+    else:
+        beyond = "a quadratic fitted to its table carries it on, scaled to meet it"
     if pct == 0:
         support = f"The whole route lies within the grades {info['name']} covers ({sup})."
     else:

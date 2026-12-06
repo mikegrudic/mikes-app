@@ -2,14 +2,17 @@
 roads and for trails (``curves/current.json``).
 
 A stored curve is a ``GradeCurve`` file whose meta carries name, kind ("imported" | "fitted"), surface and
-created; its first two columns are what vertmaxxer reads.
+created; its first two columns are what vertmaxxer reads. A fitted curve published before curves stored their fit's
+quadratic (meta ``form``) takes it from the fit while that exists.
 """
 
 import os
 import tempfile
 from pathlib import Path
 
-from mikes_app.core.curves import BUILTINS, GradeCurve
+import numpy as np
+
+from mikes_app.core.curves import BUILTINS, GradeCurve, for_search, quad_form
 from mikes_app.store.fs import NotFound, check_id, new_id, now_iso, profile_dir, read_json, write_json
 
 BUILTIN = BUILTINS
@@ -68,7 +71,27 @@ def load_curve(root: Path, pid: str, cid: str) -> GradeCurve:
     """A built-in by name, or a stored curve by id."""
     if cid in BUILTIN:
         return GradeCurve.load(cid)
-    return GradeCurve.load(_path(root, pid, cid))
+    curve = GradeCurve.load(_path(root, pid, cid))
+    if curve.meta.get("kind") == "fitted" and "form" not in curve.meta:
+        form = _form_from_fit(root, pid, curve)
+        if form is not None:
+            curve.meta["form"] = form
+    return curve
+
+
+def _form_from_fit(root: Path, pid: str, curve: GradeCurve) -> dict | None:
+    """The quadratic of the fit a curve was published from, when the fit still exists and gives the curve's table."""
+    from mikes_app.store import fits as F
+
+    try:
+        fit = F.load_fit(root, pid, curve.meta["fit_id"])
+    except (KeyError, LookupError, ValueError, OSError):
+        return None
+    form = F.curve_form(fit, curve.meta.get("fit_curve", "road"))
+    if form is None:
+        return None
+    own = quad_form([form["a"], form["b"], form["c"]], curve.grade, form["floor"])
+    return form if np.allclose(own, curve.f, rtol=1e-9, atol=0) else None
 
 
 def _save_atomic(curve: GradeCurve, path: Path) -> None:
@@ -112,8 +135,8 @@ def delete_curve(root: Path, pid: str, cid: str) -> None:
 
 
 def write_table(root: Path, pid: str, cid: str, path) -> None:
-    """Any curve as a table file whose first two columns are (grade %, factor), for vertmaxxer."""
-    _save_atomic(load_curve(root, pid, cid), Path(path))
+    """Any curve as a table file whose first two columns are (grade %, factor), for vertmaxxer (``for_search``)."""
+    _save_atomic(for_search(load_curve(root, pid, cid)), Path(path))
 
 
 def get_current(root: Path, pid: str) -> dict:

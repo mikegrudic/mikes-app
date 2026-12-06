@@ -90,7 +90,8 @@ allowed on roads (0.1 when empty).
 
 **Road grade adjustment**, **Trail grade adjustment**
 : The grade adjustments the search scores roads and trails with; **Current** takes the profile's current ones
-  (see [Pacing Plan](pacing-plan.md#grade-adjustment)).
+  (see [Pacing Plan](pacing-plan.md#grade-adjustment)). The search reads each as a table from −60 % to +60 % (Strava's
+  over its own grades) and carries it on in a straight line past that.
 
 **Advanced…**
 : The rest of vertmaxxer's options, each explained in the dialog as you select it: among them paved roads only,

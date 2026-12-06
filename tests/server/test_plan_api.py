@@ -17,8 +17,8 @@ from mikes_app.core.gpx import read_gpx
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.server.display import MAX_POINTS
-from mikes_app.server.pace import moving_pace
-from mikes_app.server.routes_plan import paused
+from mikes_app.server.pace import moving_pace, pace_axis
+from mikes_app.server.routes_plan import dur_range, paused, with_range
 from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store.profiles import create_profile
@@ -213,7 +213,7 @@ def test_intervals_fixed_time(client):
     np.testing.assert_array_equal(lo, p.elapsed_lo / 3600)
     s = next(sp for sp in p.splits if sp.kind == "distance" and sp.distance_m > 5 * MI)
     row = next(r for r in rows if r["x"] == s.distance_m / MI)
-    assert row["cumulative"] == fmt.duration_interval(s.elapsed_s, s.elapsed_lo, s.elapsed_hi)
+    assert row["cumulative"] == with_range(fmt.duration(s.elapsed_s), dur_range(s.elapsed_lo, s.elapsed_hi))
 
     j95 = plan_of(client, rid, curve=cid, target={"field": "time", "text": "6:00:00"}, level=95)
     el95 = next(s for s in j95["strips"] if s["key"] == "elapsed")
@@ -256,7 +256,9 @@ def test_pace_band(client):
     assert pace["band"]["level"] == 68 and "grade-model uncertainty only" in pace["band"]["label"]
     assert hi[0] > lo[0] and hi[-1] > lo[-1]  # unlike elapsed time, pace is uncertain at both ends
     lo_r, hi_r = pace["y"]["range"]
-    assert lo_r <= np.nanmin(lo) and np.nanmax(hi) <= hi_r  # the axis shows the band
+    line = arr(pace["series"][0]["y"])
+    assert pace["y"]["range"] == pytest.approx(pace_axis([line, lo, hi], "mi")["range"])  # the band counts
+    assert np.mean((lo >= lo_r) & (hi <= hi_r)) > 0.99  # which shows all of it but the steepest pitch
 
     # per-unit steps: each draw's own pace over each unit
     step = next(s for s in plan_of(client, rid, step_averages=True, **body)["strips"] if s["key"] == "pace")

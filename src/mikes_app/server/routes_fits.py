@@ -11,7 +11,7 @@ from hrmodel.sessions import GAP_S
 from pydantic import BaseModel
 
 from mikes_app.core import intervals as I
-from mikes_app.core.curves import GradeCurve
+from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.equations import display_order, equations, param_colors
@@ -682,6 +682,22 @@ def curve(pid: str, fid: str, request: Request):
     return NumpyJSONResponse(out)
 
 
+def published_curve(fit, tab: dict, surface: str) -> GradeCurve:
+    """A fit's grade curve as Publish stores it: the fit's own grade factor at its parameters and under each draw,
+    over TABLE_GRADES and the grades of its stored table ``tab``; minutes of data as in ``tab``, 0 elsewhere."""
+    model = F.model_for(fit)
+    g = np.union1d(TABLE_GRADES, tab["grade_pct"])
+
+    def gf(th):
+        return np.asarray(F.grade_factor(model, th, g, surface), float)
+
+    draws = fit.ensemble.map(gf) if fit.ensemble is not None and len(fit.ensemble.draws) else None
+    minutes = np.zeros(len(g))
+    minutes[np.searchsorted(g, tab["grade_pct"])] = tab["minutes"]
+    sd = None if draws is None else draws.std(axis=0)
+    return GradeCurve(grade=g, f=gf(fit.theta), sd=sd, minutes=minutes, draws=draws)
+
+
 def support_of(g) -> str:
     return f"{g[0]:+.0f}% to {g[-1]:+.0f}%" if len(g) else "no grade with enough data"
 
@@ -705,16 +721,13 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
         raise ValueError("too few grades have enough data for a grade adjustment")
     if body.surface not in (None, "road", "trail"):
         raise ValueError("surface must be road, trail or empty")
-    gc = GradeCurve(
-        grade=tab["grade_pct"],
-        f=tab["f"],
-        sd=tab["f_sd"],
-        minutes=tab["minutes"],
-        draws=tab["draws"],
-        meta={"athlete": pid, "surface": body.surface, "model": fit.model_name, "model_version": fit.model_version,
-              "fit_id": fid, "fit_name": meta["name"], "window": meta["window"], "n_sessions": fit.n_sessions,
-              "estimator": meta.get("estimator"), **({"fit_curve": body.curve} if F.is_joint(fit.model_name) else {})},
-    )  # fmt: skip
+    gc = published_curve(fit, tab, body.curve)
+    form = F.curve_form(fit, body.curve)
+    gc.meta = {"athlete": pid, "surface": body.surface, "model": fit.model_name, "model_version": fit.model_version,
+               "fit_id": fid, "fit_name": meta["name"], "window": meta["window"], "n_sessions": fit.n_sessions,
+               "estimator": meta.get("estimator"), **({"fit_curve": body.curve} if F.is_joint(fit.model_name) else {}),
+               "support": [float(tab["grade_pct"][0]), float(tab["grade_pct"][-1])],
+               **({"form": form} if form else {})}  # fmt: skip
     c = curve_store.add_curve(root, pid, gc, body.name, "fitted", surface=body.surface)
     pub = {"id": c["id"], "name": c["name"], "surface": body.surface}
     if F.is_joint(fit.model_name):

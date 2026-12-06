@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mikes_app.core.curves import GradeCurve, builtin, extend_with_strava, interp_extrap
+from mikes_app.core import curves as C
+from mikes_app.core.curves import GradeCurve, builtin, fit_quad, for_search, interp_extrap, quad_form
 
 DATA = Path(__file__).parent.parent / "data"
 LEGACY = Path(os.environ.get("MYG_TRAINING_DIR", Path.home() / "code" / "myg_training_2025"))
@@ -67,21 +68,106 @@ def quad_table(tmp_path):
     return _table(tmp_path / "quad.dat", g, f), g, f
 
 
-def test_file_table_matches_vertmaxxer(quad_table):
+def test_strava_is_unchanged():
+    vcore = pytest.importorskip("vertmaxxer.core")
+    strava = GradeCurve.load("strava")
+    g, f = np.loadtxt(C.STRAVA_TABLE).T
+    assert np.array_equal(strava(GRID), interp_extrap(GRID, g, f))  # its table, straight on past its ends
+    assert np.array_equal(strava(GRID), vcore.gap_factor(GRID, vcore.gap_table()))
+    assert for_search(strava) is strava
+
+
+def test_quad_form_is_the_models_grade_factor():
+    from hrmodel.models import RunGapModel, RunGapSurfacesModel, quad_f
+
+    g = np.r_[GRID, -1e-300, 0.0, 1e-300]
+    rng = np.random.default_rng(4)
+    abc = np.column_stack([rng.normal(3, 3, 40), rng.normal(10, 20, 40), rng.normal(10, 20, 40)])
+    assert np.array_equal(quad_form(abc, g), np.array([quad_f(*x, g) for x in abc]))
+    th = np.r_[np.zeros(5), abc[0], abc[1]]
+    assert np.array_equal(quad_form(abc[0], g), RunGapModel().grade_factor(th[:8], g))
+    assert np.array_equal(quad_form(abc[1], g), RunGapSurfacesModel().grade_factor(th, g, "trail"))
+    assert np.array_equal(quad_form([-9.0, 1.0, -5.0], g), np.maximum(quad_form([-9.0, 1.0, -5.0], g, 0.0), C.FLOOR))
+
+
+def no_strava(monkeypatch):
+    """Strava's table, unreadable: a curve other than the built-in that reads it raises."""
+
+    def refuse():
+        raise AssertionError("Strava's table read")
+
+    monkeypatch.setattr(C, "_strava_table", refuse)
+
+
+def test_imported_table_carries_on_by_its_own_quadratic(quad_table, monkeypatch):
     vcore = pytest.importorskip("vertmaxxer.core")
     path, g, f = quad_table
     curve = GradeCurve.load(path)
     assert np.array_equal(curve.grade, g) and np.array_equal(curve.f, f)
     assert curve.support == (-12.0, 12.0) and curve.sd is None and curve.draws is None
-    table = vcore.gap_table(path)
-    assert np.array_equal(curve(GRID), vcore.gap_factor(GRID, table))
-    # Beyond Strava's grid the scaled Strava curve continues along its end segments.
-    G, F = extend_with_strava(g, f)
-    outside = GRID[(GRID < G[0]) | (GRID > G[-1])]
-    assert len(outside) and np.array_equal(curve(outside), interp_extrap(outside, G, F))
-    # Continuous where the table hands over to Strava's curve.
+    inside = GRID[(GRID >= -12) & (GRID <= 12)]
+    assert np.array_equal(curve(inside), vcore.gap_factor(inside, vcore.gap_table(path)))  # as vertmaxxer reads it
+    no_strava(monkeypatch)
+    assert curve.form() == pytest.approx([4.0, 12.0, 12.0], rel=1e-9)  # the table is that quadratic
+    outside = GRID[(GRID < -12) | (GRID > 12)]
+    assert np.allclose(curve(outside), quad_form([4.0, 12.0, 12.0], outside), rtol=1e-12, atol=0)
+    # another table: the quadratic fitted to it, scaled to meet each end, so continuous there
+    f2 = f * (1 + 0.02 * np.sin(g))
+    c2 = GradeCurve(grade=g, f=f2)
+    abc = fit_quad(g, f2)
+    lo, hi = GRID[GRID < -12], GRID[GRID > 12]
+    assert np.allclose(c2(lo), quad_form(abc, lo) * f2[0] / quad_form(abc, -12.0), rtol=1e-12, atol=0)
+    assert np.allclose(c2(hi), quad_form(abc, hi) * f2[-1] / quad_form(abc, 12.0), rtol=1e-12, atol=0)
     for edge in (-12.0, 12.0):
-        assert curve(np.array([edge - 1e-9, edge + 1e-9])) == pytest.approx(curve(np.array([edge, edge])), abs=1e-9)
+        assert c2(np.array([edge - 1e-9, edge + 1e-9])) == pytest.approx(c2(np.array([edge, edge])), abs=1e-8)
+    # minutes weight the fit
+    w = np.where(g > 0, 1.0, 0.0)
+    assert np.array_equal(GradeCurve(grade=g, f=f2, minutes=w).form(), fit_quad(g, f2, w))
+    assert not np.allclose(fit_quad(g, f2, w), abc)
+
+
+def test_a_fitted_curves_form_is_its_own_past_the_table(monkeypatch):
+    no_strava(monkeypatch)
+    g = np.arange(-20.0, 21.0)
+    rng = np.random.default_rng(5)
+    abc = np.array([3.5, 14.0, 12.0])
+    draws_abc = abc * (1 + 0.05 * rng.standard_normal((30, 3)))
+    meta = {"form": {"a": 3.5, "b": 14.0, "c": 12.0, "floor": 0.1, "draws": draws_abc.tolist()}}
+    curve = GradeCurve(grade=g, f=quad_form(abc, g), draws=quad_form(draws_abc, g), meta=meta)
+    past = GRID[np.abs(GRID) > 20]
+    assert np.array_equal(curve(past), quad_form(abc, past))
+    assert np.array_equal(curve.draws_at(past), quad_form(draws_abc, past))
+    assert np.array_equal(curve.draws_at(GRID)[:, np.abs(GRID) <= 20], [np.interp(GRID[np.abs(GRID) <= 20], g, d)
+                                                                        for d in curve.draws])  # fmt: skip
+
+
+@pytest.mark.parametrize("which", ["imported", "fitted", "minetti", "garmin"])
+def test_the_route_finders_table_is_the_curve_and_the_as_searched_plan_reads_it_alike(tmp_path, which, monkeypatch):
+    vcore = pytest.importorskip("vertmaxxer.core")
+    g = np.arange(-25.0, 31.0)
+    abc = np.array([3.5, 14.0, 12.0])
+    rng = np.random.default_rng(6)
+    draws_abc = abc * (1 + 0.05 * rng.standard_normal((8, 3)))
+    curve = {
+        "imported": GradeCurve(grade=g, f=quad_form(abc, g) * (1 + 0.01 * np.cos(g))),
+        "fitted": GradeCurve(grade=g, f=quad_form(abc, g), draws=quad_form(draws_abc, g),
+                             meta={"form": {"a": 3.5, "b": 14.0, "c": 12.0, "floor": 0.1,
+                                            "draws": draws_abc.tolist()}}),
+    }.get(which) or GradeCurve.load(which)  # fmt: skip
+    no_strava(monkeypatch)
+    table = for_search(curve)
+    assert table.grade[0] == -60 and table.grade[-1] == 60 and set(curve.grade) <= set(table.grade)
+    assert np.array_equal(table.f, curve(table.grade)) and table.support == curve.support
+    path = tmp_path / "t.dat"
+    table.save(path)
+    monkeypatch.undo()
+    G, F = vcore.gap_table(str(path))
+    assert np.array_equal(G, table.grade) and np.array_equal(F, table.f)  # nothing of Strava's added
+    assert np.array_equal(table(GRID), vcore.gap_factor(GRID, (G, F)))
+    if curve.draws is not None:
+        assert np.array_equal(table.draws, curve.draws_at(table.grade))
+        for k, d in enumerate(table.draws_at(GRID)):
+            assert np.array_equal(d, vcore.gap_factor(GRID, (G, table.draws[k])))
 
 
 def test_legacy_six_column_table(tmp_path):
@@ -105,7 +191,8 @@ def test_personal_tables_match_vertmaxxer():
         curve = GradeCurve.load(path)
         raw = np.loadtxt(path)
         assert np.array_equal(curve.sd, raw[np.argsort(raw[:, 0]), 2])
-        assert np.array_equal(curve(GRID), vcore.gap_factor(GRID, vcore.gap_table(path))), path.name
+        inside = GRID[(GRID >= curve.grade[0]) & (GRID <= curve.grade[-1])]
+        assert np.array_equal(curve(inside), vcore.gap_factor(inside, vcore.gap_table(path))), path.name
 
 
 def test_draws_follow_the_same_extension_rule(quad_table):
@@ -138,9 +225,8 @@ def test_save_load_round_trip(tmp_path, quad_table):
         assert np.array_equal(getattr(back, attr), getattr(curve, attr)), attr
     assert back.meta == meta
     assert np.array_equal(np.loadtxt(path)[:, :2], np.column_stack([g, f]))  # what vertmaxxer reads
-    table = vcore.gap_table(path)
-    x = GRID[(GRID >= table[0][0]) & (GRID <= table[0][-1])]
-    assert np.array_equal(back(x), vcore.gap_factor(x, table))
+    x = GRID[(GRID >= g[0]) & (GRID <= g[-1])]
+    assert np.array_equal(back(x), vcore.gap_factor(x, vcore.gap_table(path)))
 
     bare = tmp_path / "bare.dat"
     GradeCurve(grade=g, f=f).save(bare)
@@ -152,7 +238,8 @@ def test_builtin_save_round_trip(tmp_path):
     strava = GradeCurve.load("strava")
     strava.save(tmp_path / "strava.dat")
     back = GradeCurve.load(tmp_path / "strava.dat")
-    assert np.array_equal(back(GRID), strava(GRID))  # Strava's table extended by itself is itself
+    inside = GRID[(GRID >= strava.grade[0]) & (GRID <= strava.grade[-1])]
+    assert np.array_equal(back(inside), strava(inside))  # past them, a table carries on by its own form
 
 
 def test_bad_tables_raise(tmp_path):

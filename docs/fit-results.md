@@ -141,7 +141,11 @@ curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
 : Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or
   none, optionally making it the current one for that surface. The [Pacing Plan](pacing-plan.md) and
   [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Each published copy is listed
-  with **Set current road** and **Set current trail**.
+  with **Set current road** and **Set current trail**. The adjustment is the fit's own factor from −60 % to
+  +60 % and its formula past that, so it agrees with the heart-rate model at every grade; past the grades your
+  data cover it is extrapolated, and its bands widen. Its support is the grades your data cover. An adjustment
+  published before it held the formula takes it from its fit while the fit exists, else from a quadratic fitted
+  to its table.
 
 ## Best efforts
 
@@ -151,7 +155,10 @@ curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
 
 The best sustained effort against duration, up to the longest you recorded: for runs from 5 s, the best
 grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws; for rides from
-1 s, the power curve.
+1 s, the power curve. The
+grade factor is the fit's at every grade, extrapolated past the grades its data cover as in the published
+adjustment, and it grows fast there: a false steep grade from an altitude glitch can set a short record, to be
+flagged.
 
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.

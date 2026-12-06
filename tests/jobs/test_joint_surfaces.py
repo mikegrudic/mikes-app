@@ -145,12 +145,16 @@ def test_grade_adjustment_view_and_publishing_either_curve(joint, client):
     assert r["current"]["trail"] == r["curve"]["id"] and r["current"]["road"] == "strava"
     gc = curve_store.load_curve(root, "me", r["curve"]["id"])
     with np.load(F.fit_dir(root, "me", fid) / "curve_trail.npz") as z:
-        assert np.allclose(gc.f, z["f"]) and gc.meta["fit_curve"] == "trail"
+        assert np.allclose(gc(z["grade_pct"]), z["f"]) and gc.meta["fit_curve"] == "trail"
+    assert gc.meta["form"]["params"] == ["a_t", "b_t", "c_t"]
+    past = np.r_[np.linspace(-90, -61, 30), np.linspace(61, 90, 30)]
+    theta = F.load_fit(root, "me", fid).theta
+    assert np.array_equal(gc(past), RunGapSurfacesModel().grade_factor(theta, past, "trail"))
     pub = client.get(f"/api/p/me/fits/{fid}/curve").json()["published"]
     assert pub[-1]["curve"] == "trail" and pub[-1]["surface"] == "trail"
     road = client.post(f"/api/p/me/fits/{fid}/publish", json={"name": "road mine", "surface": "road"}).json()
     with np.load(F.fit_dir(root, "me", fid) / "curve.npz") as z:
-        assert np.allclose(curve_store.load_curve(root, "me", road["curve"]["id"]).f, z["f"])
+        assert np.allclose(curve_store.load_curve(root, "me", road["curve"]["id"])(z["grade_pct"]), z["f"])
     assert client.post(f"/api/p/me/fits/{fid}/publish", json={"name": "x", "curve": "gravel"}).status_code == 400
 
 

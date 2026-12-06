@@ -1,10 +1,11 @@
 """Planning a route as a vertmaxxer search scored it: the plan's flat-equivalent distance and time must agree with
-``Route.flat_mi`` and the search's budget."""
+``Route.flat_mi`` and the search's budget. Curves are as the app hands them to the search and to the as-searched plan
+(``for_search``)."""
 
 import numpy as np
 import pytest
 
-from mikes_app.core.curves import GradeCurve
+from mikes_app.core.curves import GradeCurve, for_search
 from mikes_app.core.gpx import Track
 from mikes_app.core.pacing import M_TO_MI, PlanSettings, Searched, plan
 
@@ -22,7 +23,7 @@ def wobbly(k, seed):
     f = 1.0 + 0.03 * g + 0.0012 * g**2
     rng = np.random.default_rng(seed)
     draws = f * (1.0 + np.outer(rng.normal(0, 0.04, k), g / 30.0) + rng.normal(0, 0.01, (k, 1))) if k else None
-    return GradeCurve(grade=g, f=f, draws=draws, name=f"wobbly{k}")
+    return for_search(GradeCurve(grade=g, f=f, draws=draws, name=f"wobbly{k}"))
 
 
 def rough_loop(n=1500, seed=1, road=None):
@@ -85,8 +86,8 @@ def test_elevation_is_the_searchs_unsmoothed(tmp_path):
 
 def test_mixed_surfaces_use_each_curve(tmp_path):
     """Road and trail curves that differ a lot: getting the surface of any segment wrong shows."""
-    road = GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.6, 1.0, 2.2]))
-    trail = GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.2, 1.4, 3.0]))
+    road = for_search(GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.6, 1.0, 2.2])))
+    trail = for_search(GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.2, 1.4, 3.0])))
     r, track, searched = route_and_plan_inputs(tmp_path, road, trail)
     assert 0.2 < searched.road.mean() < 0.6
     for reverse in (False, True):
@@ -122,7 +123,7 @@ def manual_flats(r, road_f, trail_f):
 
 
 def table(c, f):
-    return GradeCurve(grade=c.grade, f=f)
+    return GradeCurve(grade=c.grade, f=f, past_ends="linear")
 
 
 def test_intervals_pair_the_draws_by_index(tmp_path):

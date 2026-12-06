@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from mikes_app.core.curves import GradeCurve
+from mikes_app.core.curves import GradeCurve, for_search
 from mikes_app.server.app import create_app
 from mikes_app.store import curves as store
 from mikes_app.store.profiles import create_profile
@@ -132,7 +132,11 @@ def test_write_table_for_vertmaxxer(client, tmp_path, cid):
     store.write_table(client.root, "me", cid, out)
     curve = store.load_curve(client.root, "me", cid)
     table = np.loadtxt(out)[:, :2]
-    assert np.array_equal(table, np.column_stack([curve.grade, curve.f]))
+    g = table[:, 0]
+    assert set(curve.grade) <= set(g) and np.array_equal(table[:, 1], curve(g))  # its own rows and values
+    assert (g[0], g[-1]) == ((-60.0, 60.0) if cid != "strava" else (curve.grade[0], curve.grade[-1]))
     vcore = pytest.importorskip("vertmaxxer.core")
     # Minetti's polynomial is exact between its 1 % grid points, where a table can only interpolate.
     assert np.allclose(vcore.gap_factor(curve.grade, vcore.gap_table(out)), curve(curve.grade), rtol=1e-12, atol=0)
+    x = np.linspace(-90, 90, 721)  # an as-searched plan reads it as vertmaxxer does
+    assert np.array_equal(for_search(curve)(x), vcore.gap_factor(x, vcore.gap_table(out)))

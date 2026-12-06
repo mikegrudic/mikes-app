@@ -59,9 +59,11 @@ parameter draws it carries.
   intervals are the spread of those plans. They cover the grade model's uncertainty only, not how you feel on the
   day. 95 % needs at least 200 draws.
 
-A note under the controls gives the share of the route at grades outside the adjustment's support. There an
-imported or fitted adjustment follows Strava's, scaled to meet it; Strava's and Garmin's go on in a straight
-line, and Minetti's polynomial is extrapolated.
+A note under the controls gives the share of the route at grades outside the adjustment's support. There a
+fitted adjustment is the fit's own grade factor carried on, the same as the heart-rate model's, so a plan at a
+fixed GAP holds the forecast heart rate level on any grade. An imported table is carried on by a quadratic of the
+same form fitted to its rows, scaled to meet it at each end. Strava's and Garmin's go on in a straight line, and
+Minetti's polynomial is extrapolated.
 
 ### Routes from a search
 

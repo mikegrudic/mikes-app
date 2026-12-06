@@ -58,6 +58,9 @@ f(g) &= \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + 
 \end{aligned}
 $$
 
+The same $f$ grade-adjusts everywhere, past the grades the data cover too: in the published grade adjustment, the
+Pacing Plan, Best efforts and session GAP.
+
 ### Road and trail together
 
 A **Road + trail** fit takes road and trail runs together, by default with the model above: one grade curve for
@@ -287,7 +290,8 @@ Optional:
 
 `grade_factor(theta, grade_pct)`
 : The effort factor at each grade. With it, a fit yields a grade adjustment to plot, publish and use in
-  [Best efforts](fit-results.md#best-efforts).
+  [Best efforts](fit-results.md#best-efforts). A published one holds it from −60 % to +60 %; past that it is
+  carried on by the built-in model's quadratic fitted to it.
 
 `derived(theta, h_typ)`
 : A dict of quantities worth reporting, from the parameters and the typical baseline.

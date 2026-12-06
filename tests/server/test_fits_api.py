@@ -271,7 +271,8 @@ def test_curve_publish_and_set_current(client, seeded):
     assert c["kind"] == "fitted" and c["surface"] == "road" and c["n_draws"] == 12
     assert r.json()["current"]["road"] == c["id"] == curve_store.get_current(root, "me")["road"]
     stored = curve_store.load_curve(root, "me", c["id"])
-    assert stored.meta["fit_id"] == fid and np.allclose(stored.f, cv["f"])
+    assert stored.meta["fit_id"] == fid and np.allclose(stored(np.array(cv["grade"])), cv["f"])
+    assert stored.support == (cv["grade"][0], cv["grade"][-1]) and c["support"] == list(stored.support)
     assert client.get(f"/api/p/me/fits/{fid}/curve").json()["published"][0]["id"] == c["id"]
     curve_store.set_current(root, "me", road="strava")
 

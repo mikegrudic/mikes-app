@@ -46,6 +46,7 @@ from hrmodel.models import (
 )
 from hrmodel.sessions import GRADE_HALF_M, SPEEDS, split_segments
 
+from mikes_app.core.curves import FLOOR
 from mikes_app.store import activities as A
 from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
 from mikes_app.store.profiles import SETTINGS, get_settings
@@ -273,6 +274,23 @@ def surface_of(session) -> str:
 def grade_factor(model, theta, grade_pct, surface: str = "road"):
     """The model's grade factor on a surface: a joint fit's road or trail curve, any other model's only one."""
     return model.grade_factor(theta, grade_pct, surface) if is_joint(model) else model.grade_factor(theta, grade_pct)
+
+
+QUAD_PARAMS = {"run_gap": {"road": ("a", "b", "c")}, JOINT: {"road": ("a", "b", "c"), "trail": ("a_t", "b_t", "c_t")}}
+
+
+def curve_form(fit: Fit, surface: str = "road") -> dict | None:
+    """A fit's grade curve on a surface as its quadratic (``core.curves.quad_form``): a, b, c at the fit and under
+    each draw; None for a model whose curve is not that quadratic."""
+    names = QUAD_PARAMS.get(fit.model_name, {}).get(surface)
+    if names is None:
+        return None
+    i = [list(fit.names).index(n) for n in names]
+    a, b, c = (float(x) for x in np.asarray(fit.theta)[i])
+    out = {"model": fit.model_name, "params": list(names), "a": a, "b": b, "c": c, "floor": FLOOR}
+    if fit.ensemble is not None and len(fit.ensemble.draws):
+        out["draws"] = np.asarray(fit.ensemble.draws)[:, i].tolist()
+    return out
 
 
 def curve_file(surface: str) -> str:

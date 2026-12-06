@@ -11,6 +11,11 @@ File format (``save`` writes it, ``load`` reads it and also plain 2-column and l
     -12 0.7315 0.0402 23 0.7102 ...
 
 The first two columns are (grade, factor), which is all vertmaxxer reads.
+
+Past its table a curve follows its own form: Strava's, Garmin's and Minetti's their own definitions; any other the
+quadratic family of hrmodel's running model, scaled to meet the table at each end. A fitted curve's meta holds the
+fit's own quadratic (``form``) and the grades its data cover (``support``); any other table gets the quadratic
+fitted to its rows.
 """
 
 import functools
@@ -34,6 +39,8 @@ GARMIN_F = (
     1.1892, 1.2391, 1.2965, 1.3623, 1.4380, 1.5247, 1.6241, 1.7377, 1.8673,
 )  # fmt: skip
 MINETTI_SUPPORT = 45.0  # |grade| % over which Minetti et al. (2002) measured
+FLOOR = 0.1  # hrmodel's floor on the quadratic grade factor
+TABLE_GRADES = np.arange(-60.0, 61.0)  # the grades a published fitted curve and a table for the route finder span
 
 
 @functools.cache
@@ -57,25 +64,37 @@ def interp_extrap(grade_pct, g, f):
     return factor
 
 
-def extend_with_strava(g, f):
-    """(grades, factors) of a table carried past its own grades by Strava's curve, scaled to meet it at each end.
-
-    Same construction as ``vertmaxxer.core.gap_table``, so the route finder and the planner agree."""
-    sg, sf = _strava_table()
-    lo, hi = sg < g[0], sg > g[-1]
-    return (
-        np.r_[sg[lo], g, sg[hi]],
-        np.r_[sf[lo] * f[0] / np.interp(g[0], sg, sf), f, sf[hi] * f[-1] / np.interp(g[-1], sg, sf)],
-    )
-
-
-def outside_with_strava(grade_pct, inside, lo, hi, f_lo, f_hi):
-    """A factor known on the grades [lo, hi] (``inside``, evaluated at ``grade_pct``), carried past them as a
-    published curve is: Strava's curve scaled to meet f_lo and f_hi at the ends, straight on past Strava's own
-    range (see ``extend_with_strava`` and ``interp_extrap``)."""
+def quad_form(abc, grade_pct, floor=FLOOR):
+    """hrmodel's quadratic grade factor: 1 + a x + (b uphill, c downhill) x^2 with x = grade / 100, floored.
+    ``abc`` is (3,), or (K, 3) for K curves at once."""
+    abc = np.asarray(abc, dtype=float)
+    a, b, c = (abc[..., i, None] if abc.ndim > 1 else abc[i] for i in range(3))
     g = np.asarray(grade_pct, dtype=float)
-    out = interp_extrap(g, *extend_with_strava(np.array([lo, hi], float), np.array([f_lo, f_hi], float)))
-    return np.where((g >= lo) & (g <= hi), inside, out)
+    return np.maximum(1 + a * (g / 100) + np.where(g < 0, c, b) * (g / 100) ** 2, floor)
+
+
+def fit_quad(grade, f, weights=None, floor=FLOOR):
+    """(a, b, c) of ``quad_form`` fitted to a table by weighted least squares, leaving out rows at the floor."""
+    x = np.asarray(grade, dtype=float) / 100
+    w = np.ones_like(x) if weights is None or not np.any(weights > 0) else np.asarray(weights, dtype=float)
+    ok = (np.asarray(f) > floor) & (w > 0)
+    A = np.column_stack([x, np.where(x >= 0, x * x, 0.0), np.where(x < 0, x * x, 0.0)])[ok]
+    sw = np.sqrt(w[ok])
+    return np.linalg.lstsq(A * sw[:, None], (np.asarray(f, dtype=float)[ok] - 1) * sw, rcond=None)[0]
+
+
+def extend_with_form(x, grade, f, abc, floor=FLOOR):
+    """A table ``f`` on ``grade`` evaluated at ``x``: linear within it and, past each end, ``quad_form`` scaled to
+    meet it there (a scale of exactly 1 when the table is the form's own values). ``f`` may be (K, n) rows with
+    ``abc`` (K, 3), for K curves at once."""
+    x0 = np.asarray(x, dtype=float)
+    x, rows = x0.ravel(), np.atleast_2d(f)
+    out = np.array([np.interp(x, grade, row) for row in rows])
+    for end, past in ((0, x < grade[0]), (-1, x > grade[-1])):
+        if np.any(past):
+            at_end = np.atleast_2d(quad_form(abc, grade[[end]], floor))[:, 0]
+            out[:, past] = np.atleast_2d(quad_form(abc, x[past], floor)) * (rows[:, end] / at_end)[:, None]
+    return out.reshape(x0.shape) if np.ndim(f) == 1 else out.reshape((len(rows), *x0.shape))
 
 
 def minetti_factor(grade_pct):
@@ -98,7 +117,8 @@ def garmin_factor(grade_pct):
 
 @dataclass(eq=False)
 class GradeCurve:
-    """A grade curve. ``draws`` is (K, n) on the same grid as ``grade``; ``builtin`` names a built-in evaluator."""
+    """A grade curve. ``draws`` is (K, n) on the same grid as ``grade``; ``builtin`` names a built-in evaluator.
+    ``past_ends`` "linear" carries the table straight on past its ends, as vertmaxxer reads a table file."""
 
     grade: np.ndarray
     f: np.ndarray
@@ -108,26 +128,49 @@ class GradeCurve:
     meta: dict = field(default_factory=dict)
     name: str = ""
     builtin: str | None = None
+    past_ends: str = "form"
 
     @property
     def support(self):
-        return float(self.grade[0]), float(self.grade[-1])
+        """The grades the data cover: a fitted curve's ``support``, else its table's."""
+        lo, hi = self.meta.get("support") or (self.grade[0], self.grade[-1])
+        return float(lo), float(hi)
+
+    @property
+    def floor(self):
+        return (self.meta.get("form") or {}).get("floor", FLOOR)
+
+    def form(self):
+        """(a, b, c) of the quadratic past the table: the fit's own when stored, else fitted to the rows."""
+        own = self.meta.get("form")
+        if own:
+            return np.array([own["a"], own["b"], own["c"]], dtype=float)
+        return fit_quad(self.grade, self.f, self.minutes, self.floor)
+
+    def draw_forms(self):
+        """(K, 3): each draw's quadratic, the fit's own when stored, else fitted to the draw's row."""
+        own = (self.meta.get("form") or {}).get("draws")
+        if own is not None and len(own) == len(self.draws):
+            return np.array(own, dtype=float)
+        return np.array([fit_quad(self.grade, d, self.minutes, self.floor) for d in self.draws])
 
     def __call__(self, grade_pct):
-        if self.builtin == "strava":
+        if self.builtin == "strava" or self.past_ends == "linear":
             return interp_extrap(grade_pct, self.grade, self.f)
         if self.builtin == "minetti":
             return minetti_factor(grade_pct)
         if self.builtin == "garmin":
             return garmin_factor(grade_pct)
-        return interp_extrap(grade_pct, *extend_with_strava(self.grade, self.f))
+        return extend_with_form(grade_pct, self.grade, self.f, self.form(), self.floor)
 
     def draws_at(self, grade_pct):
         """(K, n) factors of every draw at ``grade_pct``, each extended past the grid like the best curve."""
         if self.draws is None:
             return None
         x = np.asarray(grade_pct, dtype=float)
-        return np.array([interp_extrap(x, *extend_with_strava(self.grade, d)) for d in self.draws])
+        if self.past_ends == "linear":
+            return np.array([interp_extrap(x, self.grade, d) for d in self.draws])
+        return extend_with_form(x, self.grade, self.draws, self.draw_forms(), self.floor)
 
     @classmethod
     def load(cls, name_or_path):
@@ -199,3 +242,15 @@ def builtin(name):
         meta = {"source": "Garmin Enduro 3 recorded GAP"}
         return GradeCurve(grade=g, f=np.array(GARMIN_F), name="garmin", builtin="garmin", meta=meta)
     raise ValueError(f"unknown built-in grade adjustment {name!r}; expected one of {BUILTINS}")
+
+
+def for_search(curve):
+    """The curve as the route finder reads it: a table spanning at least TABLE_GRADES, the curve's own rows kept and
+    its own values elsewhere, carried straight on past the ends as vertmaxxer carries a table. Strava's is
+    itself."""
+    if curve.builtin == "strava":
+        return curve
+    g = curve.grade
+    g = np.r_[TABLE_GRADES[TABLE_GRADES < g[0]], g, TABLE_GRADES[TABLE_GRADES > g[-1]]]
+    meta = {**curve.meta, "support": list(curve.support)}
+    return GradeCurve(grade=g, f=curve(g), draws=curve.draws_at(g), meta=meta, name=curve.name, past_ends="linear")

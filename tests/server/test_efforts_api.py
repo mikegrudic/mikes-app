@@ -12,12 +12,13 @@ from hrmodel.fit import Fit
 from hrmodel.models import quad_f
 
 from mikes_app.core import efforts as E
-from mikes_app.core.curves import GradeCurve
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
+from mikes_app.store import curves as curve_store
 from mikes_app.store import efforts as SE
 from mikes_app.store import fits as F
+from mikes_app.store import session_stats as SS
 from mikes_app.store.profiles import create_profile
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -72,10 +73,10 @@ def brute_best(x_per_s, d):
     return np.convolve(x_per_s, np.ones(d) / d, "valid").max()
 
 
-def published_curve(root, fid):
-    """The fit's grade curve as Publish stores it."""
+def fitted_grades(root, fid):
+    """The grades the fit's data cover (its stored grade table)."""
     with np.load(F.fit_dir(root, "me", fid) / "curve.npz") as z:
-        return GradeCurve(grade=z["grade_pct"], f=z["f"])
+        return z["grade_pct"][0], z["grade_pct"][-1]
 
 
 def test_run_curve_is_speed_times_the_fits_grade_factor(root):
@@ -86,16 +87,13 @@ def test_run_curve_is_speed_times_the_fits_grade_factor(root):
     day = SE.local_date(A.get_activity(root, "me", aid))
     _, (line,), skipped = SE.best_efforts(root, "me", fid, [(day, day)])
     assert not skipped and [r["id"] for r in line.rows] == [aid]
-    # the session as the fit loads it, with f written out from the fitted a, b, c on the grades the fit covers and
-    # the curve it publishes past them
+    # the session as the fit loads it, with f written out from the fitted a, b, c, past the fitted grades too
     s = A.load_session(root, "me", aid, F.grade_window(meta["params"]), F.run_speed(meta["params"]))
     a, b, c = fit.theta[5:8]
     g = s.channels["g"]
-    published = published_curve(root, fid)
-    lo, hi = published.support
+    lo, hi = fitted_grades(root, fid)
     assert (g < lo).any() or (g > hi).any()  # the hills reach past the fitted grades
-    inside = (g >= lo) & (g <= hi)
-    x = s.channels["v"] * np.where(inside, quad_f(a, b, c, g), published(g))
+    x = s.channels["v"] * quad_f(a, b, c, g)
     per_s = np.repeat(x, 2)[:-1]  # records every 2 s, each held until the next; the last for 1 s
     longest = int(E.DURATIONS[E.DURATIONS <= 1199][-1])  # the run spans 1199 s
     for d in (5, 60, 300, 600, longest):
@@ -445,46 +443,49 @@ def test_a_flag_made_at_the_times_shown_removes_the_record(root, client):
 # --- the grade factor past the fitted grades ---------------------------------------------------------------------
 
 
-def test_factor_is_the_fits_on_its_grades_and_the_published_curves_past_them(root):
+def test_factor_is_the_fits_at_every_grade_as_its_published_curve_is(root, client):
     _, fid = model_ui.seed(root)
     src = SE.Source(root, "me", fid)
-    published = published_curve(root, fid)
-    lo, hi = published.support
+    lo, hi = fitted_grades(root, fid)
     g = np.linspace(-120, 120, 961)
-    inside = (g >= lo) & (g <= hi)
+    assert g.min() < lo and g.max() > hi
     for th in (src.fit.theta, *src.fit.ensemble.draws[:5]):
-        f = src.factor(th, g)
-        assert np.allclose(f[inside], src.model.grade_factor(th, g[inside]), rtol=1e-12)
-        ends = src.model.grade_factor(th, np.array([lo, hi]))
-        table = GradeCurve(grade=np.array([lo, hi]), f=ends)  # past its ends a curve depends on its end values only
-        assert np.allclose(f[~inside], table(g[~inside]), rtol=1e-12)
-    assert np.allclose(src.factor(src.fit.theta, g)[~inside], published(g[~inside]), rtol=1e-9)
+        assert np.array_equal(src.factor(th, g), src.model.grade_factor(th, g))
+    cid = client.post(f"/api/p/me/fits/{fid}/publish", json={"name": "pub", "surface": "road"}).json()["curve"]["id"]
+    published = curve_store.load_curve(root, "me", cid)
+    at = np.r_[np.arange(-60.0, 61.0), g[np.abs(g) > 60]]  # its table's grades, and past them
+    assert np.array_equal(published(at), src.factor(src.fit.theta, at))
 
 
-def test_a_steep_hike_is_not_a_record_by_the_bare_quadratic(root, client):
-    """A walk up a 40 % hill on a run under a fit made on gentle grades: its grade-adjusted pace is the walking
-    speed times the published curve there, not times the fit's quadratic carried that far."""
-    _, fid = model_ui.seed(root)
+def steep_hike_run(root, day=16, aid="9300", grade=0.40):
+    """A run with a walk up a steep hill (grade as a fraction) at 1.2 m/s, else 3 m/s on the flat."""
     t = np.arange(0.0, 1200.0)
     v = np.full(len(t), 3.0)
     climb = (t >= 100) & (t < 280)
     v[climb] = 1.2
-    alt = 300.0 + np.cumsum(np.where(climb, 0.40 * v, 0.0))
-    raw = fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0 + timedelta(days=16), speed=v, altitude=alt)
-    (row,) = A.add_files(root, "me", [("9300_ACTIVITY.fit", raw)])["added"]
+    alt = 300.0 + np.cumsum(np.where(climb, grade * v, 0.0))
+    raw = fx.activity_fit(t, np.full(len(t), 140.0), start=fx.T0 + timedelta(days=day), speed=v, altitude=alt)
+    (row,) = A.add_files(root, "me", [(f"{aid}_ACTIVITY.fit", raw)])["added"]
+    return row["id"]
+
+
+def test_a_steep_hike_takes_the_fits_own_grade_factor_in_best_efforts_and_session_gap(root):
+    """A walk up a 40 % hill on a run under a fit made on gentle grades: its grade-adjusted pace is the walking speed
+    times the fit's quadratic there, as the heart-rate model has it, in Best efforts and in the session's GAP."""
+    _, fid = model_ui.seed(root)
+    aid = steep_hike_run(root)
     src = SE.Source(root, "me", fid)
-    published = published_curve(root, fid)
-    s = A.load_session(root, "me", row["id"], F.grade_window(src.params), F.run_speed(src.params))
-    lo, hi = published.support
+    s = A.load_session(root, "me", aid, F.grade_window(src.params), F.run_speed(src.params))
     g = s.channels["g"]
-    f = np.where((g >= lo) & (g <= hi), src.model.grade_factor(src.fit.theta, g), published(g))
-    per_s = s.channels["v"] * f
-    day = SE.local_date(A.get_activity(root, "me", row["id"]))
+    assert g.max() > 35 and g.max() > fitted_grades(root, fid)[1] + 20
+    per_s = s.channels["v"] * src.model.grade_factor(src.fit.theta, g)
+    day = SE.local_date(A.get_activity(root, "me", aid))
     _, (line,), _ = SE.best_efforts(root, "me", fid, [(day, day)])
     j = int(np.searchsorted(E.DURATIONS, 120))
     assert line.env.best[j] == pytest.approx(brute_best(per_s, 120), rel=1e-9)
-    bare = s.channels["v"] * src.model.grade_factor(src.fit.theta, g)
-    assert brute_best(bare, 120) > 1.15 * line.env.best[j]  # what the quadratic made of the climb
+    st = SS.session_stats(root, "me", fid, aid)
+    w = SS.weights(s)
+    assert st["gap_speed"] == pytest.approx(np.sum(per_s * w) / np.sum(w), rel=1e-12)
 
 
 # --- the observed curve as the main line --------------------------------------------------------------------------
