@@ -10,7 +10,7 @@ const SYNTAX = [
   ['  3min @ 6:30/mi', 'a pace (runs), also /km'],
   ['2mi @ 7:00/mi +4%', 'a distance (runs), with a treadmill grade'],
   ['8min @ 250W 90rpm', 'watts and cadence (rides)'],
-  ['20min @ 88%', '% of FTP, or of threshold pace for runs'],
+  ['20min @ 88%', '% of FTP, or of threshold speed for runs'],
   ['10min @ 55% -> 75%', 'a ramp'],
 ];
 const START = { run: '10min easy\n5x\n  3min @ 6:30/mi\n  90s jog\n10min easy\n', ride: '10min @ 50% -> 70%\n3x\n  8min @ 95%\n  4min @ 50%\n10min easy\n' };
