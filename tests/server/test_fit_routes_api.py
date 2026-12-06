@@ -64,7 +64,7 @@ def hill(n=400):
 def connect_course(lat, lon, ele, *, name="Moffat loop", times=None, alt_offset=0.0, points=()):
     """A course file as Garmin Connect writes one: file_id, course, records with distance, speed, altitude and
     enhanced altitude (altitude is ``alt_offset`` off it) and, unless ``times`` (unix s per record) is given, no
-    timestamps; then course points (name, record index)."""
+    timestamps; then course points (name, record index, FIT course_point type)."""
     d = np.r_[0.0, np.cumsum(pacing.haversine(lat[:-1], lon[:-1], lat[1:], lon[1:]))]
     body = bytearray()
     dfn, file_id = _message(0, 0, [(0, ENUM, "B"), (1, UINT16, "H"), (2, UINT16, "H"), (4, UINT32, "I")])
@@ -83,8 +83,8 @@ def connect_course(lat, lon, ele, *, name="Moffat loop", times=None, alt_offset=
     dfn, point = _message(3, 32, [(1, UINT32, "I"), (2, SINT32, "i"), (3, SINT32, "i"), (4, UINT32, "I"),
                                   (5, ENUM, "B"), (6, STRING, "16s")])  # fmt: skip
     body += dfn
-    for label, i in points:
-        body += point(NO_TIME, round(lat[i] * SC), round(lon[i] * SC), round(d[i] * 100), 0, label.encode()[:15])
+    for label, i, kind in points:
+        body += point(NO_TIME, round(lat[i] * SC), round(lon[i] * SC), round(d[i] * 100), kind, label.encode()[:15])
     header = struct.pack("<BBHI4s", 14, 0x10, 2100, len(body), b".FIT")
     header += struct.pack("<H", _crc(header))
     out = header + bytes(body)
@@ -128,16 +128,20 @@ def test_course_round_trip(client):
 
 
 def test_course_points_become_waypoints(client):
+    """Named places do; turn instructions and unnamed points do not."""
     lat, lon, ele = hill()
     t = datetime(2026, 10, 3, 8, tzinfo=UTC).timestamp() + 2.0 * np.arange(len(lat))
-    data = connect_course(lat, lon, ele, times=t, points=[("Aid 1", 100), ("", 150), ("Summit", 200)])
-    out = upload(client, data, "COURSE_1.fit")
+    points = [("Start", 0, 0), ("Turn right", 50, 7), ("Aid 1", 100, 0), ("Slight left", 120, 19), ("", 150, 3),
+              ("Sharp right", 170, 22), ("Summit", 200, 1), ("U-turn", 220, 23), ("Keep left", 240, 16),
+              ("Water", 260, 3), ("Aid 2", 300, 28)]  # fmt: skip
+    out = upload(client, connect_course(lat, lon, ele, times=t, points=points), "COURSE_1.fit")
+    kept = ["Start", "Aid 1", "Summit", "Water", "Aid 2"]  # 28: aid station, newer than the decoder's profile
     detail = client.get(f"/api/p/me/routes/{out['id']}").json()
-    assert [w["name"] for w in detail["waypoints"]] == ["Aid 1", "Summit"]  # an unnamed point is left out
-    np.testing.assert_allclose([[w["lat"], w["lon"]] for w in detail["waypoints"]],
-                               [[lat[100], lon[100]], [lat[200], lon[200]]], atol=1e-6)  # fmt: skip
+    assert [w["name"] for w in detail["waypoints"]] == kept
+    at = [i for name, i, _ in points if name in kept]
+    np.testing.assert_allclose([[w["lat"], w["lon"]] for w in detail["waypoints"]], np.c_[lat[at], lon[at]], atol=1e-6)
     track, wps = stored_track(client, out["id"])
-    assert [w.name for w in wps] == ["Aid 1", "Summit"]
+    assert [w.name for w in wps] == kept
     np.testing.assert_array_equal(track.time, t)
 
 

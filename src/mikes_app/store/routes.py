@@ -32,6 +32,9 @@ from mikes_app.store.fs import (
 
 SOURCES = ("import", "finder", "activity")
 SUMMARY_KEYS = ("id", "name", "source", "created", "distance_m", "gain_m")
+# FIT course_point types that are turn instructions rather than places
+TURNS = frozenset({"left", "right", "straight", "slight_left", "slight_right", "sharp_left", "sharp_right", "u_turn",
+                   "left_fork", "right_fork", "middle_fork"})  # fmt: skip
 DEFAULT_SMOOTHING_M = 30.0  # the smoothing of track.npz and meta's gain_m
 LAST_PLAN = "last"  # plans/<name>.json holding the planner settings last used for a route
 
@@ -208,8 +211,8 @@ def recorded_track(summary: dict, cols: dict):
 def fit_route(data: bytes):
     """(Track, [Waypoint], activity summary or None) from a FIT file's bytes. An activity: ``recorded_track``, with
     its decode summary. A course: the records with a position and an elevation (enhanced_altitude, else altitude),
-    with their times (NaN where a record has none), the course's name, and its named course points as waypoints.
-    Raises ValueError for any other kind of FIT file, and for one that cannot be read."""
+    with their times (NaN where a record has none), the course's name, and as waypoints its named course points
+    other than turn instructions. Raises ValueError for any other kind of FIT file, and for one that cannot be read."""
     import fitparse
     from hrmodel import sessions as S
 
@@ -250,7 +253,7 @@ def fit_route(data: bytes):
     keep = fix & np.isfinite(ele)
     if keep.sum() < 2:
         raise ValueError("This course has no elevation, so it cannot be planned as a route.")
-    named = [p for p in points if (p.get("name") or "").strip()]
+    named = [p for p in points if (p.get("name") or "").strip() and p.get("type") not in TURNS]
     plat, plon, pfix = _degrees(col(named, "position_lat"), col(named, "position_long"))
     waypoints = [Waypoint(float(a), float(b), p["name"].strip()) for a, b, p, ok in zip(plat, plon, named, pfix) if ok]
     track = Track(lat=lat[keep], lon=lon[keep], ele=ele[keep], time=t[keep], name=(name or "").strip() or None)
