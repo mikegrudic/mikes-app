@@ -111,8 +111,8 @@ uv tool upgrade mikes-app    # later: update to the latest version
 ```
 
 `mikes-app serve` opens the app in your browser instead of its own window. **My location** works only in a
-browser, on a device that can find its location. Linux needs the `gtk` or `qt` extra; on Windows, run the app
-under WSL. See [Getting started](https://mikes-app.readthedocs.io/en/latest/getting-started.html).
+browser, on a device that can find its location. Linux needs the `gtk` or `qt` extra; on Windows, run it under
+WSL, with uv and git installed there. See [Getting started](https://mikes-app.readthedocs.io/en/latest/getting-started.html).
 
 Your data stays on your machine, in `~/mikes-app-data/`.
 

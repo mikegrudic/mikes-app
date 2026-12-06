@@ -49,20 +49,9 @@ browser.
 
 ### Windows
 
-The app does not start on Windows itself, because it relies on facilities only Unix systems have. It runs under
-WSL 2 (the Windows Subsystem for Linux), in the browser. These steps have not been tried on a real Windows
-machine; please report what goes wrong.
-
-1. In PowerShell run as administrator, run `wsl --install`, then restart. This installs Ubuntu.
-2. In the Ubuntu shell, install uv with the `curl` command above.
-3. Set up git with an SSH key that has access to the repository (or a credential for the `git+https` form).
-4. Run the same `uv tool install` command as above, then `mikes-app serve`.
-5. Open <http://localhost:8765> in a Windows browser. WSL 2 forwards `localhost` by default; if it does not,
-   `hostname -I` in the Ubuntu shell gives the address to use instead of `localhost`.
-
-Importing FIT and GPX files and saving exports go through the browser, so they use ordinary Windows folders. The
-app's own data folder is inside the Linux file system (`~/mikes-app-data` in WSL). The desktop window is not used
-under WSL. **My location** works if the Windows browser is allowed to find your location.
+The app runs on Windows under WSL 2, in the browser: start it with `mikes-app serve` and open
+<http://localhost:8765> in a Windows browser. Inside WSL you also need to install uv and git; then the install
+command above works as on Linux. The desktop window is not used under WSL.
 
 ## Run
 
