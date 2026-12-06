@@ -19,7 +19,7 @@ const SEND_TIP = 'Add this activity to the route list on Routes and Planning: it
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -233,10 +233,16 @@ export async function mount(el, ctx) {
     { class: 'm-clear', title: `Clear: ${what}`, 'aria-label': `Clear ${name === 'from' ? 'From' : 'Through'}` });
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
-  const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
-  surfaceSel.title = 'Road + trail: one fit of both, with a grade curve for each surface';
+  const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']], { onchange: () => syncForm() });
+  surfaceSel.title = 'Road + trail: one fit of both, with one grade curve unless Separate grade curves is ticked';
   const lab = (text) => h('label', { class: 'm-lab' }, text);
   const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel);
+  // Road + trail only; s_t only with a curve per surface
+  const separateBox = check('separate_curves', 'Separate grade curves', { onchange: () => syncForm() });
+  separateBox.title = 'A grade curve for road runs and one for trail runs, the rest of the model shared. Off: one grade curve for every run.';
+  const scaleBox = check('trail_scale', 'Trail effort factor s_t');
+  scaleBox.title = 'Also fit s_t, the effort of flat trail running relative to road: trail effort is s_t × speed × the trail grade factor.';
+  const bothOpts = h('div', { class: 'm-row' }, separateBox, scaleBox);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
@@ -260,7 +266,7 @@ export async function mount(el, ctx) {
   const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
   const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
     h('div', { class: 'm-row' }, lab('Model'), modelSel),
-    runOpts, rideOpts,
+    runOpts, bothOpts, rideOpts,
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
     h('div', { class: 'm-row' }, lab('From'), fromIn, clearer('from', fromIn, 'no lower bound'),
       h('span', { class: 'muted', title: fromIn.title }, 'rolling: first window end')),
@@ -273,6 +279,8 @@ export async function mount(el, ctx) {
     runOpts.hidden = st.sport !== 'run';
     rideOpts.hidden = st.sport !== 'ride';
     strapBox.hidden = st.sport !== 'run';
+    bothOpts.hidden = st.sport !== 'run' || st.surface !== 'both';
+    scaleBox.hidden = !st.separate_curves;
     const single = st.kind === 'single';
     daysIn.disabled = single;
     daysLabel.textContent = st.kind === 'exp' ? 'days (τ)' : 'days';
@@ -291,6 +299,7 @@ export async function mount(el, ctx) {
       window: { kind: st.kind, days: num(st.days), until: st.until || null, from: st.from || null },
       robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
       cad_form: st.cad_form, threshold: st.threshold,
+      separate_curves: st.separate_curves, trail_scale: st.separate_curves && st.trail_scale,
       n_boot: num(st.n_boot) ?? 200,
     };
   }
@@ -461,6 +470,7 @@ export async function mount(el, ctx) {
       h('h4', {}, 'Parameters'),
       simpleTable([{ key: 'name', title: 'Name' }, { key: 'label', title: 'Meaning' }, { key: 'value_str', title: 'Value', num: 1 },
         { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params.map((p) => ({ ...p, name: paramName(p) }))),
+      s.params_note ? h('p', { class: 'm-note' }, s.params_note) : null,
       s.derived.length ? [h('h4', {}, s.derived.some((d) => d.key.endsWith('_trail'))
         ? 'Derived quantities (at each surface’s typical baseline)' : 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },

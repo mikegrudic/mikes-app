@@ -23,23 +23,26 @@ Sessions, a menu offers it), and a double-click shows everything again.
 **Held-out error against fixed grade adjustments** (runs)
 : Cross-validated errors of the fitted model beside the same model with Strava's, Garmin's or no grade
   adjustment: RMS, median absolute error, and the difference from the fitted one. A positive difference means
-  the fixed adjustment predicts your heart rate worse. A Road + trail fit adds the RMS on road and on trail runs.
+  the fixed adjustment predicts your heart rate worse. A fit with separate grade curves (Road + trail) adds the
+  RMS on road and on trail runs.
 
 **Parameters**
 : Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
-  one means.
+  one means. With **Trail effort factor s_t**, a note under the table says how to read $s_{\mathrm{t}}$: 1 means
+  trail costs as much as road per unit of grade-adjusted speed, and the additive difference is the trail offset.
 
 **Derived quantities**
 : Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
   at 10:00 and 8:00 per mile GAP, the rise between them, the share of that rise on the fast timescale, and the
   grade factor at ±5 % and ±10 %; for rides, the steady heart rate at 150, 200 and 250 W, the rise from 200 to
-  250 W and its fast share. A Road + trail fit gives the run quantities on road and on trail, each at its own
-  surface's typical baseline, and the **trail offset**: the typical trail baseline minus the typical road one.
+  250 W and its fast share. A fit with separate grade curves gives the run quantities on road and on trail, each
+  at its own surface's typical baseline, and the **trail offset**: the typical trail baseline minus the typical
+  road one. With $s_{\mathrm{t}}$, the steady heart rate on trail includes it.
 
 **Steady-state heart rate**
 : The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
-  with 68 % and 95 % bands. For a Road + trail fit, on road at the road runs' typical baseline; on trail it is
-  the trail offset higher.
+  with 68 % and 95 % bands. For a fit with separate grade curves, on road at the road runs' typical baseline; on
+  trail it is the trail offset higher (and, with $s_{\mathrm{t}}$, at $s_{\mathrm{t}}$ times the effort).
 
 The bands are approximate: with a few dozen sessions their width is itself uncertain by 15 to 20 %.
 
@@ -114,24 +117,25 @@ them, and **All** or a double-click shows everything.
 
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
-  ticked (drawn in the parameter's colour); a Road + trail fit's include the trail offset. The band list chooses
-  68 %, 95 % or both. Bands come from the jackknife and are drawn only where a window holds at least 10 effective
-  sessions.
+  ticked (drawn in the parameter's colour); a fit with separate grade curves includes the trail offset. The band
+  list chooses 68 %, 95 % or both. Bands come from the jackknife and are drawn only where a window holds at least
+  10 effective sessions.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
   bandwidth is a number of days, or **auto** to choose it by maximum likelihood (**Apply**, **Auto**). The note
   gives the timescale, the scatter of single sessions about the trend, and the forecast for today, which Predict
-  uses as its default baseline. A Road + trail fit draws its road and trail baselines apart, in the Grade
-  adjustment view's colours, each surface with its own trend (and timescale, under **auto**) and its own line in
-  the note; a surface with fewer than three sessions shows its points only.
+  uses as its default baseline. A fit with separate grade curves draws its road and trail baselines apart, in the
+  Grade adjustment view's colours, each surface with its own trend (and timescale, under **auto**) and its own
+  line in the note; a surface with fewer than three sessions shows its points only.
 
 ## Grade adjustment
 
 For a model with a grade factor (the built-in running model): the fitted factor against grade with 68 % and 95 %
 bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover; and the minutes of moving data at
-each grade. A Road + trail fit draws its road curve in black and its trail curve in maroon, each over the grades
-its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail curve…**).
+each grade. A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each
+over the grades its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail
+curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
 
 **Publish…**
 : Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or
@@ -194,12 +198,12 @@ table, and ▼ folds it.
 **Baseline trend: one-step-ahead forecasts of each session**
 : Each session's baseline forecast from the sessions before it: the spread of the z-scores (1 when the bands
   are right), the share inside the 68 % band, and the trend's timescale, with the z-scores plotted against date.
-  Under a Road + trail fit each session is forecast from its own surface's trend; the spread and the share are
-  given for all sessions, then for each surface, and the points are coloured by surface.
+  Under a fit with separate grade curves each session is forecast from its own surface's trend; the spread and
+  the share are given for all sessions, then for each surface, and the points are coloured by surface.
 
 **Recorded forecast errors of new sessions (out-of-sample)**
 : A run or ride that arrives after the current fit of its sport (see
   [Bringing in activities](data-and-modeling.md#bringing-in-activities)) gets a forecast before any fit uses it:
   its baseline beside the forecast one, the z-score, and the heart-rate error with the forecast baseline and with
-  its own. These are true out-of-sample checks of the model. Under a Road + trail fit the forecast names the
-  surface whose trend gave it.
+  its own. These are true out-of-sample checks of the model. Under a fit with separate grade curves the forecast
+  names the surface whose trend gave it.

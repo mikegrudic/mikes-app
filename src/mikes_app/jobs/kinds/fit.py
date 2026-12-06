@@ -2,9 +2,10 @@
 
 Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file
 in the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road |
-trail | both, runs; both fits the joint model, a grade curve per surface), window {kind: single | boxcar | exp,
-days, until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible;
-default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
+trail | both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve),
+trail_scale (with separate_curves: also the trail effort factor s_t), window {kind: single | boxcar | exp, days,
+until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible; default
+none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
 n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava, Garmin and flat
 curves too; runs), workers, start_from (a fit id to warm-start from, single start), name, strap_only (runs: only
 those with chest-strap HR; meta.json lists the runs it left out as ``strap_left_out``).

@@ -72,8 +72,9 @@ P = v\,f(g), \qquad
 f(g) = \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,g^2) & g < 0 \end{cases}
 ```
 
-Fitted on road and trail together, trail runs get a grade curve of their own and everything else is shared; their
-higher baselines are reported as the trail offset.
+Fitted on road and trail together, all runs share one grade curve; as options, trail runs get a grade curve of their
+own, with everything else shared, and a factor $s_{\mathrm{t}}$ on their effort. Their higher baselines are reported
+as the trail offset.
 
 For rides, it is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
 

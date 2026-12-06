@@ -28,7 +28,7 @@ def model(app, tmp_path):
 
     root = tmp_path / "data"
     jj.seed_joint(root)
-    params = {"surface": "both", "slow": False, "n_boot": 0, "window": {"kind": "single", "until": jj.UNTIL}}
+    params = {**jj.SEPARATE, "slow": False, "n_boot": 0, "window": {"kind": "single", "until": jj.UNTIL}}
     app.fid = fit_kind.run(mu.Ctx(root, params))["fit_id"]
     app.set_viewport_size({"width": 1100, "height": 700})
     app.get_by_role("tab", name="Data and Modeling", exact=True).click()

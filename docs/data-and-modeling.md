@@ -108,8 +108,10 @@ rules**. **Clear ticks** clears them.
   problems in its tooltip.
 
 **Surface** (runs)
-: **Road**, **Trail** or **Road + trail**. Road + trail fits both together with a grade curve for each surface
-  (see [Road and trail together](models.md#road-and-trail-together)).
+: **Road**, **Trail** or **Road + trail**. Road + trail fits both together with one grade curve. Two options,
+  shown for Road + trail, change that (see [Road and trail together](models.md#road-and-trail-together)):
+  **Separate grade curves** gives each surface a grade curve of its own, and with it **Trail effort factor s_t**
+  also fits $s_{\mathrm{t}}$, the effort of flat trail running relative to road.
 
 **Cadence** (rides)
 : The cadence term: **linear**, **quadratic**, **cubic** or **none**. **Threshold p_d** fits the slow stage's

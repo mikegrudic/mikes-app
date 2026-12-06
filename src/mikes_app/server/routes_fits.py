@@ -68,9 +68,14 @@ PARAM_LABELS = {
     "a_t": "Trail grade, linear term",
     "b_t": "Trail grade, uphill curvature",
     "c_t": "Trail grade, downhill curvature",
+    "s_t": "Trail effort at flat (× road)",
     "c_cad": "Cadence cost (W per rpm)",
     "c_cad2": "Cadence cost, quadratic",
 }
+TRAIL_SCALE_NOTE = (
+    "s_t = 1: trail costs as much as road per unit of grade-adjusted speed. The additive difference "
+    "is the trail offset."
+)
 Z = {68: 1.0, 95: 1.959964}
 ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn10")
 
@@ -385,6 +390,7 @@ def summary(pid: str, fid: str, request: Request):
     surface = meta.get("surface")
     if surface == "both":
         surface = "road + trail, " + ("a grade curve each" if F.is_joint(fit.model_name) else "one grade curve")
+        surface += ", trail effort factor s_t" if fit.model_options.get("trail_scale") else ""
     info = [
         {"label": "Name", "value": meta["name"]},
         {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
@@ -417,6 +423,7 @@ def summary(pid: str, fid: str, request: Request):
         "id": fid,
         "meta": meta,
         "params": params,
+        "params_note": TRAIL_SCALE_NOTE if fit.model_options.get("trail_scale") else None,
         "derived": derived,
         "comparison": comparison,
         "heldout_str": bpm(meta.get("heldout_rms"), ".2f"),

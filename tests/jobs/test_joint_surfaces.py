@@ -1,6 +1,6 @@
-"""Joint road + trail fits ("Road + trail"): the fit and rolling fit jobs, the views that use a grade curve, and
-old "both" fits, which fitted one shared curve (run_gap), still opening as before. Synthetic runs: road on one
-grade curve, trail on a flatter one with baselines about 6 bpm higher."""
+"""Joint road + trail fits ("Road + trail" with Separate grade curves): the fit and rolling fit jobs, the views
+that use a grade curve, and "both" fits with one shared curve (run_gap), the default, working as before.
+Synthetic runs: road on one grade curve, trail on a flatter one with baselines about 6 bpm higher."""
 
 import importlib.util
 import json
@@ -36,6 +36,7 @@ TRAIL_THETA = np.r_[fx.RUN_THETA[:5], TRAIL_CURVE]
 OFFSET = 6.0
 UNTIL = "2026-09-30"
 FAST = {"slow": False, "n_boot": 6, "workers": 1, "compare": False}
+SEPARATE = {"surface": "both", "separate_curves": True}
 
 
 class Ctx:
@@ -77,7 +78,7 @@ def joint(tmp_path_factory):
     root = tmp_path_factory.mktemp("joint")
     create_profile(root, "Me", pid="me")
     road, trail = seed_joint(root)
-    ctx = Ctx(root, {**FAST, "n_boot": 32, "surface": "both", "window": {"kind": "single", "until": UNTIL}})
+    ctx = Ctx(root, {**FAST, "n_boot": 32, **SEPARATE, "window": {"kind": "single", "until": UNTIL}})
     fid = fit_kind.run(ctx)["fit_id"]
     return root, road, trail, fid
 
@@ -272,7 +273,7 @@ def test_a_new_runs_forecast_names_its_surface(tmp_path):
     root = tmp_path
     create_profile(root, "Me", pid="me")
     seed_joint(root)
-    fit_kind.run(Ctx(root, {**FAST, "n_boot": 0, "surface": "both", "window": {"kind": "single", "until": UNTIL}}))
+    fit_kind.run(Ctx(root, {**FAST, "n_boot": 0, **SEPARATE, "window": {"kind": "single", "until": UNTIL}}))
     day = fx.T0 + timedelta(days=14)
     A.add_files(root, "me", [("3100_ACTIVITY.fit", fx.synth_run(70, day, minutes=30, h=100 + OFFSET,
                                                                  theta=TRAIL_THETA, sub_sport="trail"))])  # fmt: skip
@@ -321,7 +322,7 @@ def test_predict_on_a_surface(joint, client):
 
 def test_rolling_joint_fit_shows_the_trail_offset(joint, client):
     root = joint[0]
-    params = {**FAST, "n_boot": 0, "surface": "both", "window": {"kind": "boxcar", "days": 14, "until": UNTIL},
+    params = {**FAST, "n_boot": 0, **SEPARATE, "window": {"kind": "boxcar", "days": 14, "until": UNTIL},
               "grid": {"from": "2026-09-08", "to": "2026-09-12", "step_days": 2}}  # fmt: skip
     ctx = Ctx(root, params)
     fid = rolling_fit.run(ctx)["fit_id"]
@@ -350,7 +351,7 @@ def test_rolling_joint_fit_shows_the_trail_offset(joint, client):
 
 def test_joint_fit_of_one_surface_holds_the_other_curve(joint):
     root, road, _, _ = joint
-    ctx = Ctx(root, {**FAST, "ids": road, "surface": "both", "window": {"kind": "single", "until": UNTIL}})
+    ctx = Ctx(root, {**FAST, "ids": road, **SEPARATE, "window": {"kind": "single", "until": UNTIL}})
     fid = fit_kind.run(ctx)["fit_id"]
     f = F.load_fit(root, "me", fid)
     assert f.model_name == "run_gap_surfaces" and f.options["fix"]["a_t"] == 3.0 and "a_t" not in f.free
@@ -358,13 +359,12 @@ def test_joint_fit_of_one_surface_holds_the_other_curve(joint):
     assert (d / "curve.npz").is_file() and not (d / "curve_trail.npz").is_file() and not (d / "h_typ_by.npz").exists()
 
 
-def test_old_both_fits_still_open(joint, client, monkeypatch):
-    """A "both" fit stored before the joint model: run_gap, one curve for every run."""
+def test_both_fits_with_one_curve(joint, client):
+    """A "both" fit without Separate grade curves, as every one before the joint model: run_gap, one curve for every
+    run."""
     root, _, trail, _ = joint
-    monkeypatch.setattr(F, "build_model", lambda r, p: RunGapModel())
     ctx = Ctx(root, {**FAST, "surface": "both", "window": {"kind": "single", "until": UNTIL}})
     fid = fit_kind.run(ctx)["fit_id"]
-    monkeypatch.undo()
     meta = F.read_meta(root, "me", fid)
     assert meta["model"]["name"] == "run_gap" and "surfaces" not in meta and "heldout_by_surface" not in meta
     s = client.get(f"/api/p/me/fits/{fid}").json()
@@ -372,6 +372,9 @@ def test_old_both_fits_still_open(joint, client, monkeypatch):
     assert r"f_{\mathrm{t}}" not in s["equations"]["latex"] and "trail_str" not in s["comparison"][0]
     c = client.get(f"/api/p/me/fits/{fid}/curve").json()
     assert "curves" not in c and len(c["f"]) == len(c["grade"])
+    # one trend through every run's baseline
+    assert client.get(f"/api/p/me/fits/{fid}/trends").json()["surfaces"] is None
+    assert "surfaces" not in client.get(f"/api/p/me/fits/{fid}/calibration").json()["trend"]
     f = F.load_fit(root, "me", fid)
     src = EF.Source(root, "me", fid)
     t = src.session(trail[0])  # one curve, whatever the surface

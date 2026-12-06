@@ -54,7 +54,7 @@ SPORTS = ("run", "ride")
 WINDOWS = ("single", "boxcar", "exp")
 DEFAULT_DAYS = {"run": 91.0, "ride": 120.0}  # the legacy scripts' windows
 SPORT_CHANNELS = {"run": ("v", "g"), "ride": ("w", "cad")}
-JOINT = RunGapSurfacesModel.name  # road + trail, one grade curve each; what a "both" request fits
+JOINT = RunGapSurfacesModel.name  # road + trail, one grade curve each; a "both" request with separate_curves
 BUILTIN_NAMES = ("run_gap", "ride_power", JOINT)
 SURFACES = ("road", "trail")
 F_SCALE = 4.0  # bpm, soft-L1 scale of the robust loss
@@ -210,11 +210,14 @@ def list_models(root: Path) -> list[dict]:
 
 
 def build_model(root: Path, params: dict) -> HRModel:
-    """The model a (normalized) fit request names: for runs of both surfaces, the joint road + trail model."""
+    """The model a (normalized) fit request names: for runs, one grade curve, or with separate_curves the joint
+    road + trail model (with trail_scale, its trail effort factor s_t)."""
     sport = params["sport"]
     if params["model"] == "builtin":
         if sport == "run":
-            return RunGapSurfacesModel() if params["surface"] == "both" else RunGapModel()
+            if params["separate_curves"]:
+                return RunGapSurfacesModel(trail_scale=params["trail_scale"])
+            return RunGapModel()
         cad = params["cad_form"]
         return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"])
     name = params["model"]
@@ -234,7 +237,7 @@ def model_for(fit: Fit) -> HRModel:
     if fit.model_name == "run_gap":
         m = RunGapModel()
     elif fit.model_name == JOINT:
-        m = RunGapSurfacesModel()
+        m = RunGapSurfacesModel(**fit.model_options)
     elif fit.model_name == "ride_power":
         m = RidePowerModel(**fit.model_options)
     elif fit.options.get("model_path"):
@@ -330,9 +333,10 @@ def normalize_for(root: Path, pid: str, params: dict) -> dict:
 def normalize(params: dict, settings: dict | None = None, strap_only_default: bool = False) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
     {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
-    name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), and
+    name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults),
     strap_only (the request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids,
-    else false)."""
+    else false), and for runs of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only
+    with separate_curves), else false."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -370,6 +374,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     strap_only = p.get("strap_only", strap_only_default)
     if strap_only is not True and strap_only is not False:
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
+    separate = sport == "run" and surface == "both" and bool(p.get("separate_curves", False))
     return {
         "sport": sport,
         "model": p.get("model") or "builtin",
@@ -381,6 +386,8 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "slow": bool(p.get("slow", True)),
         "cad_form": cad if sport == "ride" else None,
         "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
+        "separate_curves": separate,
+        "trail_scale": separate and bool(p.get("trail_scale", False)),
         "n_boot": n_boot,
         "cv": bool(p.get("cv", True)),
         "compare": bool(p.get("compare", True)),
@@ -811,6 +818,8 @@ def refit_request(meta: dict) -> dict:
     p = json.loads(json.dumps(meta["params"]))
     p["window"]["until"] = None
     p.setdefault("strap_only", False)  # fits from before the rule existed used every run
+    # joint fits made before the choice existed: Road + trail meant the joint model then
+    p.setdefault("separate_curves", is_joint((meta.get("model") or {}).get("name")))
     # a refit is a new fit, so it takes the profile's grade window and speed source of the day
     p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None, speed=None)
     return p
