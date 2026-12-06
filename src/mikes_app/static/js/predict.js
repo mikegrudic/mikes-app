@@ -8,11 +8,14 @@ const SYNTAX = [
   ['10min easy', 'a duration, then an effort: easy, jog, threshold, rest'],
   ['5x', 'repeat the indented lines below it'],
   ['  3min @ 6:30/mi', 'a pace (runs), also /km'],
+  ['  3min @ 5k', 'a race pace (runs): 3k, 5k, 10k'],
+  ['  1:30 jog', 'a duration as m:ss, also h:mm:ss'],
   ['2mi @ 7:00/mi +4%', 'a distance (runs), with a treadmill grade'],
   ['8min @ 250W 90rpm', 'watts and cadence (rides)'],
   ['20min @ 88%', '% of FTP, or of threshold speed for runs'],
   ['10min @ 55% -> 75%', 'a ramp'],
 ];
+const RACES = ['3k', '5k', '10k'];
 const START = { run: '10min easy\n5x\n  3min @ 6:30/mi\n  90s jog\n10min easy\n', ride: '10min @ 50% -> 70%\n3x\n  8min @ 95%\n  4min @ 50%\n10min easy\n' };
 
 let uid = 0;
@@ -146,14 +149,17 @@ export function mount(el, ctx) {
   // ---- athlete settings ----
   const easyIn = h('input', { type: 'text', class: 'pred-pace', name: 'easy_pace', size: 6 });
   const thrIn = h('input', { type: 'text', class: 'pred-pace', name: 'threshold_pace', size: 6 });
+  // empty: the server's default, shown as the placeholder
+  const raceIns = RACES.map((k) => h('input', { type: 'text', class: 'pred-pace', name: `pace_${k}`, size: 6 }));
   const ftpIn = h('input', { type: 'number', class: 'pred-num', name: 'ftp_w', min: 50, max: 2000, step: 1 });
   const cadIn = h('input', { type: 'number', class: 'pred-num', name: 'cadence_rpm', min: 30, max: 200, step: 1 });
-  const paceUnits = [h('span', { class: 'pred-unit' }), h('span', { class: 'pred-unit' })];
+  const paceUnits = Array.from({ length: 2 + RACES.length }, () => h('span', { class: 'pred-unit' }));
   const settingsNote = h('p', { class: 'pred-hint' });
   const settingsErr = h('div', { class: 'error-text' });
-  for (const input of [easyIn, thrIn, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
+  for (const input of [easyIn, thrIn, ...raceIns, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
   const settingsBox = h('fieldset', {}, h('legend', {}, 'Efforts'),
     row('Easy pace', easyIn, paceUnits[0]), row('Threshold pace', thrIn, paceUnits[1]),
+    RACES.map((k, i) => row(`${k} pace`, raceIns[i], paceUnits[2 + i])),
     row('FTP', ftpIn, h('span', { class: 'pred-unit' }, 'W')), row('Cadence', cadIn, h('span', { class: 'pred-unit' }, 'rpm')),
     settingsNote, settingsErr);
 
@@ -392,10 +398,15 @@ export function mount(el, ctx) {
     settings = s;
     easyIn.value = s.easy_pace;
     thrIn.value = s.threshold_pace;
+    RACES.forEach((k, i) => {
+      raceIns[i].value = s[`pace_${k}`];
+      raceIns[i].placeholder = s[`pace_${k}_derived`];
+      raceIns[i].title = `Default ${s[`pace_${k}_derived`]} /${s.pace_unit}: ${s[`pace_${k}_source`]}`;
+    });
     ftpIn.value = s.ftp_w;
     cadIn.value = s.cadence_rpm;
     for (const u of paceUnits) u.textContent = `/${s.pace_unit}`;
-    settingsNote.textContent = `Named efforts and % use these; ${s.easy_ride_str}.`;
+    settingsNote.textContent = `Named efforts and % use these; an empty race pace takes the grey default, whose tooltip says where it comes from; ${s.easy_ride_str}.`;
     if (!dateIn.value) dateIn.value = s.today;
   }
 
@@ -403,6 +414,7 @@ export function mount(el, ctx) {
     try {
       fillSettings(await ctx.api.put(ctx.p('/predict/settings'), {
         easy_pace: easyIn.value, threshold_pace: thrIn.value, ftp_w: Number(ftpIn.value), cadence_rpm: Number(cadIn.value),
+        ...Object.fromEntries(RACES.map((k, i) => [`pace_${k}`, raceIns[i].value])),
       }, { quiet: true }));
       settingsErr.textContent = '';
     } catch (e) {
@@ -458,7 +470,8 @@ export function mount(el, ctx) {
     resultBody.hidden = false;
     while (resultCharts.length) resultCharts.pop().destroy();
     clear(resultHead,
-      h('div', { class: 'pred-title' }, h('b', {}, r.title), ` · ${r.totals.duration_str}`, r.totals.distance_str ? ` · ${r.totals.distance_str}` : ''),
+      h('div', { class: 'pred-title' }, h('b', {}, r.title), ` · ${r.totals.duration_str}`, r.totals.distance_str ? ` · ${r.totals.distance_str}` : '',
+        r.totals.graded_str ? h('span', { class: 'pred-graded', title: 'The distance on the flat at the same effort, under the fit’s grade factor' }, ` · ${r.totals.graded_str} grade-adjusted`) : ''),
       h('table', { class: 'kv pred-facts' }, h('tbody', {},
         h('tr', {}, h('th', {}, 'Fit'), h('td', {}, `${r.fit.label} · ${r.fit.n_draws} ${r.fit.method} draws · held-out error ${r.fit.heldout_str}`)),
         h('tr', {}, h('th', {}, 'Baseline'), h('td', {}, h('b', {}, r.baseline.str), ` ${r.baseline.detail}`)))));
@@ -521,10 +534,17 @@ export function mount(el, ctx) {
 
   ctx.bus.on('route-list-changed', () => loadRoutes());
   ctx.bus.on('layout', () => lastResult && renderResult(lastResult));
+  // the race paces' defaults follow the current run fit
+  const reloadSettings = () => ctx.api.get(ctx.p('/predict/settings')).then(fillSettings).then(() => reparse());
   ctx.bus.on('job-finished', (job) => {
-    if (/fit/.test(job.kind)) loadFits();
+    if (!/fit/.test(job.kind)) return;
+    loadFits();
+    reloadSettings();
   });
-  ctx.bus.on('fits-changed', () => loadFits()); // a fit renamed
+  ctx.bus.on('fits-changed', () => {
+    loadFits(); // a fit renamed
+    reloadSettings();
+  });
 
   // ---- start ----
   setSource(source);

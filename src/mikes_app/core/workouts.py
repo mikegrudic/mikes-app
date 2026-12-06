@@ -6,17 +6,20 @@ Text format, one step per line; a repeat is a line ``5x`` followed by its steps,
     10min easy
     5x
       3min @ 6:30/mi
-      90s jog
+      1:30 jog
     2mi @ 7:00/mi +4%
+    6x
+      3min @ 5k
     8min @ 250W 90rpm
     20min @ 88%
     10min @ 55% -> 75%
 
-A step is an amount (a duration such as ``90s``, ``10min``, ``1h30min``, or for runs a distance ``400m``,
-``2mi``, ``5km``), then optionally a target (``@`` is optional) with an optional ramp ``-> end``, a grade
-(signed, ``+4%``, runs) and a cadence (``90rpm``, rides). Targets: a pace ``6:30/mi`` or ``4:00/km`` (runs),
-watts ``250W`` (rides), a percentage ``88%`` of threshold (FTP for rides, threshold speed for runs), or a named
-effort (easy, jog, threshold, rest) resolved through ``Settings``. A step without a target is run at easy.
+A step is an amount (a duration such as ``90s``, ``10min``, ``1h30min``, ``1:30`` or ``1:05:00``, or for runs a
+distance ``400m``, ``2mi``, ``5km``), then optionally a target (``@`` is optional) with an optional ramp ``-> end``,
+a grade (signed, ``+4%``, runs) and a cadence (``90rpm``, rides). Targets: a pace ``6:30/mi`` or ``4:00/km``
+(runs), watts ``250W`` (rides), a percentage ``88%`` of threshold (FTP for rides, threshold speed for runs), or a
+named effort (easy, jog, threshold, rest, and for runs the race paces 3k, 5k, 10k), optionally followed by
+``pace``, resolved through ``Settings``. A step without a target is run at easy.
 """
 
 import io
@@ -27,8 +30,10 @@ from xml.etree import ElementTree
 import numpy as np
 
 SPORTS = ("run", "ride")
-EFFORTS = ("easy", "jog", "threshold", "rest")
+RACE_M = {"3k": 3000.0, "5k": 5000.0, "10k": 10000.0}  # race efforts (runs) and their distances
+EFFORTS = ("easy", "jog", "threshold", "rest", *RACE_M)
 EASY_FTP = 0.55  # easy riding as a fraction of FTP
+RIEGEL = 1.06  # race time ~ distance ** RIEGEL
 UNIT_M = {"mi": 1609.344, "km": 1000.0, "m": 1.0}
 MAX_REPEAT = 100
 MAX_SECONDS = 24 * 3600.0
@@ -76,14 +81,29 @@ class Workout:
     steps: tuple[Step | Repeat, ...]
 
 
+def riegel_pace(threshold_pace, distance_m):
+    """Race pace (s/m) over a distance, with threshold pace taken as the pace of a one-hour race."""
+    one_hour_m = 3600.0 / threshold_pace
+    return threshold_pace * (distance_m / one_hour_m) ** (RIEGEL - 1.0)
+
+
 @dataclass(frozen=True)
 class Settings:
-    """What named efforts and percentages mean for one athlete. Paces in s/m."""
+    """What named efforts and percentages mean for one athlete. Paces in s/m; a race pace left None follows from
+    threshold pace (``race_pace``)."""
 
     easy_pace: float = 600.0 / 1609.344
     threshold_pace: float = 450.0 / 1609.344
     ftp: float = 250.0
     cadence: float = 90.0
+    pace_3k: float | None = None
+    pace_5k: float | None = None
+    pace_10k: float | None = None
+
+    def race_pace(self, race):
+        """s/m for a key of RACE_M: the pace set, else Riegel's from threshold pace."""
+        p = getattr(self, f"pace_{race}")
+        return riegel_pace(self.threshold_pace, RACE_M[race]) if p is None else p
 
 
 # ---------------------------------------------------------------- text format
@@ -98,6 +118,8 @@ _TOKENS = re.compile(
         [
             r"(?P<arrow>->|→)",
             r"(?P<pace>(\d+):([0-5]\d)\s*/\s*(mi|km)(?![a-z]))",
+            r"(?P<clock>\d+:\d\d(?::\d\d)?(?![\d:])(?!\s*/))",  # m:ss or h:mm:ss; never the start of a pace
+            r"(?P<race>\d+k(?![a-z]))",  # 5k is an effort; 5km is a distance
             rf"(?P<grade>[+-]{_NUM}\s*%)",
             rf"(?P<pct>{_NUM}\s*%)",
             rf"(?P<watts>{_NUM}\s*(?:watts?|w)(?![a-z]))",
@@ -134,6 +156,9 @@ def _tokens(line):
     return out
 
 
+_TARGETS = ("pace", "pct", "watts", "word", "race")
+
+
 def _value(kind, text):
     """A Target from one target token."""
     if kind == "pace":
@@ -143,19 +168,40 @@ def _value(kind, text):
         return Target("pct", float(_FIRST_NUM.search(text)[0]))
     if kind == "watts":
         return Target("power", float(_FIRST_NUM.search(text)[0]))
+    if kind == "race" and text not in RACE_M:
+        raise ValueError(f"unknown effort {text!r}; the race paces are {', '.join(RACE_M)}")
     if text not in EFFORTS:
         raise ValueError(f"unknown effort {text!r}; use {', '.join(EFFORTS)}, a pace, watts or a percentage")
     return Target("effort", text)
 
 
+def _target_at(toks, i):
+    """(Target, index after it) from the target token toks[i]; a named effort may be followed by ``pace``."""
+    t = _value(*toks[i])
+    i += 1
+    if t.kind == "effort" and i < len(toks) and toks[i] == ("word", "pace"):
+        i += 1
+    return t, i
+
+
+def _clock(text):
+    """Seconds in ``m:ss`` or ``h:mm:ss``."""
+    parts = [int(x) for x in text.split(":")]
+    if parts[-1] > 59 or (len(parts) == 3 and parts[1] > 59):
+        raise ValueError(f"in {text}, minutes and seconds run from 00 to 59 (1:30 is 90 s, 1:05:00 is 65 min)")
+    return float(sum(x * 60**k for k, x in enumerate(reversed(parts))))
+
+
 def _parse_step(line, sport):
     toks = _tokens(line)
-    if not toks or toks[0][0] not in ("dur", "dist"):
-        raise ValueError("a step starts with a duration (90s, 10min, 1h30min) or a distance (400m, 2mi, 5km)")
+    if toks and toks[0][0] == "race":
+        raise ValueError(f"{toks[0][1]!r} is not a distance; write {toks[0][1]}m (3k, 5k and 10k are race paces)")
+    if not toks or toks[0][0] not in ("dur", "clock", "dist"):
+        raise ValueError("a step starts with a duration (90s, 10min, 1h30min, 1:30) or a distance (400m, 2mi, 5km)")
     kind, text = toks[0]
     dur = dist = None
-    if kind == "dur":
-        dur = sum(float(n) * _DUR_UNITS[u] for n, u in re.findall(_DUR_ONE, text))
+    if kind in ("dur", "clock"):
+        dur = _clock(text) if kind == "clock" else sum(float(n) * _DUR_UNITS[u] for n, u in re.findall(_DUR_ONE, text))
         if not dur > 0:
             raise ValueError("the duration must be more than zero")
     else:
@@ -169,17 +215,19 @@ def _parse_step(line, sport):
     i = 1
     while i < len(toks):
         kind, text = toks[i]
-        if kind in ("pace", "pct", "watts", "word"):
+        if kind in _TARGETS:
             if target is not None:
                 raise ValueError(f"a second target {text!r}; a ramp is written 'start -> end'")
-            target = _value(kind, text)
-            if i + 1 < len(toks) and toks[i + 1][0] == "arrow":
-                if i + 2 >= len(toks) or toks[i + 2][0] not in ("pace", "pct", "watts", "word"):
+            target, i = _target_at(toks, i)
+            if i < len(toks) and toks[i][0] == "arrow":
+                if i + 1 >= len(toks) or toks[i + 1][0] not in _TARGETS:
                     raise ValueError("a ramp needs an end target after '->'")
-                ramp = _value(*toks[i + 2])
-                i += 2
+                ramp, i = _target_at(toks, i + 1)
+            continue
         elif kind == "arrow":
             raise ValueError("'->' must follow a target")
+        elif kind == "clock" and text.count(":") == 1:
+            raise ValueError(f"a pace needs its unit: {text}/mi or {text}/km")
         elif kind == "grade":
             if sport == "ride":
                 raise ValueError("a grade applies to runs (treadmill incline); rides use watts")
@@ -200,6 +248,8 @@ def _parse_step(line, sport):
             continue
         if t.kind == "pace" and sport == "ride":
             raise ValueError("a pace applies to runs; give rides watts or a percentage of FTP")
+        if t.value in RACE_M and sport == "ride":
+            raise ValueError(f"{t.value} pace applies to runs; give rides watts or a percentage of FTP")
         if t.kind == "power" and sport == "run":
             raise ValueError("watts apply to rides; give runs a pace or a percentage of threshold pace")
         if t.kind in ("pace", "power") and not t.value > 0:
@@ -343,13 +393,15 @@ def level(target, sport, settings):
             return t.value / 100.0 / settings.threshold_pace
         if t.kind == "power":
             raise ValueError("watts apply to rides")
+        if t.value in RACE_M:
+            return 1.0 / settings.race_pace(t.value)
         pace = {"easy": settings.easy_pace, "jog": settings.easy_pace, "threshold": settings.threshold_pace}
         return 0.0 if t.value == "rest" else 1.0 / pace[t.value]
     if t.kind == "power":
         return float(t.value)
     if t.kind == "pct":
         return t.value / 100.0 * settings.ftp
-    if t.kind == "pace":
+    if t.kind == "pace" or t.value in RACE_M:
         raise ValueError("a pace applies to runs")
     return {"easy": EASY_FTP, "jog": EASY_FTP, "threshold": 1.0, "rest": 0.0}[t.value] * settings.ftp
 

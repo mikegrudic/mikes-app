@@ -8,15 +8,19 @@ import pytest
 
 from mikes_app.core.workouts import (
     EASY_FTP,
+    EFFORTS,
+    RACE_M,
     Repeat,
     Settings,
     Step,
     Target,
     flatten,
     format_workout,
+    level,
     parse_workout,
     read_fit_workout,
     read_zwo,
+    riegel_pace,
 )
 
 DATA = Path(__file__).parent.parent / "data"
@@ -118,6 +122,93 @@ fast 5min
     assert [n for n, _ in errors] == [1, 2, 3]
     assert parse_workout("", "run")[1] == [(1, "the workout has no steps")]
     assert parse_workout("10min wobble\n", "run")[1][0][0] == 1
+
+
+def effort(name):
+    return Target("effort", name)
+
+
+def test_race_efforts_and_clock_durations():
+    steps = parsed("1:30 @ 5k\n1:05:00 easy\n90:00\n5km @ 5k\n1mi 10k\n3min 3k pace\n2mi @ 7:00/mi\n", "run").steps
+    assert steps == (
+        Step(duration_s=90.0, target=effort("5k")),
+        Step(duration_s=3900.0, target=effort("easy")),
+        Step(duration_s=5400.0),
+        Step(distance=(5.0, "km"), target=effort("5k")),
+        Step(distance=(1.0, "mi"), target=effort("10k")),
+        Step(duration_s=180.0, target=effort("3k")),
+        Step(distance=(2.0, "mi"), target=Target("pace", 420.0, "mi")),
+    )
+    ramp = parsed("10min @ 10k pace -> 5k pace\n", "run").steps[0]
+    assert (ramp.target, ramp.ramp_to) == (effort("10k"), effort("5k"))
+    assert parsed("6x\n  1:30 @ 3k\n", "run").steps == (Repeat(6, (Step(duration_s=90.0, target=effort("3k")),)),)
+    assert parsed("10 min @ 5K\n", "run").steps == parsed("10min 5k\n", "run").steps
+
+
+def test_race_effort_and_clock_errors():
+    def error(line, sport="run"):
+        w, errors = parse_workout(line, sport)
+        assert w is None and len(errors) == 1, (line, errors)
+        return errors[0][1]
+
+    assert "6:30/mi or 6:30/km" in error("1:30 @ 6:30")
+    assert "00 to 59" in error("1:75 easy") and "00 to 59" in error("1:60:00 easy")
+    assert "more than zero" in error("0:00 easy")
+    assert "cannot read" in error("1:30:00:00 easy")
+    assert "not a distance" in error("5k easy") and "5km" in error("5k easy")
+    assert "unknown effort '15k'" in error("10min @ 15k")
+    assert "5k pace applies to runs" in error("3min @ 5k", "ride")
+    assert "10k pace applies to runs" in error("10min @ 50% -> 10k", "ride")
+
+
+def test_race_paces_follow_threshold_by_riegel():
+    s = Settings(threshold_pace=450 / MI)
+    per_mi = {k: s.race_pace(k) * MI for k in RACE_M}
+    assert per_mi == pytest.approx({"3k": 412.34, "5k": 425.17, "10k": 443.23}, abs=0.01)  # 6:52, 7:05, 7:23
+    assert riegel_pace(s.threshold_pace, 3600 / s.threshold_pace) == pytest.approx(s.threshold_pace)  # a 1 h race
+    # Riegel's time ratio between two race distances
+    t5, t10 = (s.race_pace(k) * RACE_M[k] for k in ("5k", "10k"))
+    assert t10 / t5 == pytest.approx(2**1.06)
+
+
+def test_a_set_race_pace_overrides_riegel():
+    s = Settings(threshold_pace=450 / MI, pace_5k=400 / MI)
+    assert s.race_pace("5k") == 400 / MI
+    assert s.race_pace("10k") == Settings(threshold_pace=450 / MI).race_pace("10k")
+
+
+def test_level_of_each_named_effort():
+    s = Settings(easy_pace=600 / MI, threshold_pace=450 / MI, pace_3k=390 / MI)
+    want = {"easy": MI / 600, "jog": MI / 600, "threshold": MI / 450, "rest": 0.0, "3k": MI / 390,
+            "5k": 1 / s.race_pace("5k"), "10k": 1 / s.race_pace("10k")}  # fmt: skip
+    assert set(want) == set(EFFORTS)
+    assert {k: level(effort(k), "run", s) for k in EFFORTS} == pytest.approx(want)
+    assert MI / 450 < want["10k"] < want["5k"] < want["3k"]
+    for k in RACE_M:
+        with pytest.raises(ValueError, match="runs"):
+            level(effort(k), "ride", s)
+    f = flatten(parsed("1:30 @ 5k\n1mi 10k\n", "run"), s)
+    assert f.durations == pytest.approx([90, MI * s.race_pace("10k")])
+    assert np.allclose(f.channels["v"][1 : f.bounds[1]], 1 / s.race_pace("5k"))
+
+
+RACE_TEXT = """\
+10min easy
+6x
+  90s 3k
+  2min jog
+1mi 10k
+5km 5k
+10min @ 10k -> 5k
+"""
+
+
+def test_race_efforts_round_trip():
+    w = parsed(RACE_TEXT, "run")
+    assert format_workout(w) == RACE_TEXT
+    assert parsed(format_workout(w), "run") == w
+    loose = parsed("10min easy\n6x\n  1:30 @ 3k pace\n  2:00 jog\n1mi @ 10k\n5km 5K\n10min @ 10k -> 5k pace\n", "run")
+    assert loose == w
 
 
 # ---------------------------------------------------------------- flattening

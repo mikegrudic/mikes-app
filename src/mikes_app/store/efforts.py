@@ -266,11 +266,13 @@ def fit_range(meta: dict) -> tuple[date | None, date | None]:
     return lo, date.fromisoformat(w["until"])
 
 
-def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None, capability: bool = False):
+def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None, capability: bool = False,
+                 draws: bool = True):  # fmt: skip
     """(source, [Line per range], skipped): the best efforts of the fit's sport in each range. A range is (from,
     through), inclusive local dates (None for open), over the runs of ``surface`` (see ``candidates``; None: the
     fit's own, see ``fit_surface``, which ``source.surface`` then holds); or (from, through, ids), exactly the
-    sessions in ``ids``, whatever their dates and surface. With ``capability``, runs' first line has its estimate."""
+    sessions in ``ids``, whatever their dates and surface. With ``capability``, runs' first line has its estimate.
+    Without ``draws``, no line has envelopes under the fit's parameter draws (the slow part)."""
     src = Source(root, pid, fid)
     src.surface = None if src.sport != "run" else surface or fit_surface(src.meta)
     if src.surface not in (None, *SURFACES):
@@ -299,9 +301,17 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=No
         if capability and src.sport == "run" and len(lines) == 1:  # the main range only
             lines[0].cap = C.estimate(best, start, np.c_[held, mean, at])
     ens = src.fit.ensemble
-    if src.sport == "run" and ens is not None and len(ens.draws):
+    if draws and src.sport == "run" and ens is not None and len(ens.draws):
         draw_envelopes(src, lines, by_id)
     for line in lines:
         line.mono = E.monotone_envelope(line.env)
         line.mono_draws = None if line.draws is None else E.monotone(line.draws)
     return src, lines, skipped
+
+
+def fit_capability(root: Path, pid: str, fid: str) -> tuple[C.Capability | None, dict]:
+    """(the capability estimate, meta.json) of a run fit over its date range and its surface, as Best efforts shows
+    it for the fit's date range; None without an effort of a minute or more there."""
+    meta = F.read_meta(root, pid, fid)
+    _, (line,), _ = best_efforts(root, pid, fid, [fit_range(meta)], None, capability=True, draws=False)
+    return line.cap, meta

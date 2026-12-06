@@ -1,5 +1,6 @@
 """Workout and prediction endpoints on a temporary data root, with a fit made from synthetic runs."""
 
+import importlib.util
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from hrmodel.fit import fit, jackknife
-from hrmodel.models import RunGapModel
+from hrmodel.models import RunGapModel, quad_f
 from hrmodel.sessions import make_session
 
 from mikes_app.server.app import create_app
@@ -144,6 +145,109 @@ def test_settings(client):
     assert client.get("/api/p/alex/predict/settings").json()["easy_pace"] == "6:13"
 
 
+RACES = ("pace_3k", "pace_5k", "pace_10k")
+
+
+def race(s, suffix=""):
+    return tuple(s[k + suffix] for k in RACES)
+
+
+def test_race_pace_settings(client):
+    url = "/api/p/me/predict/settings"
+    s = client.get(url).json()
+    assert race(s) == ("", "", "") and race(s, "_derived") == ("6:52", "7:05", "7:23")
+    assert race(client.get("/api/p/alex/predict/settings").json(), "_derived") == ("4:16", "4:24", "4:35")
+
+    s = client.put(url, json={"pace_5k": "6:45", "ftp_w": 300}).json()
+    assert race(s) == ("", "6:45", "") and race(s, "_derived") == ("6:52", "7:05", "7:23")
+    assert race(client.get(url).json()) == ("", "6:45", "")
+    s = client.put(url, json={"threshold_pace": "7:00", "ftp_w": 310}).json()  # leaves the set pace alone
+    assert race(s) == ("", "6:45", "") and race(s, "_derived") == ("6:23", "6:35", "6:52")
+
+    def target(text):
+        return client.post("/api/p/me/workouts/parse", json={"sport": "run", "text": text}).json()["steps"][0]
+
+    assert target("3min @ 5k\n")["target_str"] == "5k: 6:45 /mi"
+    assert target("3min 10k pace\n")["target_str"] == "10k: 6:52 /mi"
+
+    s = client.put(url, json={"pace_5k": "  "}).json()
+    assert race(s) == ("", "", "") and s["pace_5k_derived"] == "6:35"
+    assert race(client.get(url).json()) == ("", "", "")
+    assert target("3min @ 5k\n")["target_str"] == "5k: 6:35 /mi"
+
+    bad = client.put(url, json={"pace_3k": "fast"})
+    assert bad.status_code == 400 and "3k pace must be m:ss per mi" in bad.json()["error"]
+    assert race(client.get(url).json()) == ("", "", "")
+    assert client.get(url).json()["pace_5k_source"] == "5k pace from threshold pace (Riegel 1.06); no current run fit"
+
+
+def model_ui():
+    spec = importlib.util.spec_from_file_location("model_ui", Path(__file__).parents[1] / "ui" / "test_model_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def fast_stretch(t, hr, v):
+    v[200:400] = 5.5  # 400 s at 5.5 m/s: faster than any of the fitted runs
+    return hr, v
+
+
+def test_race_pace_defaults_follow_the_capability_estimate(client):
+    from mikes_app.jobs.kinds import fit as fit_kind
+    from mikes_app.store import activities as A
+    from mikes_app.store import efforts as SE
+    from mikes_app.store import fits as F
+    from mikes_app.store import workouts as store
+
+    mu, root = model_ui(), client.root
+    ids = mu.fx.seed_runs(root, "me", 4)
+    until = SE.local_date(A.get_activity(root, "me", ids[-1])).isoformat()
+    # faster runs the estimate must leave out: one after the fit's dates, one on trail
+    later = mu.fx.synth_run(90, mu.fx.T0 + timedelta(days=30), corrupt=fast_stretch)
+    trail = mu.fx.synth_run(91, mu.fx.T0 + timedelta(days=1), sub_sport="trail", corrupt=fast_stretch)
+    A.add_files(root, "me", [("9000_ACTIVITY.fit", later), ("9001_ACTIVITY.fit", trail)])
+    params = {"ids": ids, "slow": False, "n_boot": 0, "compare": True, "window": {"kind": "single", "until": until}}
+    fid = fit_kind.run(mu.Ctx(root, params))["fit_id"]  # made current
+    rows = client.get(f"/api/p/me/fits/{fid}/efforts", params={"sessions": "range"}).json()["table"]["rows"]
+    est = {r["name"]: r["est_s"] for r in rows}
+    meta = F.read_meta(client.root, "me", fid)
+    _, hi = SE.fit_range(meta)
+    s = client.get("/api/p/me/predict/settings").json()
+    exact = store.race_defaults(client.root, "me", store.get_settings(client.root, "me").threshold_pace)
+    for k, name, d in (("3k", "3 km", 3000), ("5k", "5 km", 5000), ("10k", "10 km", 10000)):
+        assert exact[k][0] == pytest.approx(est[name] / d, rel=1e-12)
+        per_mi = round(est[name] / d * 1609.344)
+        assert s[f"pace_{k}_derived"] == f"{per_mi // 60}:{per_mi % 60:02d}"
+        assert s[f"pace_{k}_source"] == (f"{k} pace from the capability estimate of fit '{meta['name']}', "
+                                         f"through {hi.isoformat()}")  # fmt: skip
+    assert s["pace_5k_derived"] != "7:05"  # not Riegel's from threshold pace
+
+    def target(text):
+        return client.post("/api/p/me/workouts/parse", json={"sport": "run", "text": text}).json()["steps"][0]
+
+    assert target("3min @ 5k\n")["target_str"] == f"5k: {s['pace_5k_derived']} /mi"
+    s = client.put("/api/p/me/predict/settings", json={"pace_5k": "6:00"}).json()
+    assert target("3min @ 5k\n")["target_str"] == "5k: 6:00 /mi"
+    assert target("3min @ 10k\n")["target_str"] == f"10k: {s['pace_10k_derived']} /mi"
+    body = {
+        "source": {"kind": "workout", "sport": "run", "text": "3min @ 10k\n"},
+        "baseline": {"mode": "manual", "bpm": 60},
+    }
+    r = client.post("/api/p/me/predict", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["steps"][0]["target_str"] == f"10k: {s['pace_10k_derived']} /mi"
+
+    # kept between loads of the settings: a fast run added in the fit's dates counts from the next load
+    fast = mu.fx.synth_run(92, mu.fx.T0 + timedelta(days=3), corrupt=fast_stretch)
+    A.add_files(root, "me", [("9002_ACTIVITY.fit", fast)])
+    before = s["pace_3k_derived"]
+    assert target("3min @ 3k\n")["target_str"] == f"3k: {before} /mi"
+    after = client.get("/api/p/me/predict/settings").json()["pace_3k_derived"]
+    assert len(after) == len(before) and after < before  # m:ss, faster
+    assert target("3min @ 3k\n")["target_str"] == f"3k: {after} /mi"
+
+
 # ---------------------------------------------------------------- prediction
 
 
@@ -190,8 +294,22 @@ def test_predict_workout(client):
     assert ride.status_code == 400 and "no ride fit" in ride.json()["error"]
 
 
-def test_predict_route_uses_the_saved_plan(client):
+def test_predict_workout_at_race_pace(client):
     seed_fit(client.root, "me")
+    client.put("/api/p/me/predict/settings", json={"pace_3k": "6:10"})
+    text = "10min easy\n4x\n  1:30 @ 5k\n  1:30 jog\n1:00:00 3k\n"
+    r = client.post("/api/p/me/predict", json={"source": {"kind": "workout", "sport": "run", "text": text}})
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert len(p["steps"]) == 10 and p["chart"]["t"][-1] == pytest.approx(82.0)
+    hard = p["steps"][1]
+    assert (hard["label"], hard["duration_str"], hard["target_str"]) == ("90s 5k", "1:30", "5k: 7:05 /mi")
+    assert p["steps"][-1]["target_str"] == "3k: 6:10 /mi" and p["steps"][-1]["duration_str"] == "1:00:00"
+    assert p["steps"][1]["mean"]["mid"] > p["steps"][2]["mean"]["mid"]  # harder than the jog after it
+
+
+def test_predict_route_uses_the_saved_plan(client):
+    theta = seed_fit(client.root, "me").theta
     route = route_store.add_route(client.root, "me", (DATA / "Escarpment_Race.gpx").read_bytes())
     rid = route["id"]
     body = {"source": {"kind": "route", "rid": rid}, "baseline": {"mode": "manual", "bpm": 60}}
@@ -208,6 +326,34 @@ def test_predict_route_uses_the_saved_plan(client):
         and p["steps"][0]["target_str"].endswith("/mi")
     )
     assert p["intensity"]["label"] == "Pace (/mi)"
+    # flat-equivalent distance: the fit's grade factor along the route's profile
+    from mikes_app.server.routes_predict import saved_plan
+
+    prof = saved_plan(client.root, "me", rid)[0].plan.profile
+    x = np.linspace(0, prof.distance[-1], 400_001)  # grade linear between profile points, as the plan samples it
+    along = np.mean(quad_f(*theta[5:8], np.interp(x, prof.distance, prof.grade))) * x[-1]
+    tot = p["totals"]
+    assert tot["graded_m"] == pytest.approx(along, rel=1e-4) and tot["graded_m"] > tot["distance_m"]
+
+
+def test_grade_adjusted_distance(client):
+    theta = seed_fit(client.root, "me").theta
+
+    def totals(text):
+        body = {"source": {"kind": "workout", "sport": "run", "text": text}, "baseline": {"mode": "manual", "bpm": 60}}
+        r = client.post("/api/p/me/predict", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["totals"]
+
+    flat = totals("10min easy\n3x\n  3min @ 6:30/mi\n  2min jog\n1:30 rest\n10min @ easy -> threshold\n")
+    assert flat["graded_m"] == pytest.approx(flat["distance_m"], rel=1e-9)
+    assert flat["graded_str"] == flat["distance_str"]
+    f4 = float(quad_f(*theta[5:8], 4.0))
+    assert f4 > 1.1
+    hill = totals("2mi @ 7:00/mi +4%\n")
+    assert hill["graded_m"] == pytest.approx(2 * 1609.344 * f4, rel=1e-9)
+    both = totals("10min easy\n2mi @ 7:00/mi +4%\n")
+    assert both["graded_m"] == pytest.approx(both["distance_m"] + 2 * 1609.344 * (f4 - 1), rel=1e-9)
 
 
 def test_plan_hr_strip_is_the_route_forecast(client):

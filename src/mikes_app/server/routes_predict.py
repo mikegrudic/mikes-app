@@ -29,6 +29,9 @@ TABLE_LEVEL = 68
 class SettingsIn(BaseModel):
     easy_pace: str | None = None  # m:ss per mile or km, the profile's unit
     threshold_pace: str | None = None
+    pace_3k: str | None = None  # "" for the default (store.race_defaults)
+    pace_5k: str | None = None
+    pace_10k: str | None = None
     ftp_w: float | None = Field(None, gt=0, le=2000)
     cadence_rpm: float | None = Field(None, gt=0, le=250)
 
@@ -70,11 +73,20 @@ def _pace(text: str, unit: str, what: str) -> float:
     return (int(m[1]) * 60 + int(m[2])) / wk.UNIT_M[unit]
 
 
-def settings_out(s: wk.Settings, units: str) -> dict:
+def settings_out(s: wk.Settings, units: str, defaults: dict) -> dict:
+    """Paces as m:ss in the profile's unit. A race pace is "" when unset; ``pace_<race>_derived`` is the pace it then
+    takes, from ``defaults`` (``store.race_defaults``), and ``pace_<race>_source`` where that comes from."""
     unit = pace_unit(units)
+    race = {}
+    for k in wk.RACE_M:
+        p = getattr(s, f"pace_{k}")
+        race[f"pace_{k}"] = "" if p is None else _mmss(p * wk.UNIT_M[unit])
+        race[f"pace_{k}_derived"] = _mmss(defaults[k][0] * wk.UNIT_M[unit])
+        race[f"pace_{k}_source"] = defaults[k][1]
     return {
         "easy_pace": _mmss(s.easy_pace * wk.UNIT_M[unit]),
         "threshold_pace": _mmss(s.threshold_pace * wk.UNIT_M[unit]),
+        **race,
         "pace_unit": unit,
         "ftp_w": s.ftp,
         "cadence_rpm": s.cadence,
@@ -85,19 +97,28 @@ def settings_out(s: wk.Settings, units: str) -> dict:
 
 @router.get("/api/p/{pid}/predict/settings")
 def get_settings(pid: str, request: Request):
-    return settings_out(store.get_settings(request.app.state.root, pid), units_of(request, pid))
+    """The settings, with the race paces' defaults computed afresh (workouts read before the next call use these)."""
+    root = request.app.state.root
+    s = store.get_settings(root, pid)
+    return settings_out(s, units_of(request, pid), store.race_defaults(root, pid, s.threshold_pace, refresh=True))
 
 
 @router.put("/api/p/{pid}/predict/settings")
 def put_settings(pid: str, body: SettingsIn, request: Request):
     units = units_of(request, pid)
     unit = pace_unit(units)
-    changes = {"ftp": body.ftp_w, "cadence": body.cadence_rpm}
+    changes = {k: v for k, v in (("ftp", body.ftp_w), ("cadence", body.cadence_rpm)) if v is not None}
     if body.easy_pace is not None:
         changes["easy_pace"] = _pace(body.easy_pace, unit, "Easy pace")
     if body.threshold_pace is not None:
         changes["threshold_pace"] = _pace(body.threshold_pace, unit, "Threshold pace")
-    return settings_out(store.set_settings(request.app.state.root, pid, **changes), units)
+    for k in wk.RACE_M:
+        text = getattr(body, f"pace_{k}")
+        if text is not None:
+            changes[f"pace_{k}"] = _pace(text, unit, f"{k} pace") if text.strip() else None
+    root = request.app.state.root
+    s = store.set_settings(root, pid, **changes)
+    return settings_out(s, units, store.race_defaults(root, pid, s.threshold_pace))
 
 
 # ---------------------------------------------------------------- fits
@@ -150,6 +171,14 @@ class FitCtx:
     def mark(self, session):
         """The planned session on this fit's surface, when the fit is joint."""
         return _fits().mark_surface(session, self.surface) if self.joint else session
+
+    def graded_m(self, session) -> float | None:
+        """A planned run's grade-adjusted distance (m) under the fit's grade factor at its fitted parameters, on
+        its surface; None for a model without one."""
+        if not hasattr(self.model, "grade_factor"):
+            return None
+        f = _fits().grade_factor(self.model, self.fit.theta, session.channels["g"], self.surface)
+        return pr.graded_distance(session, f)
 
     def info(self) -> dict:
         ens = self.fit.ensemble
@@ -290,7 +319,7 @@ def predict(pid: str, body: PredictIn, request: Request):
         w, errors = wk.parse_workout(src.text or "", sport)
         if errors:
             raise ValueError("The workout has errors:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
-        session, flat = pr.plan_from_workout(w, store.get_settings(root, pid))
+        session, flat = pr.plan_from_workout(w, store.resolved_settings(root, pid))
         bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
     else:
         if not src.rid:
@@ -300,6 +329,9 @@ def predict(pid: str, body: PredictIn, request: Request):
         notes.append(note)
 
     fc = FitCtx(root, pid, sport, body.fit or None, src.surface if src.kind == "route" else "road")
+    graded = fc.graded_m(session) if sport == "run" else None
+    if graded is not None:
+        tot.update(graded_m=graded, graded_str=fmt.distance(graded, units))
     if fc.joint:
         on = fc.surface
         notes.append(f"Run on {on}: the fit's {on} grade curve, and the trend of its {on} runs' baselines.")

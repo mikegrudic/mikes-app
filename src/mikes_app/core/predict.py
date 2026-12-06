@@ -71,6 +71,12 @@ def plan_from_route(plan, hr0=np.nan):
     return s, step_bounds(t, ends)
 
 
+def graded_distance(session, f):
+    """Grade-adjusted distance (m) of a planned session, sum of v f dt, with ``f`` the grade factor at each sample;
+    sample i covers the second ending at t[i]."""
+    return float(np.sum((session.channels["v"] * f)[1:] * np.diff(session.t)))
+
+
 # ---------------------------------------------------------------- prediction
 
 

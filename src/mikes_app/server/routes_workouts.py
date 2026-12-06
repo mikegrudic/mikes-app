@@ -152,7 +152,7 @@ def parse(pid: str, body: ParseIn, request: Request):
            "totals": None, "intensity": None}  # fmt: skip
     if w is not None:
         try:
-            out.update(preview(w, store.get_settings(root, pid), units), text=wk.format_workout(w))
+            out.update(preview(w, store.resolved_settings(root, pid), units), text=wk.format_workout(w))
         except ValueError as e:  # a workout that reads but cannot be laid out, e.g. far too long
             out.update(ok=False, errors=[{"line": 0, "message": str(e)}])
     return NumpyJSONResponse(out)

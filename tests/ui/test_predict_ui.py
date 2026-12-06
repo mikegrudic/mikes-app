@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from hrmodel.fit import fit, jackknife
-from hrmodel.models import RunGapModel
+from hrmodel.models import RunGapModel, quad_f
 from playwright.sync_api import expect
 
 DATA = Path(__file__).parent.parent / "data"
@@ -99,6 +99,31 @@ def test_a_bad_line_shows_its_error(app):
     assert app.locator(".pred-gutter .bad").count() == 0
 
 
+def test_race_paces_are_kept_and_used(app):
+    open_tab(app)
+    fields = {k: app.locator(f'.pred-side input[name="pace_{k}"]') for k in ("3k", "5k", "10k")}
+    for k, derived in (("3k", "6:52"), ("5k", "7:05"), ("10k", "7:23")):
+        expect(fields[k]).to_have_attribute("placeholder", derived)
+        expect(fields[k]).to_have_value("")
+        why = f"Default {derived} /mi: {k} pace from threshold pace (Riegel 1.06); no current run fit"
+        expect(fields[k]).to_have_attribute("title", why)
+    with app.expect_response(lambda r: r.url.endswith("/predict/settings") and r.request.method == "PUT"):
+        fields["5k"].fill("6:45")
+        fields["5k"].press("Tab")
+    app.reload()
+    app.wait_for_selector("#route-list")
+    open_tab(app)
+    expect(fields["5k"]).to_have_value("6:45")
+    expect(fields["3k"]).to_have_value("")
+    expect(fields["3k"]).to_have_attribute("placeholder", "6:52")
+    type_workout(app, "6x\n  1:30 @ 5k\n  1:30 jog\n")
+    app.locator(".pred-totals").filter(has_text="· 12 steps").wait_for()
+    assert app.locator(".pred-totals").inner_text().startswith("18:00")
+    assert app.locator(".pred-errors li").count() == 0
+    paces = app.locator(".pred-preview-plot").evaluate("el => el.chart.u.data[1]")
+    assert min(paces) == pytest.approx(6.75)  # 6:45 /mi, the pace set for 5k
+
+
 def test_import_zwo(app):
     open_tab(app)
     app.get_by_role("button", name="Import…").click()
@@ -129,3 +154,13 @@ def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
     app.locator(".pred-threshold input").press("Enter")
     app.locator(".pred-threshold-out").filter(has_text=":").wait_for()
     assert app.locator(".pred-result-error").is_hidden()
+
+    # the heading's grade-adjusted distance: the distance when flat, more on an incline
+    title = app.locator(".pred-title")
+    m = re.fullmatch(r"Workout · 30:00 · ([\d.]+) mi · ([\d.]+) mi grade-adjusted", title.inner_text())
+    assert m and m[1] == m[2], title.inner_text()
+    theta = pytest.importorskip("mikes_app.store.fits").load_fit(tmp_path / "data", "me", FID).theta
+    type_workout(app, "2mi @ 7:00/mi +4%\n")
+    app.locator(".pred-totals").filter(has_text="1 steps").wait_for()
+    app.get_by_role("button", name="Predict", exact=True).click()
+    expect(title).to_have_text(f"Workout · 14:00 · 2.00 mi · {2 * quad_f(*theta[5:8], 4.0):.2f} mi grade-adjusted")

@@ -29,12 +29,16 @@ number of steps, follows as you type. Tab indents.
 | `10min easy` | a duration, then an effort: `easy`, `jog`, `threshold`, `rest` |
 | `5x` | repeat the indented lines below it |
 | `  3min @ 6:30/mi` | a pace (runs), also `/km` |
+| `  3min @ 5k` | a race pace (runs): `3k`, `5k`, `10k`; also `5k pace` |
+| `  1:30 jog` | a duration as m:ss (90 s), also h:mm:ss (`1:05:00`) |
 | `2mi @ 7:00/mi +4%` | a distance (runs), with a treadmill grade |
 | `8min @ 250W 90rpm` | watts and cadence (rides) |
 | `20min @ 88%` | % of FTP, or of threshold speed for runs (88 % of 7:30/mi is 8:31/mi) |
 | `10min @ 55% -> 75%` | a ramp |
 
-**Syntax**, below the editor, has the same examples.
+**Syntax**, below the editor, has the same examples. A pace always carries its unit: `1:30 @ 6:30` is an error,
+since a bare m:ss is a duration only at the start of a step. `5km` is a distance and `5k` an effort, so
+`5km @ 5k` is 5 km at 5k pace. Saving rewrites a step in a standard form: `1:30 @ 5k` is saved as `90s 5k`.
 
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
@@ -49,8 +53,23 @@ number of steps, follows as you type. Tab indents.
 
 ## Efforts
 
-**Easy pace**, **Threshold pace**, **FTP** and **Cadence** are what named efforts and percentages mean, for this
-profile; `jog` is the same as `easy`, and easy riding is 55 % of FTP.
+**Easy pace**, **Threshold pace**, **3k pace**, **5k pace**, **10k pace**, **FTP** and **Cadence** are what
+named efforts and percentages mean, for this profile; `jog` is the same as `easy`, and easy riding is 55 % of FTP.
+Paces are m:ss per mile or per km, the profile's unit.
+
+A race pace left empty takes a default, shown in grey in the field, with where it comes from in its tooltip. A
+pace you type replaces it; clear the field to go back. `3k`, `5k` and `10k` are for runs; a ride that names them is
+an error.
+
+- Under a current run fit, the default is the capability estimate's time for the distance (the **Estimate** column
+  of [Best efforts](fit-results.md#best-efforts) with the **Fit's date range** and the fit's own surface, all runs
+  for a road + trail fit) divided by the distance. It is worked out again each time the tab loads its settings and
+  when a fit finishes; the first time for a fit it reads every run in the fit's dates, as Best efforts does.
+- Without a current run fit, or when the fit gives no estimate, the default follows from threshold pace, taken as
+  the pace of a one-hour race, by Riegel's rule that race time grows as distance to the power 1.06. Over a
+  distance $D$ the pace is $p_{\mathrm{T}} (D / D_1)^{0.06}$, where $p_{\mathrm{T}}$ is threshold pace and
+  $D_1 = 3600\,\mathrm{s} / p_{\mathrm{T}}$ is the distance covered in an hour at it: from 7:30/mi, 7:23/mi for 10k,
+  7:05/mi for 5k and 6:52/mi for 3k.
 
 ## Prediction
 
@@ -73,7 +92,10 @@ profile; `jog` is the same as `easy`, and easy riding is 55 % of FTP.
 ## Result
 
 The heading gives the workout's or route's time and distance, the fit (with its number of draws and held-out
-error) and the baseline used. Under it, the workout's pace or power, then the forecast heart rate: the model is
+error) and the baseline used. For a run it also gives the **grade-adjusted** distance, $\sum v\,f(g)\,\Delta t$
+with $f$ the fit's grade factor at its fitted parameters (on the chosen surface, for a route under a fit with
+separate grade curves): the distance on the flat at the same effort. It equals the distance on the flat and
+exceeds it on a treadmill incline (`2mi @ 7:00/mi +4%` covers $2 f(4\,\%)$ miles). Under it, the workout's pace or power, then the forecast heart rate: the model is
 run under each of the fit's parameter draws, each with its own baseline drawn from the trend forecast (or all
 with the one you typed), and the chart shows the median with a 68 % band, a 95 % band when the fit has at least
 200 draws, and the outer band when asked for. Heat, altitude and how you actually run the session are not
