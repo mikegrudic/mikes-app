@@ -1,7 +1,7 @@
 // Pacing Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
 // Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
-import { h, clear, load, save, dialog, messageBox, confirmBox, promptBox, renderTable, scrollHint, fullscreenButton } from './ui.js';
+import { h, clear, load, save, saveBlob, dialog, messageBox, confirmBox, promptBox, renderTable, scrollHint, fullscreenButton } from './ui.js';
 import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
@@ -60,11 +60,7 @@ export async function downloadFile(ctx, path, init = {}) {
   const m = /filename\*=utf-8''([^;]+)/i.exec(cd);
   const plain = /filename="([^"]+)"/i.exec(cd);
   const name = m ? decodeURIComponent(m[1]) : plain ? plain[1] : path.split('/').pop();
-  const a = h('a', { href: URL.createObjectURL(await r.blob()), download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  saveBlob(await r.blob(), name);
 }
 
 export function mount(el, ctx) {

@@ -2,7 +2,7 @@
 // stored fit fill the rest.
 // Every number and string shown comes from the server; this module only lays out and draws.
 
-import { h, clear, load, save, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
+import { h, clear, load, save, saveBlob, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
@@ -1081,11 +1081,7 @@ export async function mount(el, ctx) {
       return messageBox(j.error || `${r.status} ${r.statusText}`, { title: 'Save CSV', icon: 'error' });
     }
     const m = /filename\*=utf-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '');
-    const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : 'best efforts.csv' });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    saveBlob(await r.blob(), m ? decodeURIComponent(m[1]) : 'best efforts.csv');
   }
 
   // ---- Calibration ----

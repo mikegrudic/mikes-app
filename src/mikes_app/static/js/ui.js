@@ -48,6 +48,15 @@ export function save(key, value) {
   }
 }
 
+// Save a blob under a file name: a Save dialog in the desktop window, the browser's download otherwise.
+export function saveBlob(blob, name) {
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 export function debounce(fn, ms) {
   let t = null;
   const d = (...args) => {
