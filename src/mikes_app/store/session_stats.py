@@ -68,6 +68,20 @@ def _column(cols: dict, k: str, n: int) -> np.ndarray | None:
     return None if v is None or not np.isfinite(v[:n]).any() else np.asarray(v[:n], float)
 
 
+def track(cols: dict, n: int) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """(distance, altitude) in m at each of the first ``n`` records of a decoded file: the distance never
+    decreasing, the altitude filled across missing records as the grade is (``S.load_run``); None where the file
+    has no such column."""
+    dist = _column(cols, "distance", n)
+    if dist is not None:
+        dist = np.maximum.accumulate(np.nan_to_num(dist)) if np.nanmax(dist) > 0 else None
+    alt = _column(cols, "enhanced_altitude", n)
+    if alt is not None:
+        ok = np.isfinite(alt)
+        alt = np.interp(np.arange(n), np.flatnonzero(ok), alt[ok])
+    return dist, alt
+
+
 def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
     """The numbers (SI units, None where the recording lacks them) of one activity, with GAP under the fit ``fid``
     when it is a run fit with a grade factor and the activity is a run. A run under a run fit is loaded with the
@@ -107,16 +121,13 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
         "gap_fit": None,
         "gap_missing": None,
     }
-    dist = _column(cols, "distance", n)
-    if dist is not None and np.nanmax(dist) > 0:
-        d = joined(np.maximum.accumulate(np.nan_to_num(dist))[idx], s.reset)
+    dist, alt = track(cols, n)
+    if dist is not None:
+        d = joined(dist[idx], s.reset)
         out["distance_m"] = float(d[-1] - d[0]) if len(d) else 0.0
         out["speed"] = out["distance_m"] / moving if moving > 0 else None
     if sport == "run":
-        alt = _column(cols, "enhanced_altitude", n)
-        if alt is not None:  # filled across missing records as the grade is (``S.load_run``)
-            ok = np.isfinite(alt)
-            alt = np.interp(np.arange(n), np.flatnonzero(ok), alt[ok])
+        if alt is not None:
             out["gain_m"], out["loss_m"] = climb(joined(alt[idx], s.reset))
         cad = _column(cols, "cadence", n)
         if cad is not None:  # the FIT file's running cadence is per foot

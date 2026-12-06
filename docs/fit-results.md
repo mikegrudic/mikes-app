@@ -73,6 +73,19 @@ under the selected fit, gain and loss, heart rate, heart-rate source and surface
 leaving flagged stretches out. **Send to routes** puts the activity on the route list. **This session** gives
 its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle folds this column away.
 
+**Share image…** (a run, under a run fit) saves a picture of the run to post, 1080 by 1350 pixels and named after
+its date and place: the numbers from **Activity**, the model's error on the run and the fit, and three plots against
+distance. They are:
+
+- heart rate, measured and modeled (the held-out line where cross-validation made one). The axis leaves out the climb
+  from resting heart rate at the start: it covers the heart rate from the first time it reaches its 10th percentile,
+  or from 2 minutes if later, from its 1st to its 99.5th percentile;
+- elevation;
+- pace and GAP, each averaged over a minute of moving time, so that stops leave no dip. The axis covers the bulk of
+  each, and a walking break or a sprint may run off it.
+
+Stretches flagged as bad data are left out of the heart rate and the pace.
+
 When the selected fit is of the other sport, the statistics still show but the session is not plotted; opening a
 session from the library picks the current fit of its sport.
 

@@ -12,12 +12,13 @@ export const VGA = {
 // Series colours in order; the light VGA colours are left out because they vanish on white.
 export const PALETTE = [VGA.navy, VGA.maroon, VGA.teal, VGA.green, VGA.purple, VGA.olive, VGA.blue, VGA.red, VGA.gray, VGA.black];
 
-const FONT = '11px "Pixelated MS Sans Serif", Arial';
+const FONT_PX = 11;
+export const FONT_FAMILY = '"Pixelated MS Sans Serif", Arial';
 
 // Fill pattern for a confidence band: a 2x2 checker for 68 %, sparse dots for 95 %. Built in device pixels so
 // each dot is one CSS pixel at any zoom. Bands nest cleanly because the 95 % dots sit on checker squares.
-export function stipple(color, level = 68) {
-  const r = Math.max(1, Math.round(uPlot.pxRatio));
+export function stipple(color, level = 68, k = 1) {
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
   const n = level >= 90 ? 4 : 2;
   const c = document.createElement('canvas');
   c.width = c.height = n * r;
@@ -29,8 +30,8 @@ export function stipple(color, level = 68) {
 }
 
 // Fill pattern for a marked stretch of x: a one-pixel diagonal hatch, like a Windows hatch brush.
-export function hatch(color) {
-  const r = Math.max(1, Math.round(uPlot.pxRatio));
+export function hatch(color, k = 1) {
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
   const n = 6;
   const c = document.createElement('canvas');
   c.width = c.height = n * r;
@@ -62,6 +63,8 @@ export function hatch(color) {
  *                format is the server's hint for printing a value at the cursor (see fmtValue); a series may
  *                carry its own.
  * opts.height:   px; omitted means fill el's height.
+ * opts.scale:    draw k times the usual size: fonts, lines, gaps and ticks (for an image at a higher resolution
+ *                than the screen's; the chart's box is then k times larger too).
  * opts.group:    charts with the same group share a cursor and selection.
  * opts.onCursor(x | null, idx | null)   user moved the cursor (not called for setCursor()).
  * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a double-click (zoomable
@@ -77,6 +80,8 @@ export function hatch(color) {
 export function chart(el, opts = {}) {
   const { series = [], bands = [], whiskers = [], x = {}, y = {}, group = null, onCursor, onSelect } = opts;
   const zoom = !!opts.zoom;
+  const k = opts.scale || 1;
+  const font = `${FONT_PX * k}px ${FONT_FAMILY}`;
   el.classList.add('chart');
   const formats = { x: x.format, y: y.format };
   const tip = h('div', { class: 'chart-tip' }, '');
@@ -89,9 +94,9 @@ export function chart(el, opts = {}) {
     uSeries.push({
       label: s.label || `series ${i + 1}`,
       stroke: color,
-      width: s.line === false ? 0 : (s.width ?? 1),
+      width: s.line === false ? 0 : (s.width ?? 1) * k,
       fill: s.fill,
-      dash: s.dash,
+      dash: s.dash?.map((v) => v * k),
       paths: s.step ? uPlot.paths.stepped({ align: s.step === 'before' ? -1 : 1 }) : undefined,
       spanGaps: !!s.spanGaps,
       points: { show: false },
@@ -100,10 +105,11 @@ export function chart(el, opts = {}) {
   });
 
   const axis = (label, side) => ({
-    label, side, font: FONT, labelFont: FONT, stroke: '#000', gap: 4, labelGap: 2, labelSize: label ? 14 : 0,
-    size: side === 3 ? 52 : x.bare ? 5 : x.time ? 40 : 28, // time ticks carry a second line (the year)
-    grid: { stroke: VGA.gray, width: 1, dash: [1, 3] },
-    ticks: { stroke: '#000', width: 1, size: 4 },
+    label, side, font, labelFont: font, stroke: '#000', gap: 4 * k, labelGap: 2 * k, labelSize: label ? 14 * k : 0,
+    size: (side === 3 ? 52 : x.bare ? 5 : x.time ? 40 : 28) * k, // time ticks carry a second line (the year)
+    space: (side === 3 ? 30 : 50) * k, // uPlot's own, scaled
+    grid: { stroke: VGA.gray, width: k, dash: [k, 3 * k] },
+    ticks: { stroke: '#000', width: k, size: 4 * k },
     ...(side === 2 && x.bare ? { values: (u, splits) => splits.map(() => '') } : {}),
   });
 
@@ -120,7 +126,7 @@ export function chart(el, opts = {}) {
     height: opts.height || Math.max(40, el.clientHeight || 150),
     pxAlign: 1,
     legend: { show: false },
-    padding: [8, 10, 0, 0],
+    padding: [8 * k, 10 * k, 0, 0],
     scales: {
       // whisker charts plot discrete points, which need room at both ends
       // a zoom is taken as given; otherwise the server's fixed range, or room for whiskers at both ends
@@ -129,7 +135,7 @@ export function chart(el, opts = {}) {
     },
     axes: [axis(x.label, 2), axis(y.label, 3)],
     series: uSeries,
-    bands: bands.map((b) => ({ series: [b.upper, b.lower], fill: stipple(b.color || VGA.navy, b.level) })),
+    bands: bands.map((b) => ({ series: [b.upper, b.lower], fill: stipple(b.color || VGA.navy, b.level, k) })),
     cursor: {
       y: false,
       points: { show: false },
@@ -142,11 +148,11 @@ export function chart(el, opts = {}) {
         const b = u.bbox;
         u.ctx.fillStyle = '#fff';
         u.ctx.fillRect(b.left, b.top, b.width, b.height);
-        if (spans.length) drawSpans(u, spans, (c) => spanFills.get(c) || spanFills.set(c, hatch(c)).get(c));
+        if (spans.length) drawSpans(u, spans, (c) => spanFills.get(c) || spanFills.set(c, hatch(c, k)).get(c), k);
       }],
       draw: [(u) => {
-        drawWhiskers(u, whiskers, colors);
-        drawBevel(u);
+        drawWhiskers(u, whiskers, colors, k);
+        drawBevel(u, k);
       }],
       setCursor: [(u) => {
         showTip(u.cursor.idx);
@@ -187,19 +193,19 @@ export function chart(el, opts = {}) {
     axis.values = (u, splits) => splits.map((v) => ticks.find((t) => t[0] === v)?.[1] ?? '');
     axis.filter = (u, splits) => splits; // a log axis would otherwise keep only its own round values
   };
-  if (y.ticks) fixedTicks(uOpts.axes[1], y.ticks, 'y', 13);
+  if (y.ticks) fixedTicks(uOpts.axes[1], y.ticks, 'y', 13 * k);
   else if (y.minTicks && !y.log && !y.range) {
     let ticks = [];
-    const plotHeight = () => (u?.bbox?.height ? u.bbox.height / uPlot.pxRatio : (opts.height || el.clientHeight) - 13);
+    const plotHeight = () => (u?.bbox?.height ? u.bbox.height / uPlot.pxRatio : (opts.height || el.clientHeight) - 13 * k);
     uOpts.scales.y.range = (uu, min, max) => {
-      ticks = roundTicks(min, max, y.minTicks, Math.floor(plotHeight() / 12) + 1);
+      ticks = roundTicks(min, max, y.minTicks, Math.floor(plotHeight() / (12 * k)) + 1);
       return [ticks[0].v, ticks[ticks.length - 1].v];
     };
     uOpts.axes[1].splits = () => ticks.map((t) => t.v);
     uOpts.axes[1].values = () => ticks.map((t) => t.label);
     uOpts.axes[1].filter = (u, splits) => splits;
   }
-  if (x.ticks) fixedTicks(uOpts.axes[0], x.ticks, 'x', 36);
+  if (x.ticks) fixedTicks(uOpts.axes[0], x.ticks, 'x', 36 * k);
 
   // ---- cursor tooltip: one line for x, then one per series, a banded series with its interval ----
   const bandEdges = new Set(bands.flatMap((b) => [b.lower, b.upper]));
@@ -473,9 +479,9 @@ function padRange(u, min, max) {
 }
 
 // Sunken 2 px bevel around the plot area, drawn in device pixels so the lines stay hard.
-function drawBevel(u) {
+function drawBevel(u, k) {
   const { ctx, bbox: b } = u;
-  const r = Math.max(1, Math.round(uPlot.pxRatio));
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
   const L = b.left, T = b.top, R = b.left + b.width, B = b.top + b.height;
   const edge = (c, x, y, w, hgt) => {
     ctx.fillStyle = c;
@@ -491,9 +497,9 @@ function drawBevel(u) {
   edge('#dfdfdf', R, T - r, r, b.height + 2 * r);
 }
 
-function drawSpans(u, spans, fillOf) {
+function drawSpans(u, spans, fillOf, k) {
   const { ctx, bbox: b } = u;
-  const r = Math.max(1, Math.round(uPlot.pxRatio));
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
   ctx.save();
   ctx.beginPath();
   ctx.rect(b.left, b.top, b.width, b.height);
@@ -509,10 +515,10 @@ function drawSpans(u, spans, fillOf) {
   ctx.restore();
 }
 
-function drawWhiskers(u, whiskers, colors) {
+function drawWhiskers(u, whiskers, colors, k) {
   if (!whiskers.length) return;
   const { ctx, bbox: b } = u;
-  const r = Math.max(1, Math.round(uPlot.pxRatio));
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
   ctx.save();
   ctx.beginPath();
   ctx.rect(b.left, b.top, b.width, b.height);

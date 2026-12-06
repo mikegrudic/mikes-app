@@ -8,12 +8,15 @@ import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
 import { openRoute } from './routes.js';
 import { equationsPanel } from './equations.js';
+import { shareImage } from './share.js';
+import { ApiError } from './api.js';
 
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
 const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
 const DEFAULT_DAYS = { run: 91, ride: 120 };
 const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
+const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
@@ -536,8 +539,22 @@ export async function mount(el, ctx) {
       return;
     }
     if (token !== statsToken) return;
+    // a run under a run fit, which models its heart rate
+    const runFit = s.values.sport === 'run' && fits.find((x) => x.id === fid)?.sport === 'run';
     clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), s.note ? h('p', { class: 'm-note' }, s.note) : null,
-      h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-sendroute', title: SEND_TIP, onclick: () => sendToRoutes(aid) }, 'Send to routes'))));
+      h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-sendroute', title: SEND_TIP, onclick: () => sendToRoutes(aid) }, 'Send to routes'),
+        runFit ? h('button', { type: 'button', class: 'm-share', title: SHARE_TIP, onclick: (ev) => share(ev.currentTarget, fid, aid) }, 'Share image…') : null)));
+  }
+
+  async function share(btn, fid, aid) {
+    btn.disabled = true;
+    try {
+      await shareImage(ctx, fid, aid);
+    } catch (e) {
+      if (!(e instanceof ApiError)) messageBox(e.message, { title: 'Share image', icon: 'error' }); // the API's errors have shown already
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function drawPerf() {

@@ -23,6 +23,7 @@ from mikes_app.server import (
     routes_plan,
     routes_predict,
     routes_routes,
+    routes_share,
     routes_workouts,
 )
 from mikes_app.server.jsonutil import NumpyJSONResponse
@@ -93,6 +94,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_predict,
         routes_geocode,
         routes_places,
+        routes_share,
     ):
         app.include_router(module.router)
 
