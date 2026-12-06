@@ -115,7 +115,7 @@ async function main() {
     {
       label: 'File',
       items: () => [
-        { label: 'Import GPX…', onClick: () => { top.select('routes'); bus.emit('import-gpx'); } },
+        { label: 'Import route…', onClick: () => { top.select('routes'); bus.emit('import-route'); } },
         // once the Routes panel has mounted
         ...(ctx.exportItems ? [{ separator: true }, ...ctx.exportItems('Export route: ')] : []),
       ],

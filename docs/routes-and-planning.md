@@ -50,7 +50,8 @@ file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent fro
 follows the route elevation smoothing in [Settings](settings.md).
 
 **Import…**
-: A GPX file, with an optional name (otherwise the file's own). **File > Import GPX…** does the same.
+: A GPX file, or a FIT course (its course points become waypoints) or recorded activity, with an optional name
+  (otherwise the file's own). **File > Import route…** does the same.
 
 **Rename…**
 : Also a double-click on the route, or Enter.

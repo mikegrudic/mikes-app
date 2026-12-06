@@ -50,7 +50,7 @@ function exportButton(ctx) {
 export async function mount(el, ctx) {
   const listBox = h('div', { id: 'route-list', class: 'route-list' });
   const listButtons = h('div', { class: 'button-row' },
-    h('button', { type: 'button', onclick: () => importGpx(ctx) }, 'Import…'),
+    h('button', { type: 'button', onclick: () => importRoute(ctx) }, 'Import…'),
     h('button', { type: 'button', onclick: () => rename() }, 'Rename…'),
     h('button', { type: 'button', onclick: () => remove() }, 'Delete'),
     exportButton(ctx));
@@ -233,7 +233,7 @@ export async function mount(el, ctx) {
       onSelect: (rt) => select(rt.id),
       onActivate: (rt) => rename(rt),
       onDelete: (rt) => remove(rt),
-      empty: 'No routes yet. Use Import… to add a GPX file.',
+      empty: 'No routes yet. Use Import… to add a GPX or FIT file.',
     });
     const hadKeys = keys || listBox.contains(document.activeElement);
     clear(listBox, table.el);
@@ -331,7 +331,7 @@ export async function mount(el, ctx) {
   ctx.cursorTo = cursorTo;
   ctx.selectRoute = (rid) => select(rid);
   ctx.refreshRoutes = (selectId) => refresh(selectId);
-  ctx.bus.on('import-gpx', () => importGpx(ctx));
+  ctx.bus.on('import-route', () => importRoute(ctx));
   // the list's gain follows the route smoothing; the Pacing Plan redraws the selected route itself
   ctx.bus.on('settings-changed', () => refresh(undefined, false));
 
@@ -343,15 +343,16 @@ export async function mount(el, ctx) {
 
 const SOURCE = { import: 'GPX', finder: 'Vmx', activity: 'Act' };
 
-async function importGpx(ctx) {
-  const file = h('input', { type: 'file', accept: '.gpx,application/gpx+xml', name: 'file' });
+// A GPX file, or a FIT course or activity
+async function importRoute(ctx) {
+  const file = h('input', { type: 'file', accept: '.gpx,.fit,application/gpx+xml', name: 'file' });
   const name = h('input', { type: 'text', name: 'name', placeholder: 'from the file', class: 'wide' });
   const err = h('div', { class: 'error-text' });
   const d = dialog({
-    title: 'Import GPX',
+    title: 'Import route',
     width: 380,
     body: [
-      h('div', { class: 'field-row-stacked' }, h('label', {}, 'GPX file'), file),
+      h('div', { class: 'field-row-stacked' }, h('label', {}, 'GPX or FIT file'), file),
       h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name (optional)'), name),
       err,
     ],
@@ -359,7 +360,7 @@ async function importGpx(ctx) {
     onButton: async (v) => {
       if (!v) return true;
       if (!file.files[0]) {
-        err.textContent = 'Choose a GPX file first.';
+        err.textContent = 'Choose a GPX or FIT file first.';
         return false;
       }
       err.textContent = 'Uploading…';

@@ -1,16 +1,19 @@
 """Route library: ``profiles/<pid>/routes/<rid>/``.
 
-``route.gpx`` is the file as given; ``meta.json`` holds name, source, created, distance, gain, waypoints and a
-free metadata dict; ``track.npz`` caches the per-point profile (lat, lon, dist_m, ele_m) so the GPX is parsed
-once, at upload, at the default smoothing. Saved planner settings live in ``plans/<name>.json``. A route a search
-found also keeps ``searched.npz``: the points with the elevation the search scored and which are on roads. A route
-made from a recorded activity (source "activity") is its GPS track with the recorded times; ``metadata.activity``
-holds the activity id.
+``route.gpx`` is the file as given (an imported FIT file as GPX: see ``fit_route``); ``meta.json`` holds name,
+source, created, distance, gain, waypoints and a free metadata dict; ``track.npz`` caches the per-point profile
+(lat, lon, dist_m, ele_m) so the GPX is parsed once, at upload, at the default smoothing. Saved planner settings
+live in ``plans/<name>.json``. A route a search found also keeps ``searched.npz``: the points with the elevation the
+search scored and which are on roads. A route made from a recorded activity (source "activity") is its GPS track
+with the recorded times; ``metadata.activity`` holds the activity id.
 """
 
 import functools
 import io
 import shutil
+import tempfile
+import warnings
+from datetime import UTC
 from pathlib import Path
 
 import numpy as np
@@ -159,21 +162,35 @@ def load_searched(root: Path, pid: str, rid: str) -> dict[str, np.ndarray] | Non
 
 
 def activity_track(root: Path, pid: str, aid: str):
-    """A gpx.Track of a recorded activity, from its cached decode: every record with a GPS fix, its elevation
-    (gaps filled along time) and its time. The whole recording, flagged stretches included: those are left out of
-    the HR model, not off the ground covered. Raises ValueError for an activity without GPS or elevation."""
+    """A gpx.Track of a recorded activity, from its cached decode: see ``recorded_track``."""
     from hrmodel import sessions as S
 
+    from mikes_app.store import activities as A
+
+    return recorded_track(*S.decode_cached(A.raw_path(root, pid, aid), A.session_cache(root, pid)))
+
+
+def _degrees(lat, lon):
+    """(lat, lon) in degrees from FIT semicircles, and which records have a GPS fix."""
+    from mikes_app.store.activities import DEG_PER_SEMICIRCLE
+
+    lat, lon = lat * DEG_PER_SEMICIRCLE, lon * DEG_PER_SEMICIRCLE
+    with np.errstate(invalid="ignore"):
+        fix = (np.abs(lat) <= 90) & (np.abs(lon) <= 180) & ((lat != 0) | (lon != 0))  # NaN fails; 0, 0 is no fix
+    return lat, lon, fix
+
+
+def recorded_track(summary: dict, cols: dict):
+    """A gpx.Track of a decoded activity (``hrmodel.sessions.decode_cached``): every record with a GPS fix, its
+    elevation (gaps filled along time) and its time. The whole recording, flagged stretches included: those are left
+    out of the HR model, not off the ground covered. Raises ValueError for an activity without GPS or elevation."""
     from mikes_app.core.gpx import Track
     from mikes_app.store import activities as A
 
-    summary, cols = S.decode_cached(A.raw_path(root, pid, aid), A.session_cache(root, pid))
     lat, lon = cols.get("position_lat"), cols.get("position_long")
     if lat is None or lon is None or summary.get("sub_sport") in A.INDOOR:
         raise ValueError("This activity has no GPS track (indoor or virtual), so it cannot be a route.")
-    lat, lon = lat * A.DEG_PER_SEMICIRCLE, lon * A.DEG_PER_SEMICIRCLE
-    with np.errstate(invalid="ignore"):
-        fix = (np.abs(lat) <= 90) & (np.abs(lon) <= 180) & ((lat != 0) | (lon != 0))  # NaN fails; 0, 0 is no fix
+    lat, lon, fix = _degrees(lat, lon)
     if fix.sum() < 2:
         raise ValueError("This activity has no GPS track (indoor or virtual), so it cannot be a route.")
     ele = cols.get("enhanced_altitude")
@@ -186,6 +203,58 @@ def activity_track(root: Path, pid: str, aid: str):
     ok = np.isfinite(ele)
     ele = np.interp(t, t[ok], ele[ok])
     return Track(lat=lat[fix], lon=lon[fix], ele=ele, time=t)
+
+
+def fit_route(data: bytes):
+    """(Track, [Waypoint], activity summary or None) from a FIT file's bytes. An activity: ``recorded_track``, with
+    its decode summary. A course: the records with a position and an elevation (enhanced_altitude, else altitude),
+    with their times (NaN where a record has none), the course's name, and its named course points as waypoints.
+    Raises ValueError for any other kind of FIT file, and for one that cannot be read."""
+    import fitparse
+    from hrmodel import sessions as S
+
+    from mikes_app.core.gpx import Track, Waypoint
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # fitparse calls datetime.utcfromtimestamp
+            ff = fitparse.FitFile(io.BytesIO(data))
+            kind = next((m.get_value("type") for m in ff.get_messages("file_id")), None)
+            if kind == "activity":
+                with tempfile.TemporaryDirectory() as d:  # the activity decoder reads a path
+                    (Path(d) / "upload.fit").write_bytes(data)
+                    summary, cols = S.decode_cached(Path(d) / "upload.fit")
+            elif kind == "course":
+                msgs = [m.get_values() for m in ff.get_messages("record")]
+                name = next((m.get_value("name") for m in ff.get_messages("course")), None)
+                points = [m.get_values() for m in ff.get_messages("course_point")]
+    except Exception as e:  # fitparse raises several exception types for a bad file
+        raise ValueError(f"This is not a readable FIT file ({e}).") from None
+    if kind == "activity":
+        return recorded_track(summary, cols), [], summary
+    if kind != "course":
+        what = (f"a FIT {kind.replace('_', ' ')} file" if isinstance(kind, str)
+                else "a FIT file with no file type" if kind is None else f"a FIT file of type {kind}")  # fmt: skip
+        raise ValueError(f"This is {what}, not a course or an activity, so it cannot be a route.")
+
+    def col(rows, *keys):  # per row, the first of keys it has; NaN where it has none
+        vals = [next((r[k] for k in keys if r.get(k) is not None), None) for r in rows]
+        return np.array([np.nan if v is None else v for v in vals], dtype=float)
+
+    lat, lon, fix = _degrees(col(msgs, "position_lat"), col(msgs, "position_long"))
+    ele = col(msgs, "enhanced_altitude", "altitude")
+    t = np.array([np.nan if r.get("timestamp") is None else r["timestamp"].replace(tzinfo=UTC).timestamp()
+                  for r in msgs], dtype=float)  # fmt: skip
+    if fix.sum() < 2:
+        raise ValueError("This course has no positions, so it cannot be a route.")
+    keep = fix & np.isfinite(ele)
+    if keep.sum() < 2:
+        raise ValueError("This course has no elevation, so it cannot be planned as a route.")
+    named = [p for p in points if (p.get("name") or "").strip()]
+    plat, plon, pfix = _degrees(col(named, "position_lat"), col(named, "position_long"))
+    waypoints = [Waypoint(float(a), float(b), p["name"].strip()) for a, b, p, ok in zip(plat, plon, named, pfix) if ok]
+    track = Track(lat=lat[keep], lon=lon[keep], ele=ele[keep], time=t[keep], name=(name or "").strip() or None)
+    return track, waypoints, None
 
 
 def find_activity_route(root: Path, pid: str, aid: str) -> dict | None:

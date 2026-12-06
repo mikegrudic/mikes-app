@@ -80,8 +80,8 @@ its location. See [Command line](command-line.md) for the options.
 ## First steps
 
 1. **Units**: **View > Imperial units** or **Metric units**. Each profile keeps its own.
-2. **A route**: **File > Import GPX…**, or **Import…** under the route list on Routes and Planning. The
-   [Pacing Plan](pacing-plan.md) paces it at once, with a default target time.
+2. **A route** (GPX or FIT): **File > Import route…**, or **Import…** under the route list on Routes and Planning.
+   The [Pacing Plan](pacing-plan.md) paces it at once, with a default target time.
 3. **Activities**: on Data and Modeling, **Import FIT…** brings in FIT files, and **Garmin > Sync…** downloads
    new runs and virtual rides from Garmin Connect. See [Data and Modeling](data-and-modeling.md).
 4. **A fit**: choose the sport and a window of dates, then press **Fit**. The [results](fit-results.md) open

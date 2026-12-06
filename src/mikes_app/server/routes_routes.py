@@ -1,8 +1,9 @@
-"""Route library: upload, a route from a recorded activity, list, detail with track, rename, delete, GPX
-download."""
+"""Route library: upload (GPX or FIT), a route from a recorded activity, list, detail with track, rename, delete,
+GPX download."""
 
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
@@ -53,14 +54,29 @@ def list_routes(pid: str, request: Request):
     return {"routes": [summary(r, units) for r in routes]}
 
 
+def _activity_name(summary: dict, track) -> str:
+    """Date and type, as a route sent from Data and Modeling is named."""
+    row = {"fit_sport": summary["sport"], "sub_sport": summary["sub_sport"],
+           "sport": activities.SPORTS.get(summary["sport"])}  # fmt: skip
+    start = summary["start_time"] or datetime.fromtimestamp(track.time[0], UTC)
+    return f"{date_str(start.isoformat())[:10]} {type_str({**row, 'surface': activities.effective_surface(row)})}"
+
+
 @router.post("/api/p/{pid}/routes")
 def upload_route(pid: str, request: Request, file: UploadFile = File(...), name: str | None = Form(None)):
+    """A GPX file, or a FIT course or activity (stored as GPX)."""
     units = _units(request, pid)
     fallback = Path(file.filename).stem if file.filename else "Route"
+    data = file.file.read()
+    if data[8:12] == b".FIT" or (file.filename or "").lower().endswith(".fit"):
+        track, waypoints, activity = store.fit_route(data)
+        if activity is not None:
+            track = replace(track, name=_activity_name(activity, track))
+        data = write_gpx(track, waypoints)
     route = store.add_route(
         request.app.state.root,
         pid,
-        file.file.read(),
+        data,
         name=name,
         source="import",
         metadata={"filename": file.filename},
