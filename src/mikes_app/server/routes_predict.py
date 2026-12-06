@@ -38,6 +38,7 @@ class Source(BaseModel):
     text: str | None = None  # workout text
     sport: Literal["run", "ride"] = "run"
     rid: str | None = None  # route id
+    surface: Literal["road", "trail"] = "road"  # a route's, under a joint fit; workouts are road
 
 
 class BaselineIn(BaseModel):
@@ -119,9 +120,10 @@ def no_fit(sport: str) -> str:
 
 
 class FitCtx:
-    """A stored fit with its model, meta.json and the trend of its baselines."""
+    """A stored fit with its model, meta.json and the trend of its baselines: under a joint road + trail fit, of
+    the baselines of the runs on ``surface``, which a planned session is then marked with (``mark``)."""
 
-    def __init__(self, root, pid, sport, fid=None):
+    def __init__(self, root, pid, sport, fid=None, surface="road"):
         fs = _fits()
         self.fid = fid or fs.get_current(root, pid, sport)
         if self.fid is None:
@@ -132,18 +134,22 @@ class FitCtx:
             raise ValueError(f"fit {self.fid} is a {self.meta['sport']} fit, not a {sport} fit")
         self.fit = fs.load_fit(root, pid, self.fid)
         self.model = fs.model_for(self.fit)
+        self.joint, self.surface = fs.is_joint(self.model), surface
         if self.fit.ensemble is None or not len(self.fit.ensemble.draws):
             raise ValueError("This fit has no parameter draws (bootstrap or jackknife), so it gives no intervals.")
         self.heldout_rms = self.meta.get("heldout_rms")
         # baselines.json covers every session in a rolling fit's span, under the fit's parameters
         try:
-            b = read_json(d / "baselines.json")
-            dates, h = [dt.datetime.fromisoformat(x) for x in b["dates"]], b["h"]
+            dates, h = fs.baselines_on(d, self.meta, surface if self.joint else None)
         except (LookupError, ValueError):
             keep = [i for i, x in enumerate(self.fit.dates) if x is not None]
             dates, h = [self.fit.dates[i] for i in keep], [float(np.mean(self.fit.h[i])) for i in keep]
         self.last = max(dates).date() if dates else None
         self.trend = fit_trend(dates, h) if len(h) >= 3 else None
+
+    def mark(self, session):
+        """The planned session on this fit's surface, when the fit is joint."""
+        return _fits().mark_surface(session, self.surface) if self.joint else session
 
     def info(self) -> dict:
         ens = self.fit.ensemble
@@ -163,11 +169,13 @@ class FitCtx:
         mean, var = self.trend.forecast(pr.as_datetime(when))
         days = (when - self.last).days
         ago = f"{days} day{'s' * (days != 1)} after" if days >= 0 else f"{-days} days before"
+        of = f" {self.surface}" if self.joint else ""
         return {
             "mean": mean,
             "sd": float(np.sqrt(var)),
             "str": f"{mean:.0f} ± {np.sqrt(var):.0f} bpm",
-            "detail": f"trend forecast for {when.isoformat()}, {ago} the last fitted session ({self.last.isoformat()})",
+            "detail": f"trend forecast for {when.isoformat()}, {ago} the last fitted{of} session "
+            f"({self.last.isoformat()})",
         }
 
 
@@ -181,7 +189,15 @@ def list_fits(pid: str, request: Request, sport: Literal["run", "ride"] = "run")
     rows = fs.list_fits(root, pid, sport)
     cur = fs.get_current(root, pid, sport)
     return {
-        "fits": [{"id": m["id"], "label": fit_label(m), "current": m["id"] == cur} for m in rows],
+        "fits": [
+            {
+                "id": m["id"],
+                "label": fit_label(m),
+                "current": m["id"] == cur,
+                "joint": fs.is_joint((m.get("model") or {}).get("name")),
+            }
+            for m in rows
+        ],
         "current": cur,
         "message": None if rows else no_fit(sport),
     }
@@ -189,10 +205,11 @@ def list_fits(pid: str, request: Request, sport: Literal["run", "ride"] = "run")
 
 @router.get("/api/p/{pid}/predict/baseline")
 def baseline(pid: str, request: Request, sport: Literal["run", "ride"] = "run", fit: str | None = None,
-             date: dt.date | None = None):  # fmt: skip
-    """The trend forecast of the baseline on a date under a fit, for showing before predicting."""
+             date: dt.date | None = None, surface: Literal["road", "trail"] = "road"):  # fmt: skip
+    """The trend forecast of the baseline on a date under a fit (a joint fit's on ``surface``), for showing before
+    predicting."""
     when = date or dt.date.today()
-    return FitCtx(request.app.state.root, pid, sport, fit or None).forecast(when)
+    return FitCtx(request.app.state.root, pid, sport, fit or None, surface).forecast(when)
 
 
 # ---------------------------------------------------------------- prediction
@@ -282,8 +299,11 @@ def predict(pid: str, body: PredictIn, request: Request):
         session, bounds, rows, tot, title, note = _route_plan(*saved_plan(root, pid, src.rid), units)
         notes.append(note)
 
-    fc = FitCtx(root, pid, sport, body.fit or None)
-    base, pred = forecast_hr(fc, session, body.date or dt.date.today(), body.baseline)
+    fc = FitCtx(root, pid, sport, body.fit or None, src.surface if src.kind == "route" else "road")
+    if fc.joint:
+        on = fc.surface
+        notes.append(f"Run on {on}: the fit's {on} grade curve, and the trend of its {on} runs' baselines.")
+    base, pred = forecast_hr(fc, fc.mark(session), body.date or dt.date.today(), body.baseline)
 
     lv = pred.levels
     idx, band = hr_chart(pred)
@@ -343,7 +363,7 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
         return {"ok": False, "message": no_fit("run")}
     try:
         fc = FitCtx(root, pid, "run")
-        base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn())
+        base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
     except ValueError as e:
         why = str(e).rstrip(".")
         return {"ok": False, "message": f"The current run fit cannot forecast heart rate for this plan. "

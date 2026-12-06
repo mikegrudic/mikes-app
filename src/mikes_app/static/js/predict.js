@@ -102,8 +102,14 @@ export function mount(el, ctx) {
   // ---- route ----
   const routeSel = h('select', { class: 'pred-route' });
   routeSel.addEventListener('change', () => save('predict-route', routeSel.value));
-  const routeBox = h('fieldset', { class: 'pred-routebox' }, h('legend', {}, 'Route'), row('Route', routeSel),
+  // a joint road + trail fit has a grade curve and a baseline trend per surface; workouts are road
+  const surfaceSel = h('select', { class: 'pred-surface', 'aria-label': 'Surface' }, h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
+  surfaceSel.addEventListener('change', () => refreshBaseline());
+  const surfaceRow = row('Surface', surfaceSel);
+  surfaceRow.hidden = true;
+  const routeBox = h('fieldset', { class: 'pred-routebox' }, h('legend', {}, 'Route'), row('Route', routeSel), surfaceRow,
     h('p', { class: 'pred-hint' }, 'Paced with the plan settings last saved for the route on the Pacing Plan tab.'));
+  let jointFits = new Set();
 
   // ---- prediction settings ----
   const fitSel = h('select', { class: 'pred-fit' });
@@ -119,6 +125,7 @@ export function mount(el, ctx) {
   const predictBtn = h('button', { type: 'button', class: 'default pred-go' }, 'Predict');
   predictBtn.addEventListener('click', () => predict());
   fitSel.addEventListener('change', () => refreshBaseline());
+  const surface = () => (source === 'route' && jointFits.has(fitSel.value) ? surfaceSel.value : 'road');
   dateIn.addEventListener('change', () => refreshBaseline());
   baseManual.input.addEventListener('change', () => manualIn.focus());
   manualIn.addEventListener('input', () => (baseManual.input.checked = true));
@@ -355,6 +362,7 @@ export function mount(el, ctx) {
     const keep = fitSel.dataset.sport === sp ? fitSel.value : null;
     fitSel.dataset.sport = sp;
     clear(fitSel, r.fits.map((f) => h('option', { value: f.id }, (f.current ? '● ' : '') + f.label)));
+    jointFits = new Set(r.fits.filter((f) => f.joint).map((f) => f.id));
     fitSel.disabled = !r.fits.length;
     if (keep && r.fits.some((f) => f.id === keep)) fitSel.value = keep;
     else if (r.current) fitSel.value = r.current;
@@ -366,8 +374,9 @@ export function mount(el, ctx) {
   async function refreshBaseline() {
     baseValue.textContent = '';
     baseDetail.textContent = '';
+    surfaceRow.hidden = !jointFits.has(fitSel.value);
     if (!fitSel.value) return;
-    const q = new URLSearchParams({ sport: currentSport(), fit: fitSel.value });
+    const q = new URLSearchParams({ sport: currentSport(), fit: fitSel.value, surface: surface() });
     if (dateIn.value) q.set('date', dateIn.value);
     try {
       const b = await ctx.api.get(ctx.p(`/predict/baseline?${q}`), { quiet: true });
@@ -407,7 +416,7 @@ export function mount(el, ctx) {
   // ---- prediction ----
   async function predict() {
     const my = ++predictSeq;
-    const src = source === 'route' ? { kind: 'route', rid: routeSel.value || null } : { kind: 'workout', sport, text: editor.value };
+    const src = source === 'route' ? { kind: 'route', rid: routeSel.value || null, surface: surface() } : { kind: 'workout', sport, text: editor.value };
     const manual = baseManual.input.checked;
     const body = {
       source: src,

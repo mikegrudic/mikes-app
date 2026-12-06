@@ -14,7 +14,9 @@ baseline for the day.
 
 **Route + plan**
 : A route from the route list, paced with the plan settings last saved for it on the
-  [Pacing Plan](pacing-plan.md) (the defaults when it has none). Runs only.
+  [Pacing Plan](pacing-plan.md) (the defaults when it has none). Runs only. Under a Road + trail fit, **Surface**
+  chooses road (the default) or trail: that surface's grade curve, and the trend of that surface's baselines.
+  Workouts are run on road.
 
 ## Workout
 

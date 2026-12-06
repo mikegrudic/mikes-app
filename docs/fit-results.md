@@ -23,7 +23,7 @@ Sessions, a menu offers it), and a double-click shows everything again.
 **Held-out error against fixed grade adjustments** (runs)
 : Cross-validated errors of the fitted model beside the same model with Strava's, Garmin's or no grade
   adjustment: RMS, median absolute error, and the difference from the fitted one. A positive difference means
-  the fixed adjustment predicts your heart rate worse.
+  the fixed adjustment predicts your heart rate worse. A Road + trail fit adds the RMS on road and on trail runs.
 
 **Parameters**
 : Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
@@ -33,11 +33,13 @@ Sessions, a menu offers it), and a double-click shows everything again.
 : Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
   at 10:00 and 8:00 per mile GAP, the rise between them, the share of that rise on the fast timescale, and the
   grade factor at ±5 % and ±10 %; for rides, the steady heart rate at 150, 200 and 250 W, the rise from 200 to
-  250 W and its fast share.
+  250 W and its fast share. A Road + trail fit gives the run quantities on road and on trail, each at its own
+  surface's typical baseline, and the **trail offset**: the typical trail baseline minus the typical road one.
 
 **Steady-state heart rate**
 : The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
-  with 68 % and 95 % bands.
+  with 68 % and 95 % bands. For a Road + trail fit, on road at the road runs' typical baseline; on trail it is
+  the trail offset higher.
 
 The bands are approximate: with a few dozen sessions their width is itself uncertain by 15 to 20 %.
 
@@ -99,8 +101,9 @@ them, and **All** or a double-click shows everything.
 
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
-  ticked (drawn in the parameter's colour). The band list chooses 68 %, 95 % or both. Bands come from the
-  jackknife and are drawn only where a window holds at least 10 effective sessions.
+  ticked (drawn in the parameter's colour); a Road + trail fit's include the trail offset. The band list chooses
+  68 %, 95 % or both. Bands come from the jackknife and are drawn only where a window holds at least 10 effective
+  sessions.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
@@ -112,7 +115,8 @@ them, and **All** or a double-click shows everything.
 
 For a model with a grade factor (the built-in running model): the fitted factor against grade with 68 % and 95 %
 bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover; and the minutes of moving data at
-each grade.
+each grade. A Road + trail fit draws its road curve in black and its trail curve in maroon, each over the grades
+its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail curve…**).
 
 **Publish…**
 : Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or

@@ -2,8 +2,8 @@
 
 Runs: the effort is grade-adjusted speed v * f(g), with the fit's grade factor at its fitted parameters on the
 grades the fit covers (those of its stored grade table) and, past them, the published curve's rule: Strava's curve
-scaled to meet the factor at each end. Each run is loaded as the fit loads runs (its grade window and speed
-source). The fit's parameter draws give intervals,
+scaled to meet the factor at each end. Under a joint road + trail fit each run takes its own surface's curve. Each
+run is loaded as the fit loads runs (its grade window and speed source). The fit's parameter draws give intervals,
 approximately: each draw is evaluated on the windows that are best under the fitted parameters (the best window
 of each of the CONTENDERS best sessions at that duration, and the sessions' longest windows the curve takes) and
 takes the highest of them, so a window elsewhere that a draw would favour is missed. Rides: the effort is the
@@ -96,41 +96,50 @@ class Source:
         self.params = self.meta["params"]
         self.manual = A.bad_spans(root, pid)
         self.surface = None  # runs: the surface chosen, set by best_efforts
+        self.joint, self.surfaces = False, {}  # a joint fit, and each run's surface under it
         if self.sport == "run":
             self.model = F.model_for(self.fit)
             if not hasattr(self.model, "grade_factor"):
                 raise ValueError(f"model {self.model.name} has no grade factor, so no grade-adjusted pace")
             self.cache = d / "efforts.npz"
-            self.fitted = None  # the grades the fit covers, from its grade table
-            if (d / "curve.npz").is_file():
-                with np.load(d / "curve.npz") as z:
-                    g = z["grade_pct"]
-                if len(g) >= 2:
-                    self.fitted = (float(g[0]), float(g[-1]))
+            self.fitted_by = {}  # surface -> the grades the fit covers, from its grade table
+            for surface in F.SURFACES:
+                if (d / F.curve_file(surface)).is_file():
+                    with np.load(d / F.curve_file(surface)) as z:
+                        g = z["grade_pct"]
+                    if len(g) >= 2:
+                        self.fitted_by[surface] = (float(g[0]), float(g[-1]))
+            self.fitted = self.fitted_by.get("road")  # the grades the (road) curve covers
+            if F.is_joint(self.model):
+                self.joint, self.surfaces = True, {r["id"]: r["surface"] for r in A.list_activities(root, pid, "run")}
         else:
             self.model = None
             self.cache = A.cache_dir(root, pid) / "efforts_ride.npz"
 
     def session(self, aid: str):
-        return F.load_for(self.root, self.pid, aid, {**self.params, "hourly": False})
+        return F.load_for(self.root, self.pid, aid, {**self.params, "hourly": False}, surface=self.surfaces.get(aid))
 
-    def factor(self, theta, g) -> np.ndarray:
-        """The grade factor: the model's on the fitted grades, the published curve's rule past them."""
-        f = self.model.grade_factor(theta, g)
-        if self.fitted is None:
+    def factor(self, theta, g, surface="road") -> np.ndarray:
+        """The grade factor on a surface (a joint fit's road or trail curve): the model's on the fitted grades, the
+        published curve's rule past them."""
+        surface = surface if self.joint else "road"
+        f = F.grade_factor(self.model, theta, g, surface)
+        if surface not in self.fitted_by:
             return f
-        lo, hi = self.fitted
-        f_lo, f_hi = self.model.grade_factor(theta, np.array([lo, hi]))
+        lo, hi = self.fitted_by[surface]
+        f_lo, f_hi = F.grade_factor(self.model, theta, np.array([lo, hi]), surface)
         return outside_with_strava(g, f, lo, hi, f_lo, f_hi)
 
     def effort(self, s, theta=None) -> np.ndarray:
         if self.sport == "run":
-            return s.channels["v"] * self.factor(self.fit.theta if theta is None else theta, s.channels["g"])
+            th = self.fit.theta if theta is None else theta
+            return s.channels["v"] * self.factor(th, s.channels["g"], F.surface_of(s))
         return s.channels["w"]
 
     def fingerprint(self, aid: str) -> str:
         spans, _ = F.flagged_now(self.root, self.pid, aid, self.params, self.manual.get(aid, []))
-        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION])
+        surface = [self.surfaces.get(aid) or "road"] if self.joint else []  # the curve a run takes
+        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION] + surface)
 
 
 def grid_of(s, x: np.ndarray) -> E.Grid:

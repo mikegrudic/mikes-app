@@ -29,6 +29,37 @@ f(g) &= \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + 
 \end{aligned}
 $$
 
+### Road and trail together
+
+A **Road + trail** fit gives trail runs a grade curve of their own, $f_{\mathrm{t}}$ with $a_{\mathrm{t}}$,
+$b_{\mathrm{t}}$, $c_{\mathrm{t}}$; road runs keep $f$. Everything else is shared: $k$, $\tau$, $d$,
+$p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$.
+
+$$
+\begin{aligned}
+P &= \begin{cases} v\,f(g) & \text{road} \\ v\,f_{\mathrm{t}}(g) & \text{trail} \end{cases} \\
+f_{\mathrm{t}}(g) &= \begin{cases} \max(0.1,\ 1 + a_{\mathrm{t}}\,g + b_{\mathrm{t}}\,g^2) & g \ge 0 \\
+  \max(0.1,\ 1 + a_{\mathrm{t}}\,g + c_{\mathrm{t}}\,g^2) & g < 0 \end{cases}
+\end{aligned}
+$$
+
+A run's surface is its own (set by hand in the library, else from the FIT file), as the fit found it. Runs of
+neither surface are left out, as from any fit by the selection rules; ticked ones count as road.
+
+Trail runs sit higher at the same grade-adjusted pace. The baselines absorb that, one per session as always, so
+it is reported rather than fitted: the **trail offset**, the typical trail baseline minus the typical road
+baseline. On the author's runs it was about 5.5 bpm (95 % from 3.6 to 6.9) against road runs of the same weeks.
+
+Why not one factor that makes trail running count as faster road running? A model with $P = T\,v\,f(g)$ on
+trail and a free $T$ was tried: $T$ came out at 0.84 (95 % from 0.72 to 0.99), below 1, the opposite of a cost.
+It traded against the gain $k$ and the baselines rather than measuring a cost, and it predicted worse on both
+surfaces than separate fits. The joint model predicted trail runs as well as a trail-only fit and road runs as
+well as a road-only fit, held out on the same sessions, with 5 fewer parameters than the two fits; its trail
+curve is flatter (at +10 %, 1.49 against 1.71 on road).
+
+A fit with **Road + trail** made before this model (run_gap) fitted one curve to every run; it still opens and
+works as it did. A window with runs of one surface only holds the other's curve where it starts.
+
 For rides, the effort is power plus a cadence term $C$, in units of 100 W, with the cadence measured from 80 rpm,
 about the median pedalling cadence:
 
@@ -63,6 +94,7 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $v$ | speed | m/s | |
 | $g$ | grade, as a fraction (5 % = 0.05) | | |
 | $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature | none | |
+| $a_{\mathrm{t}}$, $b_{\mathrm{t}}$, $c_{\mathrm{t}}$ | the same, for trail runs (Road + trail) | none | |
 | power | recorded power | | W |
 | cad | cadence | | rpm |
 | $c_{\mathrm{cad}}$, $c_{\mathrm{cad2}}$ | cadence cost | | W per rpm, W per rpm² |
@@ -85,7 +117,8 @@ Some parameters are held rather than fitted:
 
 The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
 between them) are less correlated than the parameters, so they are often the better thing to follow in
-[Trends](fit-results.md#trends). The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
+[Trends](fit-results.md#trends). A Road + trail fit gives them for each surface, at that surface's typical
+baseline, with the trail offset. The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 
 ## Fitting
@@ -98,7 +131,8 @@ starting heart rate sets, are left out of every error quoted.
 
 The **held-out error** comes from three-fold cross-validation by session: each third of the sessions is left out
 in turn, the parameters are refitted on the rest, and only the left-out sessions' baselines are fitted. For runs,
-the same is done with the grade factor fixed to Strava's, Garmin's or none, for comparison.
+the same is done with the grade factor fixed to Strava's, Garmin's or none, for comparison. A Road + trail fit
+gives it for each surface too.
 
 ## Uncertainty
 

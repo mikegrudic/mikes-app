@@ -108,7 +108,8 @@ rules**. **Clear ticks** clears them.
   problems in its tooltip.
 
 **Surface** (runs)
-: **Road**, **Trail** or **Road + trail**.
+: **Road**, **Trail** or **Road + trail**. Road + trail fits both together with a grade curve for each surface
+  (see [Road and trail together](models.md#road-and-trail-together)).
 
 **Cadence** (rides)
 : The cadence term: **linear**, **quadratic**, **cubic** or **none**. **Threshold p_d** fits the slow stage's

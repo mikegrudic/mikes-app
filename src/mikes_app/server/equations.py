@@ -15,7 +15,8 @@ from mikes_app.server import fmt
 
 # One colour per parameter name. Each reads as text on white (contrast 4.5:1 or more) and stands apart from black
 # text; the nine are spread as far as such colours go under protanopia and deuteranopia. Runs and rides never share
-# a view, so the rides' cadence terms and falling time constant take the grade terms' colours.
+# a view, so the rides' cadence terms and falling time constant take the grade terms' colours. The trail grade
+# terms are lighter or darker shades of the road ones'.
 PARAM_COLORS = {
     "h": "#907326",
     "k": "#0f64bf",
@@ -26,6 +27,9 @@ PARAM_COLORS = {
     "a": "#a82b40",
     "b": "#0f7f7b",
     "c": "#433a77",
+    "a_t": "#cc3a52",
+    "b_t": "#0b5b58",
+    "c_t": "#5e51a7",
     "c_cad": "#a82b40",
     "c_cad2": "#0f7f7b",
     "tau_dn": "#433a77",
@@ -42,6 +46,9 @@ SYMBOLS = {
     "a": "a",
     "b": "b",
     "c": "c",
+    "a_t": r"a_{\mathrm{t}}",
+    "b_t": r"b_{\mathrm{t}}",
+    "c_t": r"c_{\mathrm{t}}",
     "c_cad": r"c_{\mathrm{cad}}",
     "c_cad2": r"c_{\mathrm{cad2}}",
     "tau_dn": r"\tau_{\downarrow}",
@@ -49,12 +56,16 @@ SYMBOLS = {
 UNITS = {
     "run_gap": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
                 "a": "", "b": "", "c": ""},
+    "run_gap_surfaces": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
+                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": ""},
     "ride_power": {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
                    "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s"},
 }  # fmt: skip
 WHERE = {
     "run_gap": "Model units: speed v in m/s, grade g as a fraction (5 % = 0.05), so P is in m/s and W (P × s) in m. "
     "The plots show pace instead.",
+    "run_gap_surfaces": "Model units: speed v in m/s, grade g as a fraction (5 % = 0.05), so P is in m/s and W "
+    "(P × s) in m. The plots show pace instead. Road runs take the grade curve f, trail runs f_t; the rest is shared.",
     "ride_power": "Model units: power in W, cadence cad in rpm, so P is in units of 100 W and W (P × s) in units of "
     "100 J.",
 }
@@ -99,8 +110,8 @@ def number(v) -> str:
 
 
 def _builtin(name: str, opts: dict, held: dict) -> str:
-    """hrmodel's run_gap or ride_power equations as the fit used them, aligned on "=", with ``@name`` for each
-    parameter. A parameter held at 0 drops its term."""
+    """hrmodel's run_gap, run_gap_surfaces or ride_power equations as the fit used them, aligned on "=", with
+    ``@name`` for each parameter. A parameter held at 0 drops its term."""
     slow = held.get("d") != 0.0
     relax = r"(\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,"
     rate = relax + "@tau"
@@ -115,14 +126,21 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
     if slow:
         over = "P" if held.get("p_d") == 0.0 else "P - @p_d"
         lines.append(rf"\mathrm{{d}}W/\mathrm{{d}}t &= \max(0,\ {over}) - W/@tau_w")
-    if name == "run_gap":
-        lines += [
-            r"P &= v\,f(g)",
-            (
-                r"f(g) &= \begin{cases} \max(0.1,\ 1 + @a\,g + @b\,g^2) & g \ge 0 \\"
-                r" \max(0.1,\ 1 + @a\,g + @c\,g^2) & g < 0 \end{cases}"
-            ),
-        ]
+    if name in ("run_gap", "run_gap_surfaces"):
+
+        def curve(f, a, b, c):
+            return (rf"{f}(g) &= \begin{{cases}} \max(0.1,\ 1 + {a}\,g + {b}\,g^2) & g \ge 0 \\"
+                    rf" \max(0.1,\ 1 + {a}\,g + {c}\,g^2) & g < 0 \end{{cases}}")  # fmt: skip
+
+        if name == "run_gap":
+            lines += [r"P &= v\,f(g)", curve("f", "@a", "@b", "@c")]
+        else:
+            ft = r"f_{\mathrm{t}}"
+            lines += [
+                rf"P &= \begin{{cases}} v\,f(g) & \text{{road}} \\ v\,{ft}(g) & \text{{trail}} \end{{cases}}",
+                curve("f", "@a", "@b", "@c"),
+                curve(ft, "@a_t", "@b_t", "@c_t"),
+            ]
         return r"\begin{aligned}" + r" \\ ".join(lines) + r"\end{aligned}"
     ref = f"{CAD_REF:g}"
     form = opts.get("cad_form")
@@ -190,7 +208,7 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
         unit = units_of.get(n, "") if builtin else label_unit(n)[1]
         v = float(fit.theta[j])
         if n not in held:
-            if n == "p_d" and fit.model_name == "run_gap" and v > 0:
+            if n == "p_d" and fit.model_name in ("run_gap", "run_gap_surfaces") and v > 0:
                 unit += f" ({fmt.pace(1 / v, units)})"
             elif n == "p_d" and fit.model_name == "ride_power":
                 unit += f" ({100 * v:.0f} W)"
@@ -207,6 +225,12 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
             f"h: one baseline per {per}, {n_seg} in all ({bpm(min(hs))} to {bpm(max(hs))} bpm by session). Listed is "
             "the typical one, their weighted median, as the derived quantities and the response use; Trends plots "
             "them all and their trend."
+            + (
+                " Trail runs' baselines run higher: the derived quantities are given at each surface's own typical "
+                "baseline, with the trail offset between them."
+                if fit.model_name == "run_gap_surfaces"
+                else ""
+            )
         )
     ]
     why = {}

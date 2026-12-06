@@ -1,6 +1,7 @@
 """Stored fits: list, summary, the series behind each result view, per-session inspection, publishing the
 grade curve, which fit is current; and the models a fit can use."""
 
+import dataclasses
 from datetime import datetime
 
 import numpy as np
@@ -49,6 +50,7 @@ LABELS = {
     "f_dn5": ("f(−5 %)", ""),
     "f_up10": ("f(+10 %)", ""),
     "f_dn10": ("f(−10 %)", ""),
+    "trail_offset": ("Trail offset: typical trail baseline − typical road baseline", "bpm"),
     "HR_150": ("Steady HR at 150 W", "bpm"),
     "HR_200": ("Steady HR at 200 W", "bpm"),
     "HR_250": ("Steady HR at 250 W", "bpm"),
@@ -63,10 +65,22 @@ PARAM_LABELS = {
     "a": "Grade, linear term",
     "b": "Grade, uphill curvature",
     "c": "Grade, downhill curvature",
+    "a_t": "Trail grade, linear term",
+    "b_t": "Trail grade, uphill curvature",
+    "c_t": "Trail grade, downhill curvature",
     "c_cad": "Cadence cost (W per rpm)",
     "c_cad2": "Cadence cost, quadratic",
 }
 Z = {68: 1.0, 95: 1.959964}
+ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn10")
+
+
+def derived_labels(values: dict) -> dict:
+    """LABELS, with ", road" on the road quantities when trail ones are reported beside them (a joint fit)."""
+    if not any(k.endswith("_trail") for k in values):
+        return LABELS
+    return {**LABELS, **{f"{k}{t}": (LABELS[k][0] + g, LABELS[k][1]) for k in ROAD_KEYS
+                         for t, g in (("", ", road"), ("_trail", ", trail"))}}  # fmt: skip
 
 
 def label_unit(name: str, labels: dict, builtin: dict) -> tuple[str, str]:
@@ -90,6 +104,7 @@ class Publish(BaseModel):
     name: str
     surface: str | None = None
     make_current: bool = False
+    curve: str = "road"  # which of a joint fit's curves
 
 
 def _root(request):
@@ -256,18 +271,24 @@ def _load(request, pid, fid):
 def response_curve(model, fit: Fit, units: str):
     """Steady-state HR against effort (flat-ground pace for runs, power for rides) at the typical baseline,
     with ensemble bands (``I.intervals``); built-in dynamics only. Runs are computed in speed, fastest first, so
-    pace ascends."""
+    pace ascends. A joint fit's is on road, at the road runs' typical baseline (trail's sits the trail offset
+    higher)."""
     if fit.model_name not in F.BUILTIN_NAMES:
         return None
     ens = fit.ensemble
-    run = fit.model_name == "run_gap"
+    run = fit.model_name != "ride_power"
     P = np.linspace(5.0, 1.5, 71) if run else np.linspace(0.5, 3.5, 61)
 
     def ss(th, h):
         k, _, d, p_d, tau_w = th[:5]
         return h + k * P + d * tau_w * np.maximum(0.0, P - p_d)
 
-    out = {"mid": ss(fit.theta, fit.h_typ)}
+    h_typ, title = fit.h_typ, "Steady-state heart rate at the typical baseline"
+    if ens is not None and I.by_surface(model, ens):
+        ok = np.isfinite(ens.h_typ_by["road"])
+        h_typ, title = ens.h_typ_by_hat["road"], "Steady-state heart rate on road, at the road runs' typical baseline"
+        ens = dataclasses.replace(ens, draws=ens.draws[ok], h_typ=ens.h_typ_by["road"][ok], h_typ_hat=h_typ)
+    out = {"mid": ss(fit.theta, h_typ), "title": title}
     if run:
         unit = pace_unit(units)
         out["x"] = pace_from_speed(P, unit, recorded=False)
@@ -307,6 +328,7 @@ def summary(pid: str, fid: str, request: Request):
     units = _units(request, pid)
     model = F.model_for(fit)
     ens = fit.ensemble
+    F.load_h_typ_by(d, ens)
     levels = _levels(ens) if ens is not None else []
     sd = ens.draws.std(0) if ens is not None else np.full(len(fit.names), np.nan)
     lo, hi = _band(ens, ens.draws, 68) if 68 in levels else (None, None)
@@ -328,10 +350,12 @@ def summary(pid: str, fid: str, request: Request):
             "color": colors.get(name),
         })  # fmt: skip
     derived = []
-    if fit.derived:
+    values = I.derived_values(model, ens, fit.derived) if hasattr(model, "derived") else fit.derived
+    if values:
         der = I.derived_intervals(model, ens, levels) if ens is not None and hasattr(model, "derived") else {}
-        for k, v in fit.derived.items():
-            label, unit = label_unit(k, labels, LABELS)
+        builtin = derived_labels(values)
+        for k, v in values.items():
+            label, unit = label_unit(k, labels, builtin)
             spec = ".1f" if unit == "bpm" else ".3f"
             dsd, db = der.get(k, (None, {}))
             dl, dh = db.get(68, (None, None))
@@ -352,13 +376,19 @@ def summary(pid: str, fid: str, request: Request):
             "rms_str": bpm(c["rms"], ".2f"),
             "median_str": bpm(c["median_abs"], ".2f"),
             "delta_str": "" if i == 0 else f"{c['rms'] - base:+.2f} bpm",
+            **{f"{g}_str": bpm(v["rms"], ".2f") for g, v in (c.get("by_surface") or {}).items()},
         }
         for i, c in enumerate(comp)
     ]
+    by_surface = meta.get("heldout_by_surface") or {}
+    per = ", ".join(f"{g} {v['rms']:.2f}" for g, v in by_surface.items())
+    surface = meta.get("surface")
+    if surface == "both":
+        surface = "road + trail, " + ("a grade curve each" if F.is_joint(fit.model_name) else "one grade curve")
     info = [
         {"label": "Name", "value": meta["name"]},
         {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
-        {"label": "Sport", "value": "Runs" + (f" ({meta['surface']})" if meta.get("surface") else "")
+        {"label": "Sport", "value": "Runs" + (f" ({surface})" if surface else "")
          if meta["sport"] == "run" else "Rides"},
         {"label": "Window", "value": window_str(meta["window"], meta.get("kind", "fit"))},
         *([{"label": "Grade window", "value": gw["grade_str"] + (f" ({gw['grade_note']})" if gw["grade_note"] else "")}]
@@ -377,7 +407,7 @@ def summary(pid: str, fid: str, request: Request):
          + (f"; derived quantities and the response by the {DELTA_STR}" if ens.method == "jackknife" else "")
          if ens is not None else "none"},
         {"label": "Held-out error", "value": bpm(meta.get("heldout_rms"), ".2f") + " RMS"
-         if meta.get("heldout_rms") is not None else "not cross-validated"},
+         + (f" ({per})" if per else "") if meta.get("heldout_rms") is not None else "not cross-validated"},
     ]  # fmt: skip
     if checks := checks_str(meta):
         info.append({"label": "Checks", "value": checks})
@@ -397,7 +427,7 @@ def summary(pid: str, fid: str, request: Request):
         "colors": colors,
         "equations": equations(fit, model, lo, hi, h_band, units, colors,
                                lambda n: label_unit(n, labels, PARAM_LABELS)),
-        "has_curve": (d / "curve.npz").is_file(),
+        "has_curve": any((d / F.curve_file(g)).is_file() for g in F.SURFACES),
         "has_rolling": (d / "rolling.json").is_file(),
         "current": _current(_root(request), pid).get(meta["sport"]) == fid,
     })  # fmt: skip
@@ -450,7 +480,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
             return {"key": k, "label": label, "unit": unit, "format": fmt.hint("num", unit, digits(unit))}
 
         derived = [
-            {**quantity(k, LABELS, lambda u: 1 if u == "bpm" else 3),
+            {**quantity(k, derived_labels(wins[0]["derived"]), lambda u: 1 if u == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
             for k in (wins[0]["derived"] if wins else {})
         ]  # fmt: skip
@@ -493,13 +523,14 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
 CURVE_Y_HAIR = 0.005  # of the y span, so the extreme lines are not clipped by the frame
 
 
-def curve_limits(out: dict, g) -> tuple[list | None, list | None]:
+def curve_limits(out: dict, g, more=()) -> tuple[list | None, list | None]:
     """The grade curve chart's axes: x exactly the grades with data; y from the lowest to the highest value drawn
-    there (the fit, its widest band, and the reference curves over that range)."""
+    there (the fit, its widest band, and the reference curves over that range). ``more``: other fitted curves
+    drawn with it (a joint fit's), whose grades are within ``g``'s span."""
     if len(g) < 2:
         return None, None
     lo_g, hi_g = float(g[0]), float(g[-1])
-    vals = [out["f"]] + [out[k] for k in ("lo95", "hi95", "lo68", "hi68") if out.get(k) is not None]
+    vals = [c[k] for c in (out, *more) for k in ("f", "lo95", "hi95", "lo68", "hi68") if c.get(k) is not None]
     cg = out["comparators"]["grade"]
     inside = (cg >= lo_g) & (cg <= hi_g)
     vals += [out["comparators"][c][inside] for c in ("strava", "garmin", "minetti")]
@@ -510,28 +541,42 @@ def curve_limits(out: dict, g) -> tuple[list | None, list | None]:
     return [lo_g, hi_g], [ymin - hair, ymax + hair]
 
 
-@router.get("/api/p/{pid}/fits/{fid}/curve")
-def curve(pid: str, fid: str, request: Request):
-    """The fitted grade curve with 68 / 95 % bands over the ensemble, the minutes of data per grade, the
-    built-in curves for comparison, and where it has been published."""
-    root = _root(request)
-    d, fit, meta = _load(request, pid, fid)
-    p = d / "curve.npz"
+def curve_table(d, fit, surface: str) -> dict | None:
+    """One of the fit's stored grade curves (``F.curve_file``) with its 68 / 95 % bands; None when not stored."""
+    p = d / F.curve_file(surface)
     if not p.is_file():
-        raise ValueError("this fit's model has no grade factor")
+        return None
     with np.load(p) as z:
         tab = {k: z[k] for k in z.files}
     g = tab["grade_pct"]
     out = {"grade": g, "f": tab["f"], "f_sd": tab["f_sd"], "minutes": tab["minutes"]}
     for level in (68, 95):
         out[f"lo{level}"], out[f"hi{level}"] = _band(fit.ensemble, tab["draws"], level) if len(g) else (None, None)
+    return out
+
+
+@router.get("/api/p/{pid}/fits/{fid}/curve")
+def curve(pid: str, fid: str, request: Request):
+    """The fitted grade curve with 68 / 95 % bands over the ensemble, the minutes of data per grade, the
+    built-in curves for comparison, and where it has been published. A joint fit's road and trail curves are
+    both in ``curves``, each over its own runs' grades, the first of them also at the top level as any fit's."""
+    root = _root(request)
+    d, fit, meta = _load(request, pid, fid)
+    tabs = {g: t for g in F.SURFACES if (t := curve_table(d, fit, g)) is not None}
+    if not tabs:
+        raise ValueError("this fit's model has no grade factor")
+    out = dict(next(iter(tabs.values())))
+    g = np.unique(np.concatenate([t["grade"] for t in tabs.values()]))  # every grade a curve covers
     # the published curves for comparison, a few grades past the fitted range
     gg = np.arange(max(-30.0, (g[0] if len(g) else 0) - 8), min(30.0, (g[-1] if len(g) else 0) + 8) + 1, 1.0)
     out["comparators"] = {"grade": gg, **{c: GradeCurve.load(c)(gg) for c in ("strava", "garmin", "minetti")}}
-    out["x_range"], out["y_range"] = curve_limits(out, g)
+    joint = F.is_joint(fit.model_name)
+    if joint:
+        out["curves"] = {k: {**t, "support_str": support_of(t["grade"])} for k, t in tabs.items()}
+    out["x_range"], out["y_range"] = curve_limits(out, g, out["curves"].values() if joint else ())
     out["x_format"], out["y_format"] = fmt.hint("num", "%", 0), fmt.hint("num", "× flat", 3)
     out["minutes_format"] = fmt.hint("num", "min", 1)
-    out["support_str"] = f"{g[0]:+.0f}% to {g[-1]:+.0f}%" if len(g) else "no grade with enough data"
+    out["support_str"] = support_of(out["grade"])
     out["estimator_str"] = f"{meta.get('estimator')}, {meta.get('n_draws')} draws. {APPROX}"
     out["published"] = meta.get("published", [])
     out["current"] = curve_store.get_current(root, pid)
@@ -539,15 +584,23 @@ def curve(pid: str, fid: str, request: Request):
     return NumpyJSONResponse(out)
 
 
+def support_of(g) -> str:
+    return f"{g[0]:+.0f}% to {g[-1]:+.0f}%" if len(g) else "no grade with enough data"
+
+
 @router.post("/api/p/{pid}/fits/{fid}/publish")
 def publish(pid: str, fid: str, body: Publish, request: Request):
-    """Store the fit's grade curve, with its ensemble draws, in the curve library; optionally make it the
-    profile's current curve for its surface."""
+    """Store the fit's grade curve (``curve``: a joint fit's road or trail one), with its ensemble draws, in the
+    curve library; optionally make it the profile's current curve for its surface."""
     root = _root(request)
     d, fit, meta = _load(request, pid, fid)
-    p = d / "curve.npz"
+    if body.curve not in F.SURFACES:
+        raise ValueError("curve must be road or trail")
+    p = d / F.curve_file(body.curve)
     if not p.is_file():
-        raise ValueError("this fit's model has no grade factor")
+        raise ValueError(
+            "this fit has no trail curve" if body.curve == "trail" else "this fit's model has no grade factor"
+        )
     with np.load(p) as z:
         tab = {k: z[k] for k in z.files}
     if len(tab["grade_pct"]) < 2:
@@ -562,10 +615,13 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
         draws=tab["draws"],
         meta={"athlete": pid, "surface": body.surface, "model": fit.model_name, "model_version": fit.model_version,
               "fit_id": fid, "fit_name": meta["name"], "window": meta["window"], "n_sessions": fit.n_sessions,
-              "estimator": meta.get("estimator")},
+              "estimator": meta.get("estimator"), **({"fit_curve": body.curve} if F.is_joint(fit.model_name) else {})},
     )  # fmt: skip
     c = curve_store.add_curve(root, pid, gc, body.name, "fitted", surface=body.surface)
-    meta["published"] = [*meta.get("published", []), {"id": c["id"], "name": c["name"], "surface": body.surface}]
+    pub = {"id": c["id"], "name": c["name"], "surface": body.surface}
+    if F.is_joint(fit.model_name):
+        pub["curve"] = body.curve
+    meta["published"] = [*meta.get("published", []), pub]
     write_json(d / "meta.json", meta)
     cur = curve_store.get_current(root, pid)
     if body.make_current and body.surface:
@@ -686,7 +742,7 @@ def session(pid: str, fid: str, aid: str, request: Request):
 
         inputs.append({"key": "pace", "label": f"Pace, /{unit}", "values": recorded(ch["v"]), "format": pace_hint})
         if hasattr(model, "grade_factor"):
-            gap = recorded(ch["v"] * model.grade_factor(fit.theta, ch["g"]))
+            gap = recorded(ch["v"] * F.grade_factor(model, fit.theta, ch["g"], v["surface"] or "road"))
             inputs.append({"key": "gap", "label": f"GAP, /{unit}", "values": gap, "format": pace_hint})
         out["inputs_axis"] = pace_axis([i["values"] for i in inputs], unit, least=3)
         inputs.append({"key": "grade", "label": "Grade, %", "values": ch["g"], "format": fmt.hint("num", "%", 1)})

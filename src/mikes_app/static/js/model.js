@@ -226,6 +226,7 @@ export async function mount(el, ctx) {
   const windowSel = select('kind', WINDOWS, { onchange: () => syncForm() });
   const daysLabel = h('label', {}, 'days');
   const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']]);
+  surfaceSel.title = 'Road + trail: one fit of both, with a grade curve for each surface';
   const lab = (text) => h('label', { class: 'm-lab' }, text);
   const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
@@ -443,15 +444,19 @@ export async function mount(el, ctx) {
         h('div', {}, h('h4', {}, 'Fit'), kv(s.info)),
         h('div', {}, h('h4', {}, 'Held-out error against fixed grade adjustments'),
           s.comparison.length ? simpleTable([{ key: 'label', title: 'Grade adjustment' }, { key: 'rms_str', title: 'RMS', num: 1 },
+            // a joint fit's held-out RMS on each surface
+            ...(s.comparison[0].road_str ? [{ key: 'road_str', title: 'Road', num: 1 }] : []),
+            ...(s.comparison[0].trail_str ? [{ key: 'trail_str', title: 'Trail', num: 1 }] : []),
             { key: 'median_str', title: 'Median |err|', num: 1 }, { key: 'delta_str', title: 'vs fitted', num: 1 }], s.comparison)
             : h('p', { class: 'muted' }, 'Not cross-validated.'))),
       h('h4', {}, 'Parameters'),
       simpleTable([{ key: 'name', title: 'Name' }, { key: 'label', title: 'Meaning' }, { key: 'value_str', title: 'Value', num: 1 },
         { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params.map((p) => ({ ...p, name: paramName(p) }))),
-      s.derived.length ? [h('h4', {}, 'Derived quantities (at the typical baseline)'),
+      s.derived.length ? [h('h4', {}, s.derived.some((d) => d.key.endsWith('_trail'))
+        ? 'Derived quantities (at each surface’s typical baseline)' : 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },
           { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived)] : null,
-      s.response ? [plotHead('Steady-state heart rate at the typical baseline',
+      s.response ? [plotHead(s.response.title,
         [['best fit', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']], 'm-plothead m-h4'), resp] : null,
       h('p', { class: 'm-note' }, s.band_note));
     if (s.response) {
@@ -804,23 +809,39 @@ export async function mount(el, ctx) {
     }
     const fBox = plotBox('m-curve m-fill');
     const mBox = plotBox('m-minutes');
-    const pub = c.published.map((p) => h('div', { class: 'm-row' }, `Published as “${p.name}”`,
+    // a joint fit has a road and a trail curve, each published on its own; any other fit one curve
+    const curves = c.curves ? Object.entries(c.curves) : [[null, c]];
+    const look = { null: [VGA.black, VGA.navy, 'fitted'], road: [VGA.black, VGA.navy, 'road'], trail: [VGA.maroon, VGA.maroon, 'trail'] };
+    const pub = c.published.map((p) => h('div', { class: 'm-row' }, `Published as “${p.name}”` + (p.curve ? ` (${p.curve} curve)` : ''),
       button('Set current road', () => setCurve('road', p.id), { disabled: c.current.road === p.id }),
       button('Set current trail', () => setCurve('trail', p.id), { disabled: c.current.trail === p.id }),
       c.current.road === p.id ? h('b', {}, ' current road') : null, c.current.trail === p.id ? h('b', {}, ' current trail') : null));
-    clear(panel, h('div', { class: 'toolbar' }, button('Publish…', () => publishDialog(c)), h('span', { class: 'muted' }, ` Data cover ${c.support_str}.`)),
-      pub, plotHead('Grade factor', [['fitted', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95'],
+    const support = c.curves ? curves.map(([k, v]) => `${k} ${v.support_str}`).join('; ') : c.support_str;
+    const keyItems = curves.flatMap(([k]) => [[look[k][2], look[k][0]], ['68 %', look[k][1], 'band68'], ['95 %', look[k][1], 'band95']]);
+    clear(panel, h('div', { class: 'toolbar' }, curves.map(([k]) => button(k ? `Publish ${k} curve…` : 'Publish…', () => publishDialog(c, k))),
+      h('span', { class: 'muted' }, ` Data cover ${support}.`)),
+      pub, plotHead('Grade factor', [...keyItems,
         ['Strava', VGA.gray, 'dash'], ['Garmin', VGA.teal, 'dash'], ['Minetti', VGA.olive, 'dash']], 'm-plothead m-h4'), fBox,
       h('h4', {}, 'Minutes of moving data per grade'), mBox, h('p', { class: 'm-note' }, c.estimator_str));
     const gg = c.comparators.grade;
-    const at = (arr) => gg.map((g) => { const i = c.grade.indexOf(g); return i < 0 || arr == null ? null : arr[i]; });
-    const b = banded(gg, at(c.f), { lo68: at(c.lo68), hi68: at(c.hi68), lo95: at(c.lo95), hi95: at(c.hi95) }, VGA.navy, 'Fitted');
+    const at = (v, arr) => gg.map((g) => { const i = v.grade.indexOf(g); return i < 0 || arr == null ? null : arr[i]; });
+    const b = { series: [], data: [gg], bands: [] };
+    for (const [k, v] of curves) {
+      const one = banded(gg, at(v, v.f), { lo68: at(v, v.lo68), hi68: at(v, v.hi68), lo95: at(v, v.lo95), hi95: at(v, v.hi95) },
+        look[k][1], k ? `Fitted, ${k}` : 'Fitted', look[k][0]);
+      const off = b.data.length - 1;
+      b.series.push(...one.series);
+      b.data.push(...one.data.slice(1));
+      b.bands.push(...one.bands.map((bd) => ({ ...bd, lower: bd.lower + off, upper: bd.upper + off, of: bd.of + off })));
+    }
     b.series.push({ label: 'Strava', color: VGA.gray, dash: [4, 3] }, { label: 'Garmin', color: VGA.teal, dash: [2, 2] }, { label: 'Minetti', color: VGA.olive, dash: [6, 2] });
     b.data.push(c.comparators.strava, c.comparators.garmin, c.comparators.minetti);
+    const minutes = { series: curves.map(([k]) => ({ label: k ? `minutes, ${k}` : 'minutes', color: look[k][1], step: 'after' })),
+      data: [gg, ...curves.map(([, v]) => at(v, v.minutes))] };
     setTimeout(() => {
       // both charts span exactly the grades with data; the server sets the limits
       draw('curve', fBox, { ...b, group: 'model-curve', x: { label: 'grade, %', range: c.x_range, format: c.x_format }, y: { label: 'factor', range: c.y_range, format: c.y_format } });
-      draw('minutes', mBox, { series: [{ label: 'minutes', color: VGA.navy, step: 'after' }], data: [gg, at(c.minutes)], group: 'model-curve', x: { label: 'grade, %', range: c.x_range, format: c.x_format }, y: { label: 'min', format: c.minutes_format } });
+      draw('minutes', mBox, { ...minutes, group: 'model-curve', x: { label: 'grade, %', range: c.x_range, format: c.x_format }, y: { label: 'min', format: c.minutes_format } });
     });
   }
 
@@ -829,15 +850,15 @@ export async function mount(el, ctx) {
     ctx.bus.emit('curves-changed');
   }
 
-  async function publishDialog(c) {
+  async function publishDialog(c, curve = null) {
     const f = fits.find((x) => x.id === fitId);
-    const name = h('input', { type: 'text', value: f ? `${f.name}` : 'Fitted grade adjustment', class: 'wide' });
+    const name = h('input', { type: 'text', value: (f ? `${f.name}` : 'Fitted grade adjustment') + (curve ? `, ${curve} curve` : ''), class: 'wide' });
     const surface = h('select', {}, h('option', { value: '' }, '(none)'), h('option', { value: 'road' }, 'Road'), h('option', { value: 'trail' }, 'Trail'));
-    surface.value = c.surface || '';
+    surface.value = curve || c.surface || '';
     const id = `m-cur-${uid}`;
     const cur = h('input', { type: 'checkbox', id, checked: true });
     const v = await dialog({
-      title: 'Publish grade adjustment',
+      title: curve ? `Publish the ${curve} grade adjustment` : 'Publish grade adjustment',
       body: h('div', {},
         h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name'), name),
         h('div', { class: 'field-row' }, h('label', {}, 'Surface '), surface),
@@ -845,7 +866,7 @@ export async function mount(el, ctx) {
       buttons: [{ label: 'Publish', value: true, default: true }, { label: 'Cancel', value: false }],
     }).result;
     if (v !== true) return;
-    const r = await ctx.api.post(ctx.p(`/fits/${fitId}/publish`), { name: name.value, surface: surface.value || null, make_current: cur.checked });
+    const r = await ctx.api.post(ctx.p(`/fits/${fitId}/publish`), { name: name.value, surface: surface.value || null, make_current: cur.checked, curve: curve || 'road' });
     ctx.status(`Published “${r.curve.name}”`);
     ctx.bus.emit('curves-changed');
   }

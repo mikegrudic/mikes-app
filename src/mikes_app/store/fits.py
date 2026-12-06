@@ -8,11 +8,15 @@ One directory per fit, ``fits/<fid>/``:
                       with), n_sessions, estimator, comparison, bad ({aid: [[from, to], ...]}, the stretches
                       flagged as bad data or detected (``A.detect``) that the fit left out; absent in fits made
                       before flags existed), strap_left_out (ids of the runs the strap-only rule left out; absent
-                      in older fits); written last, so a directory without it is incomplete
+                      in older fits), surfaces ({aid: "road" | "trail"} of every session a joint fit loaded) and
+                      heldout_by_surface (joint fits); written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
-- ``curve.npz``       ``hrmodel.fit.grade_curve_table`` output, for models with a grade factor
+- ``curve.npz``       ``hrmodel.fit.grade_curve_table`` output, for models with a grade factor; a joint road + trail
+                      fit's road curve over its road runs, and ``curve_trail.npz`` its trail curve over its trail runs
+- ``h_typ_by.npz``    joint fits with both surfaces: each surface's typical baseline (``road_hat``, ``trail_hat``)
+                      and its value under each ensemble draw (``road``, ``trail``)
 - ``rolling.json``    rolling fits only: one entry per window
 - ``perf.json``       cache of per-session errors under this fit, keyed by file and flagged stretches (deletable)
 
@@ -31,7 +35,15 @@ from pathlib import Path
 
 import numpy as np
 from hrmodel.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
-from hrmodel.models import CAD_FORMS, HRModel, RidePowerModel, RunGapModel, check_model, load_model
+from hrmodel.models import (
+    CAD_FORMS,
+    HRModel,
+    RidePowerModel,
+    RunGapModel,
+    RunGapSurfacesModel,
+    check_model,
+    load_model,
+)
 from hrmodel.sessions import GRADE_HALF_M, SPEEDS, split_segments
 
 from mikes_app.store import activities as A
@@ -42,7 +54,9 @@ SPORTS = ("run", "ride")
 WINDOWS = ("single", "boxcar", "exp")
 DEFAULT_DAYS = {"run": 91.0, "ride": 120.0}  # the legacy scripts' windows
 SPORT_CHANNELS = {"run": ("v", "g"), "ride": ("w", "cad")}
-BUILTIN_NAMES = ("run_gap", "ride_power")
+JOINT = RunGapSurfacesModel.name  # road + trail, one grade curve each; what a "both" request fits
+BUILTIN_NAMES = ("run_gap", "ride_power", JOINT)
+SURFACES = ("road", "trail")
 F_SCALE = 4.0  # bpm, soft-L1 scale of the robust loss
 STRIDE = 5
 LEGACY_SPEED = "watch"  # the speed source of run fits stored before fits recorded theirs
@@ -196,11 +210,11 @@ def list_models(root: Path) -> list[dict]:
 
 
 def build_model(root: Path, params: dict) -> HRModel:
-    """The model a (normalized) fit request names."""
+    """The model a (normalized) fit request names: for runs of both surfaces, the joint road + trail model."""
     sport = params["sport"]
     if params["model"] == "builtin":
         if sport == "run":
-            return RunGapModel()
+            return RunGapSurfacesModel() if params["surface"] == "both" else RunGapModel()
         cad = params["cad_form"]
         return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"])
     name = params["model"]
@@ -219,6 +233,8 @@ def model_for(fit: Fit) -> HRModel:
     """Rebuilds the model a fit was made with; ValueError when that model is gone or its version changed."""
     if fit.model_name == "run_gap":
         m = RunGapModel()
+    elif fit.model_name == JOINT:
+        m = RunGapSurfacesModel()
     elif fit.model_name == "ride_power":
         m = RidePowerModel(**fit.model_options)
     elif fit.options.get("model_path"):
@@ -228,6 +244,57 @@ def model_for(fit: Fit) -> HRModel:
     if m.name != fit.model_name or m.version != fit.model_version:
         raise ValueError(f"the fit used {fit.model_name} v{fit.model_version}; the model is now {m.name} v{m.version}")
     return m
+
+
+def is_joint(model) -> bool:
+    """Whether a model (or a model name) is the joint road + trail model."""
+    return (model if isinstance(model, str) else getattr(model, "name", None)) == JOINT
+
+
+def mark_surface(session, surface: str | None):
+    """Set a run's ``trail`` channel, which the joint model reads: 1 on trail, 0 on road. A run of unknown surface
+    counts as road."""
+    session.channels["trail"] = np.full(len(session.t), 1.0 if surface == "trail" else 0.0)
+    return session
+
+
+def surface_of(session) -> str:
+    """The surface a loaded run was marked with (``mark_surface``); road when unmarked."""
+    tr = session.channels.get("trail")
+    return "trail" if tr is not None and len(tr) and tr[0] > 0.5 else "road"
+
+
+def grade_factor(model, theta, grade_pct, surface: str = "road"):
+    """The model's grade factor on a surface: a joint fit's road or trail curve, any other model's only one."""
+    return model.grade_factor(theta, grade_pct, surface) if is_joint(model) else model.grade_factor(theta, grade_pct)
+
+
+def curve_file(surface: str) -> str:
+    """The grade table of a fit's curve on a surface (a joint fit's trail curve has its own)."""
+    return "curve_trail.npz" if surface == "trail" else "curve.npz"
+
+
+def fit_surfaces(meta: dict) -> dict:
+    """{aid: surface} of the sessions a joint fit loaded, as it fitted them; empty for any other fit."""
+    return meta.get("surfaces") or {}
+
+
+def save_h_typ_by(d: Path, ens) -> None:
+    """A joint fit's per-surface typical baselines and their draws (h_typ_by.npz), when it has both surfaces."""
+    by = ens.h_typ_by or {}
+    if set(SURFACES) <= set(by):
+        np.savez(d / "h_typ_by.npz", **{k: by[k] for k in SURFACES},
+                 **{f"{k}_hat": ens.h_typ_by_hat[k] for k in SURFACES})  # fmt: skip
+
+
+def load_h_typ_by(d: Path, ens) -> None:
+    """Attach h_typ_by.npz, when there is one, to a loaded fit's ensemble."""
+    p = d / "h_typ_by.npz"
+    if ens is None or not p.is_file():
+        return
+    with np.load(p) as z:
+        ens.h_typ_by = {k: z[k] for k in SURFACES}
+        ens.h_typ_by_hat = {k: float(z[f"{k}_hat"]) for k in SURFACES}
 
 
 # --- fit requests -------------------------------------------------------------------------------------------
@@ -402,16 +469,16 @@ def run_speed(params: dict) -> str | None:
     return (params.get("speed") or LEGACY_SPEED) if params.get("sport", "run") == "run" else None
 
 
-def load_for(root: Path, pid: str, aid: str, params: dict, bad=None):
+def load_for(root: Path, pid: str, aid: str, params: dict, bad=None, surface=None):
     """A session as a fit with these params sees it: its grade window and speed source, the stretches ``bad``
-    ([[from, to], ...]; by default those flagged now and those detected, see ``A.detect``) dropped, prepared.
-    ``flagged`` on the result holds the stretches dropped."""
+    ([[from, to], ...]; by default those flagged now and those detected, see ``A.detect``) dropped, prepared, and
+    a run marked with its ``surface`` (``mark_surface``). ``flagged`` on the result holds the stretches dropped."""
     full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
     if bad is None:
         bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), A.detect(full))
     s = prepare(A.drop_bad(full, bad), params)
     s.flagged = [list(x) for x in bad]
-    return s
+    return mark_surface(s, surface) if "v" in s.channels else s
 
 
 def flagged_now(root: Path, pid: str, aid: str, params: dict, manual=None) -> tuple[list, list[dict]]:
@@ -427,13 +494,15 @@ def prepare(session, params: dict):
     return split_segments(session, 3600.0) if params.get("hourly") else session
 
 
-def load_sessions(root: Path, pid: str, rows: list[dict], params: dict, log=print, bad=None):
+def load_sessions(root: Path, pid: str, rows: list[dict], params: dict, log=print, bad=None, surfaces=None):
     """(sessions, skipped [(aid, reason)]) for the rows, prepared for the fit, without the stretches in ``bad``
-    ({aid: [[from, to], ...]}; by default those flagged now and those detected)."""
+    ({aid: [[from, to], ...]}; by default those flagged now and those detected), each run marked with its surface
+    in ``surfaces`` ({aid: surface}), else its row's."""
     out, skipped = [], []
     for r in rows:
+        surface = (surfaces or {}).get(r["id"], r.get("surface"))
         try:
-            out.append(load_for(root, pid, r["id"], params, None if bad is None else bad.get(r["id"], [])))
+            out.append(load_for(root, pid, r["id"], params, None if bad is None else bad.get(r["id"], []), surface))
         except ValueError as e:
             skipped.append((r["id"], str(e)))
             log(f"skipping {r['id']}: {e}")
@@ -506,13 +575,18 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     A session of the fit is modeled without the stretches the fit left out, so it shows what the fit did; any
     other without those flagged or detected now. ``full`` is the session with every sample, ``keep`` marks the
     samples modeled (``session``), ``bad`` the stretches flagged or detected now, ``auto`` the detected ones (see
-    ``A.detect``) and ``bad_used`` those left out here."""
+    ``A.detect``) and ``bad_used`` those left out here. Under a joint fit, ``surface`` is the session's as the fit
+    had it, else its own now; None under any other fit."""
     d = fit_dir(root, pid, fid)
     fit, meta = Fit.load(d), read_json(d / "meta.json")
     model = model_for(fit)
     params = meta["params"]
     i = _status(fit, aid)
     full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
+    surface = None
+    if is_joint(model):  # as the fit had it, else as it is now
+        surface = fit_surfaces(meta).get(aid) or A.get_activity(root, pid, aid)["surface"] or "road"
+        mark_surface(full, surface)
     auto = A.detect(full)
     bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), auto)
     used = fit_bad(meta, aid) if i is not None else bad
@@ -528,7 +602,7 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     held = read_heldout(d)
     held = held[i] if held is not None and i is not None else None
     return {"session": s, "full": full, "keep": ~A.bad_mask(full.t, used), "bad": bad, "bad_used": used, "auto": auto,
-            "model": model, "fit": fit, "meta": meta, "h": h, "weight": w, "in_fit": i is not None,
+            "model": model, "fit": fit, "meta": meta, "h": h, "weight": w, "in_fit": i is not None, "surface": surface,
             "pred": pred, "heldout": held, "errors": errors(s, pred),
             "heldout_errors": errors(s, held) if held is not None else None}  # fmt: skip
 
@@ -558,11 +632,16 @@ def performance(root: Path, pid: str, fid: str) -> list[dict]:
     used = {a: fit_bad(meta, a) if _status(fit, a) is not None else now[a] for a in want}
     # no flags: the plain fingerprint, so caches made before flags existed still hold
     fps = {a: A.fingerprint(root, pid, a) + ([used[a]] if used[a] else []) for a in want}
+    surfaces = {}
+    if is_joint(fit.model_name):  # as the fit had them, else as they are now
+        surfaces = {a: fit_surfaces(meta).get(a) or rows[a]["surface"] or "road" for a in want}
+        fps = {a: fp + [surfaces[a]] for a, fp in fps.items()}
     todo = [a for a in want if cache.get(a, {}).get("fp") != fps[a]]
     if todo:
         model = model_for(fit)
         held = read_heldout(d)
-        sessions, skipped = load_sessions(root, pid, [rows[a] for a in todo], params, log=lambda m: None, bad=used)
+        sessions, skipped = load_sessions(root, pid, [rows[a] for a in todo], params, log=lambda m: None, bad=used,
+                                          surfaces=surfaces)  # fmt: skip
         bad = {a for a, _ in skipped}
         todo = [a for a in todo if a not in bad]
         out_ids = [a for a in todo if _status(fit, a) is None]
@@ -610,19 +689,29 @@ def list_forecasts(root: Path, pid: str, sport: str | None = None) -> list[dict]
     return sorted(out, key=lambda r: r["date"] or "")
 
 
-def _trend_forecast(fit_d: Path, fit: Fit, when: datetime) -> tuple[float, float]:
-    """(mean, sd) of a new session's baseline from the trend of the fit's baselines."""
+def baselines_on(d: Path, meta: dict, surface: str | None = None) -> tuple[list[datetime], list[float]]:
+    """(dates, baselines) from a fit's baselines.json; a joint fit's of one surface's sessions when ``surface`` is
+    given (trail baselines run higher, so the surfaces' trends differ)."""
+    b = read_json(d / "baselines.json")
+    sf = fit_surfaces(meta)
+    keep = [i for i, a in enumerate(b["ids"]) if surface is None or not sf or sf.get(a, "road") == surface]
+    return [datetime.fromisoformat(b["dates"][i]) for i in keep], [b["h"][i] for i in keep]
+
+
+def _trend_forecast(fit_d: Path, meta: dict, fit: Fit, when: datetime, surface=None) -> tuple[float, float]:
+    """(mean, sd) of a new session's baseline from the trend of the fit's baselines (a joint fit's on the
+    session's surface)."""
     from mikes_app.core.trend import fit_trend
 
-    b = read_json(fit_d / "baselines.json")
-    dates = [datetime.fromisoformat(x) for x in b["dates"]]
+    dates, h = baselines_on(fit_d, meta, surface)
     if len(dates) >= 3:
         try:
-            m, v = fit_trend(dates, b["h"]).forecast(when)
+            m, v = fit_trend(dates, h).forecast(when)
             return m, float(np.sqrt(v))
         except (ValueError, FloatingPointError):
             pass
-    return fit.h_typ, float(np.std(b["h"])) if len(b["h"]) > 1 else np.nan
+    typ = float(np.median(h)) if surface is not None and h else fit.h_typ
+    return typ, float(np.std(h)) if len(h) > 1 else np.nan
 
 
 def _fit_dates(d: Path) -> tuple[Path, dict, datetime | None]:
@@ -672,10 +761,10 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
                 fit, model = loaded[d]
                 if aid in fit.session_ids:
                     continue
-                s = load_for(root, pid, aid, meta["params"])
+                s = load_for(root, pid, aid, meta["params"], surface=r["surface"])
                 o = fit.options
                 (h,) = baselines(model, fit.theta, [s], robust=o["robust"], f_scale=o["f_scale"], stride=o["stride"])
-                hm, hsd = _trend_forecast(d, fit, when)
+                hm, hsd = _trend_forecast(d, meta, fit, when, surface_of(s) if is_joint(model) else None)
                 rms_f, mean_f = errors(s, model.predict(fit.theta, np.full(len(s.t), hm), s))
                 rms_b, mean_b = errors(s, model.predict(fit.theta, h[s.seg], s))
             except (ValueError, NotFound) as e:

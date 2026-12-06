@@ -2,8 +2,9 @@
 
 Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file
 in the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road |
-trail | both, runs), window {kind: single | boxcar | exp, days, until: "YYYY-MM-DD" (inclusive, default
-today), from: "YYYY-MM-DD" (no session before it is eligible; default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
+trail | both, runs; both fits the joint model, a grade curve per surface), window {kind: single | boxcar | exp,
+days, until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible;
+default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
 n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava, Garmin and flat
 curves too; runs), workers, start_from (a fit id to warm-start from, single start), name, strap_only (runs: only
 those with chest-strap HR; meta.json lists the runs it left out as ``strap_left_out``).
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import numpy as np
-from hrmodel.fit import Ensemble, bootstrap, cross_validate, fit, grade_curve_table, jackknife
+from hrmodel.fit import Ensemble, bootstrap, cross_validate, fit, grade_curve_table, jackknife, scored
 from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import GradeCurve
@@ -52,11 +53,30 @@ def select(ctx, p):
     w = w[w > 0]
     if len(sessions) < 2:
         raise ValueError(f"{len(sessions)} session(s) in the window; a fit needs at least two")
+    if F.is_joint(model):  # a surface with no runs leaves its curve undetermined: held where it starts
+        kw["fix"] = {**kw["fix"], **model.absent(sessions)}
     return model, kw, sessions, w, at, skipped, F.bad_used(sessions), F.strap_left_out(root, pid, p, since, at)
 
 
 def cv_summary(err):
     return {"rms": float(np.sqrt(np.mean(err**2))), "median_abs": float(np.median(np.abs(err)))}
+
+
+def groups(model, sessions):
+    """Each session's surface, for a joint fit's per-surface results; None for any other model."""
+    return [F.surface_of(s) for s in sessions] if F.is_joint(model) else None
+
+
+def cv_by_surface(sessions, preds, grp) -> dict | None:
+    """``cv_summary`` of each surface's held-out errors (joint fits)."""
+    if grp is None:
+        return None
+    out = {}
+    for g in F.SURFACES:
+        e = [scored(s, p) for s, p, x in zip(sessions, preds, grp) if x == g]
+        if e:
+            out[g] = cv_summary(np.concatenate(e))
+    return out
 
 
 def fixed_curve_model(name):
@@ -68,15 +88,17 @@ def fixed_curve_model(name):
 @dataclass
 class Checks:
     """What the checks after a fit found. held: cross-validated modeled HR per session (None: not run); cv:
-    {"rms", "median_abs"} of the held-out errors; comparison: the fitted curve's and the fixed curves' held-out
-    errors; ensemble: the bootstrap, else the jackknife; not_run: the checks the request asked for that Stop cut
-    short ("cv", "compare", "bootstrap")."""
+    {"rms", "median_abs"} of the held-out errors, and by_surface the same per surface (joint fits); comparison:
+    the fitted curve's and the fixed curves' held-out errors (with "by_surface" under a joint fit); ensemble: the
+    bootstrap, else the jackknife; not_run: the checks the request asked for that Stop cut short ("cv",
+    "compare", "bootstrap")."""
 
     held: list | None
     cv: dict | None
     comparison: list
     ensemble: Ensemble
     not_run: list
+    by_surface: dict | None = None
 
     def heldout(self, k):
         return self.cv[k] if self.cv else None
@@ -86,11 +108,22 @@ class Checks:
         return {"checks_not_run": self.not_run} if self.not_run else {}
 
     def save(self, d, model, sessions, w):
-        """heldout.npz and, for a model with a grade factor, curve.npz from the ensemble."""
+        """heldout.npz and, for a model with a grade factor, curve.npz from the ensemble; for a joint fit, each
+        surface's curve over its own runs (``F.curve_file``) and h_typ_by.npz."""
         if self.held is not None:
             F.save_heldout(d, self.held)
-        if hasattr(model, "grade_factor"):
+        if not hasattr(model, "grade_factor"):
+            return
+        if not F.is_joint(model):
             np.savez(d / "curve.npz", **grade_curve_table(model, self.ensemble, sessions, w))
+            return
+        grp = groups(model, sessions)
+        for g in F.SURFACES:
+            on = np.array([x == g for x in grp])
+            if on.any():
+                ss = [s for s, k in zip(sessions, on) if k]
+                np.savez(d / F.curve_file(g), **grade_curve_table(model, self.ensemble, ss, w[on], surface=g))
+        F.save_h_typ_by(d, self.ensemble)
 
 
 def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Checks:
@@ -105,23 +138,32 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Check
         ctx.emit({"type": "progress", "fraction": lo + (hi - lo) * (x - 0.2) / 0.75, "message": message})
 
     n = len(sessions)
+    grp = groups(model, sessions)
     want_cv = p["cv"] and n >= 3
-    want_compare = want_cv and p["compare"] and p["sport"] == "run" and model.name == "run_gap"
-    held, cv, comparison, not_run = None, None, [], []
+    want_compare = want_cv and p["compare"] and p["sport"] == "run" and model.name in ("run_gap", F.JOINT)
+    held, cv, by_surface, comparison, not_run = None, None, None, [], []
     loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
+
+    def by(preds):
+        b = cv_by_surface(sessions, preds, grp)
+        return {"by_surface": b} if b else {}
+
     if want_cv and not ctx.should_stop():
         emit(0.2, "cross-validating")
         err, held = cross_validate(model, sessions, w, fix=kw["fix"], **loss)
         cv = cv_summary(err)
-        comparison.append({"curve": "personal", "label": f"Fitted ({model.name})", **cv})
+        by_surface = cv_by_surface(sessions, held, grp)
+        comparison.append({"curve": "personal", "label": f"Fitted ({model.name})", **cv, **by(held)})
         ctx.emit({"type": "stage", "stage": "cv", **cv})
         if want_compare:
+            # a fixed curve's model reads no surface, so it holds no curve parameter either
+            fix = {k: v for k, v in kw["fix"].items() if k in RunGapModel().names[:5]}
             for k, (name, label) in enumerate(COMPARE):
                 if ctx.should_stop():
                     break
                 emit(0.3 + 0.1 * k, f"cross-validating {label}")
-                e, _ = cross_validate(fixed_curve_model(name), sessions, w, fix=kw["fix"], **loss)
-                comparison.append({"curve": name, "label": label, **cv_summary(e)})
+                e, pr = cross_validate(fixed_curve_model(name), sessions, w, fix=fix, **loss)
+                comparison.append({"curve": name, "label": label, **cv_summary(e), **by(pr)})
             ctx.emit({"type": "stage", "stage": "compare", "comparison": comparison})
     if want_cv and cv is None:
         not_run.append("cv")
@@ -140,15 +182,16 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Check
         workers = int(p["workers"] or default_workers())
         # sessions are already the ones with weight; fitted.index may point into a longer list (a rolling window)
         own = dataclasses.replace(fitted, index=None)
-        ens = bootstrap(model, sessions, own, n=nb, seed=BOOT_SEED, workers=min(workers, nb), progress=prog)
+        ens = bootstrap(model, sessions, own, n=nb, seed=BOOT_SEED, workers=min(workers, nb), progress=prog,
+                        groups=grp)  # fmt: skip
         if len(ens.draws) < min(MIN_DRAWS, nb):
             ens = None
     if p["n_boot"] and (ens is None or len(ens.draws) < p["n_boot"]):
         not_run.append("bootstrap")
     if ens is None:
-        ens = jackknife(fitted) if fitted._sol is not None else fitted.ensemble
+        ens = jackknife(fitted, groups=grp) if fitted._sol is not None else fitted.ensemble
     ctx.emit({"type": "stage", "stage": "ensemble", "method": ens.method, "n_draws": len(ens.draws)})
-    return Checks(held, cv, comparison, ens, not_run)
+    return Checks(held, cv, comparison, ens, not_run, by_surface)
 
 
 def run(ctx):
@@ -190,6 +233,7 @@ def run(ctx):
             "surface": p["surface"],
             "heldout_rms": checks.heldout("rms"),
             "heldout_median_abs": checks.heldout("median_abs"),
+            **({"heldout_by_surface": checks.by_surface} if checks.by_surface else {}),
             "comparison": checks.comparison,
             "model": {"id": p["model"], "name": model.name, "version": model.version},
             "params": p,
@@ -202,6 +246,7 @@ def run(ctx):
             "skipped": [{"id": a, "reason": r} for a, r in skipped],
             "bad": bad,
             "strap_left_out": strap_out,
+            **({"surfaces": {s.id: F.surface_of(s) for s in sessions}} if F.is_joint(model) else {}),
             **checks.not_run_meta(),
         },
     )

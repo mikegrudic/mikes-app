@@ -7,7 +7,12 @@ through a quantity that is curved over their spread, their percentiles need not 
 stage's d * tau_w * (P - p_d), with d and p_d poorly determined and correlated, falls away from the estimate on both
 sides, while refits on the same sessions stay centred on it. So a jackknife's interval is the delta method on its
 covariance: the estimate +- z * SE, SE the sd over the draws of the quantity's linearized change.
+
+A joint road + trail fit whose ensemble carries both surfaces' typical baselines reports its derived quantities
+per surface (``model.surface_derived``): the two baselines then go through the same machinery as parameters.
 """
+
+import dataclasses
 
 import numpy as np
 
@@ -55,10 +60,44 @@ def intervals(ens, q, levels=(68, 95)):
     return sd, {lv: (mid - Z[lv] * sd, mid + Z[lv] * sd) for lv in levels}
 
 
+def by_surface(model, ens) -> bool:
+    """Whether the derived quantities are per surface: a joint model, both surfaces' typical baselines in ens."""
+    return hasattr(model, "surface_derived") and set(getattr(ens, "h_typ_by", None) or {}) >= {"road", "trail"}
+
+
+def derived_values(model, ens, own: dict) -> dict:
+    """The derived quantities as reported: per surface at each one's typical baseline (``by_surface``), else the
+    fit's ``own``."""
+    if ens is None or not by_surface(model, ens):
+        return own
+    hat = ens.h_typ_by_hat
+    return {k: float(v) for k, v in model.surface_derived(ens.theta_hat, hat["road"], hat["trail"]).items()}
+
+
+def _with_surfaces(ens):
+    """ens with the two typical baselines appended to theta, without draws that lack one (a bootstrap replicate
+    that drew no session of a surface)."""
+    by, hat = ens.h_typ_by, ens.h_typ_by_hat
+    ok = np.isfinite(by["road"]) & np.isfinite(by["trail"])
+    return dataclasses.replace(
+        ens,
+        theta_hat=np.r_[ens.theta_hat, hat["road"], hat["trail"]],
+        draws=np.column_stack([ens.draws, by["road"], by["trail"]])[ok],
+        h_typ=None if ens.h_typ is None else np.asarray(ens.h_typ)[ok],
+    )
+
+
 def derived_intervals(model, ens, levels=(68, 95)) -> dict:
-    """``intervals`` of each quantity ``model.derived`` reports: {name: (sd, {level: (lo, hi)})}, as floats."""
-    keys = list(model.derived(ens.theta_hat, ens.h_typ_hat))
-    sd, b = intervals(ens, lambda th, h: [model.derived(th, h)[k] for k in keys], levels)
+    """``intervals`` of each quantity ``derived_values`` reports: {name: (sd, {level: (lo, hi)})}, as floats."""
+    if by_surface(model, ens):
+        ens = _with_surfaces(ens)
+
+        def der(th, h):
+            return model.surface_derived(th[:-2], th[-2], th[-1])
+    else:
+        der = model.derived
+    keys = list(der(ens.theta_hat, ens.h_typ_hat))
+    sd, b = intervals(ens, lambda th, h: [der(th, h)[k] for k in keys], levels)
     return {
         k: (float(sd[i]), {lv: (float(lo[i]), float(hi[i])) for lv, (lo, hi) in b.items()}) for i, k in enumerate(keys)
     }
