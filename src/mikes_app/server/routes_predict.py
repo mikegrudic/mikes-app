@@ -16,6 +16,7 @@ from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
 from mikes_app.server.routes_workouts import intensity, pace_unit, step_rows, subsample, totals, units_of
+from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store import workouts as store
 from mikes_app.store.fs import read_json
@@ -384,6 +385,18 @@ def predict(pid: str, body: PredictIn, request: Request):
     })  # fmt: skip
 
 
+def plan_surface(c: Ctx, root, pid) -> str:
+    """The surface a plan is for, as a joint fit reads it: trail when its grade adjustment is a trail one (stored
+    for trail, a joint fit's trail curve, or the current trail adjustment and not also the current road one) or,
+    planned as searched, when most of the route is trail; else road."""
+    if c.searched is not None:
+        ds = np.diff(c.plan.profile.distance)
+        return "trail" if ds[~c.plan.profile.road].sum() > ds.sum() / 2 else "road"
+    cur = curve_store.get_current(root, pid)
+    trail = c.curve_info["surface"] == "trail" or c.curve.meta.get("fit_curve") == "trail"
+    return "trail" if trail or c.curve_id == cur["trail"] != cur["road"] else "road"
+
+
 @router.post("/api/p/{pid}/routes/{rid}/plan/hr")
 def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     """The Predict tab's forecast with its defaults (current run fit, today, trend baseline) along the plan these
@@ -394,7 +407,7 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     if _fits().get_current(root, pid, "run") is None:
         return {"ok": False, "message": no_fit("run")}
     try:
-        fc = FitCtx(root, pid, "run")
+        fc = FitCtx(root, pid, "run", surface=plan_surface(c, root, pid))
         base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
     except ValueError as e:
         why = str(e).rstrip(".")
@@ -408,6 +421,10 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
         bands_note(pred, info),
         EXCLUDED,
     ]
+    if fc.joint:
+        on = fc.surface
+        notes.insert(2, f"Run on {on}, as the plan's grade adjustment is: the fit's {on} grade curve, and the trend "
+                        f"of its {on} runs' baselines.")  # fmt: skip
     return NumpyJSONResponse({
         "ok": True,
         "label": "Heart rate (bpm)",

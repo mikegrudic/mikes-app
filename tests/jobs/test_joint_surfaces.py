@@ -324,6 +324,34 @@ def test_predict_on_a_surface(joint, client):
     assert up["road"] > up["trail"] + 3  # the trail curve is flatter uphill
 
 
+def test_the_plans_heart_rate_strip_runs_on_the_surface_of_its_grade_adjustment(joint, client):
+    """Under a joint fit the Pacing Plan's strip is Predict's forecast on the plan's surface: trail for a trail grade
+    adjustment, road for any other."""
+    from mikes_app.store import routes as route_store
+
+    root, _, _, fid = joint
+    F.set_current(root, "me", "run", fid)
+    pub = {g: client.post(f"/api/p/me/fits/{fid}/publish", json={"name": f"{g} strip", "surface": g, "curve": g})
+           .json()["curve"]["id"] for g in ("road", "trail")}  # fmt: skip
+    gpx = (TESTS / "data" / "Escarpment_Race.gpx").read_bytes()
+    rid = route_store.add_route(root, "me", gpx)["id"]
+    strips = {}
+    for cid, surface in ((pub["trail"], "trail"), (pub["road"], "road"), ("strava", "road")):
+        body = {"curve": cid, "target": {"field": "gap", "text": "14:00"}}
+        s = client.post(f"/api/p/me/routes/{rid}/plan/hr", json=body).json()
+        assert s["ok"] and any(n.startswith(f"Run on {surface}") for n in s["notes"]), (cid, s["notes"])
+        assert client.put(f"/api/p/me/routes/{rid}/plan/settings", json=body).status_code == 200
+        p = client.post("/api/p/me/predict", json={"source": {"kind": "route", "rid": rid, "surface": surface}})
+        assert s["median"] == p.json()["chart"]["median"], cid  # the same forecast exactly
+        strips[cid] = s
+    # the trail strip is not the road forecast of the same plan
+    body = {"curve": pub["trail"], "target": {"field": "gap", "text": "14:00"}}
+    client.put(f"/api/p/me/routes/{rid}/plan/settings", json=body)
+    road = client.post("/api/p/me/predict", json={"source": {"kind": "route", "rid": rid, "surface": "road"}}).json()
+    assert road["chart"]["median"] != strips[pub["trail"]]["median"]
+    curve_store.set_current(root, "me", road="strava", trail="strava")
+
+
 def test_rolling_joint_fit_shows_the_trail_offset(joint, client):
     root = joint[0]
     params = {**FAST, "n_boot": 0, **SEPARATE, "window": {"kind": "boxcar", "days": 14, "until": UNTIL},

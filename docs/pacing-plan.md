@@ -147,7 +147,9 @@ Pace, Elapsed, Vert. speed, GAP
 
 Heart rate
 : The [Predict](predict.md) tab's forecast for this plan, with its defaults: the current run fit and the trend
-  baseline for today. Off until ticked, and computed only while shown.
+  baseline for today. Under a fit with separate road and trail grade curves it runs on trail when the plan's grade
+  adjustment is a trail one (made for trail, a fit's trail curve, or the current trail adjustment only), or, as
+  searched, when most of the route is trail; else on road. Off until ticked, and computed only while shown.
 
 Actual (GPX times)
 : For a route recorded with times: draws the recording over the plan in the Pace, Elapsed, Vert. speed and GAP
