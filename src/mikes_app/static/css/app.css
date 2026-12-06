@@ -62,16 +62,21 @@ a.button:active { box-shadow: var(--sunken); }
 .tabs > .tab-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 6px; }
 .tab-panel { flex: 1; min-height: 0; min-width: 0; }
 .app > .status-bar { flex: none; margin-top: 3px; }
+/* While a job runs it takes two thirds of the bar; within it only the label gives way. The label's width: 0 keeps its
+   text out of the field's minimum width; its 1px padding stops the clip, on a fractional pixel, shaving the first glyph. */
 #status-msg { flex: 1 1 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.status-job { flex: none; display: flex; align-items: center; gap: 6px; padding: 1px 3px; min-width: 0; }
-.job-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.status-job { flex: 2 1 0; display: flex; align-items: center; gap: 6px; padding: 1px 3px; }
+.job-label {
+  flex: 1 1 0; width: 0; min-width: 0; padding-left: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .job-progress { width: 140px; height: 16px; padding: 2px; flex: none; }
 .job-progress > .progress-indicator-bar {
   background-image: linear-gradient(90deg, var(--navy) 8px, transparent 0 2px);
   background-size: 10px 100%;
 }
-.job-elapsed { font-variant-numeric: tabular-nums; min-width: 32px; text-align: right; }
-.job-stop { min-width: 0; min-height: 0; height: 18px; padding: 0 10px; }
+.job-elapsed { flex: none; font-variant-numeric: tabular-nums; min-width: 32px; text-align: right; white-space: nowrap; }
+.job-stop { flex: none; min-width: 0; min-height: 0; height: 18px; padding: 0 10px; }
 
 /* ---- menus ---- */
 .popup-menu {
@@ -250,7 +255,7 @@ body.phone menu[role=tablist] > li > a { padding: 7px 12px 8px; }
 body.phone table > tbody > tr > * { height: 32px; }
 body.phone .job-stop { height: 30px; min-height: 0; }
 body.phone .title-bar-controls button { min-height: 0; width: 24px; height: 22px; }
-body.phone .job-label { max-width: 90px; }
+body.phone .status-job { flex-grow: 3; }
 body.phone .job-progress { width: 70px; }
 body.phone .modal-layer { align-items: stretch; justify-content: stretch; }
 body.phone .modal-layer .dialog { width: 100% !important; max-width: none; max-height: none; height: 100%; }

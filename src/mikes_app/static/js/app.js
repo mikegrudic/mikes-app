@@ -282,7 +282,7 @@ function jobController(ctx, field) {
     field.hidden = !j;
     if (!j) return;
     const more = active.length > 1 ? ` (+${active.length - 1} queued)` : '';
-    label.textContent = `${j.kind}: ${j.progress?.message || j.status}${more}`;
+    label.textContent = label.title = `${j.kind}: ${j.progress?.message || j.status}${more}`;
     const f = j.progress?.fraction;
     bar.style.width = f == null ? '0%' : `${Math.round(Math.max(0, Math.min(1, f)) * 100)}%`;
     const t0 = Date.parse(j.started || j.created);
