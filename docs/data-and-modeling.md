@@ -117,6 +117,14 @@ rules**. **Clear ticks** clears them.
 : The cadence term: **linear**, **quadratic**, **cubic** or **none**. **Threshold p_d** fits the slow stage's
   threshold, which is otherwise 0.
 
+**τ depends on HR**
+: The fast time constant becomes a function of heart rate, $\tau\,\exp[\beta_\tau\,(\mathrm{HR} - 145)/10]$,
+  for rising and falling heart rate alike, so $\tau$ is its value at 145 bpm. For rides it replaces
+  $\tau_{\downarrow}$, the time constant of falling heart rate. Ticked by default: it predicted held-out sessions
+  better, or as well, on every set of runs and rides it was checked on (see
+  [A time constant that depends on heart rate](models.md#a-time-constant-that-depends-on-heart-rate)). Unticked:
+  one $\tau$ (rides: and $\tau_{\downarrow}$), as fits made before the option.
+
 **Window**
 : Which sessions count, and how much. **Boxcar**: every session in the last N days counts fully (91 days for
   runs, 120 for rides when empty). **Exponential**: a session's weight falls off with its age as

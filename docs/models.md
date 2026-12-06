@@ -20,6 +20,35 @@ $\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$. On 18 rides it came out at 84 ± 6 s 
 the held-out error fell from 2.88 to 2.74 bpm. Runs keep one $\tau$: most of their falls are stops. Ride fits made
 before $\tau_{\downarrow}$ (ride_power v1) no longer open; refit them, starting from the old fit if you like.
 
+### A time constant that depends on heart rate
+
+With **τ depends on HR**, ticked by default for new fits, the fast time constant is a function of heart rate, the
+same for rising and falling heart rate:
+
+$$
+\tau(\mathrm{HR}) = \tau\,\exp[\beta_\tau\,(\mathrm{HR} - 145\ \mathrm{bpm})\,/\,10\ \mathrm{bpm}]
+$$
+
+$\tau$ is then the time constant at 145 bpm, and $\beta_\tau$ its change per 10 bpm on a log scale: at
+$\beta_\tau = 0.2$, $\tau$ is 1.8 times as long at 150 bpm as at 120. HR is the modeled heart rate at the start of
+each recorded step. On rides, $\tau(\mathrm{HR})$ replaces $\tau_{\downarrow}$; with it, a separate
+$\tau_{\downarrow}$ came within 25 % of $\tau$ and gained nothing on the author's rides as a whole.
+
+Held out (three-fold cross-validation by session) on four sets of the author's, the whole history and the default
+window of rides and of road runs, it lowered the error by 0.09 to 0.23 bpm RMS against the model with
+$\tau_{\downarrow}$ and by 0.12 to 0.31 against one $\tau$. $\beta_\tau$ came out 0.20 to 0.24 on rides and
+0.12 to 0.16 on road runs. Because the dependence is on absolute heart rate, it was checked on more runs before
+it became the default: on the author's trail runs it lowered the error by 0.08 and 0.12 bpm (whole history, 91
+days), on two other runners' road runs (mostly wrist heart rate) by 0.04 to 0.18, and on their trail runs it made no difference
+beyond noise (−0.02 and +0.005 bpm). $\beta_\tau$ was 0.12 to 0.25 everywhere but one of those trail sets (0.04).
+
+With it, $k$ comes out higher (by 9 to 26 % on rides and road runs) and the typical baseline lower (by 4 to 11 bpm
+on rides and road runs, under 2 on trail runs), so compare baselines, $k$ and their trends only between fits made
+the same way. A fit takes two to three times as long.
+
+Untick it to compare with fits made without it, or when the held-out error says it does not help your data. Fits
+made before the option open as they were, and a refit of one (after an import) keeps one $\tau$.
+
 For runs, the effort is speed times a grade factor with a quadratic on each side of flat, floored at 0.1:
 
 $$
@@ -111,8 +140,9 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $h$ | baseline, one per session (or per hour) | bpm | bpm |
 | $P$ | effort | m/s | 100 W |
 | $k$ | heart rate per unit of effort | bpm per m/s | bpm per 100 W |
-| $\tau$ | fast time constant (rides: while heart rate rises) | s | s |
-| $\tau_{\downarrow}$ | fast time constant while heart rate falls | | s |
+| $\tau$ | fast time constant (rides: while heart rate rises); with τ depends on HR, its value at 145 bpm | s | s |
+| $\tau_{\downarrow}$ | fast time constant while heart rate falls (not with τ depends on HR) | | s |
+| $\beta_\tau$ | change of $\tau$ with heart rate (τ depends on HR) | per 10 bpm | per 10 bpm |
 | $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
@@ -131,7 +161,8 @@ The Parameters view shows the run threshold $p_{\mathrm{d}}$ as a pace too, and 
 ## Parameters
 
 $k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$,
-$c_{\mathrm{cad2}}$ and $\tau_{\downarrow}$ (rides), are shared by every session in the fit's window. The
+$c_{\mathrm{cad2}}$ and $\tau_{\downarrow}$ (rides), are shared by every session in the fit's window, as is
+$\beta_\tau$ with **τ depends on HR** (in place of $\tau_{\downarrow}$ on rides). The
 baselines $h$ are fitted per session, or per hour of each session with **Hourly baselines**. The typical
 baseline, quoted in the tables, is their weighted median.
 

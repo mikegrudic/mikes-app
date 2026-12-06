@@ -19,7 +19,7 @@ const SEND_TIP = 'Add this activity to the route list on Routes and Planning: it
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, tau_hr: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -244,6 +244,12 @@ export async function mount(el, ctx) {
   scaleBox.title = 'Also fit s_t, the effort of flat trail running relative to road: trail effort is s_t × speed × the trail grade factor.';
   const bothOpts = h('div', { class: 'm-row' }, separateBox, scaleBox);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
+  const TAU_HR_TIP = 'The fast time constant depends on heart rate, rising and falling alike: τ(HR) = τ · exp(β_τ (HR − 145) / 10), '
+    + 'with τ its value at 145 bpm. Off: one τ.';
+  const TAU_DN_TIP = ' For rides it replaces τ↓, the time constant of falling heart rate; off, τ↓ is fitted beside τ.';
+  const tauBox = check('tau_hr', 'τ depends on HR');
+  const tauNote = h('span', { class: 'muted' }, 'in place of τ↓');
+  const tauOpts = h('div', { class: 'm-row' }, tauBox, tauNote);
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
   const jobLine = h('div', { class: 'm-jobline' });
@@ -266,7 +272,7 @@ export async function mount(el, ctx) {
   const rollBtn = button('Rolling fit', () => startFit('rolling_fit'));
   const form = h('fieldset', { class: 'm-form' }, h('legend', {}, 'Fit'),
     h('div', { class: 'm-row' }, lab('Model'), modelSel),
-    runOpts, bothOpts, rideOpts,
+    runOpts, bothOpts, rideOpts, tauOpts,
     h('div', { class: 'm-row' }, lab('Window'), windowSel, daysIn, daysLabel),
     h('div', { class: 'm-row' }, lab('From'), fromIn, clearer('from', fromIn, 'no lower bound'),
       h('span', { class: 'muted', title: fromIn.title }, 'rolling: first window end')),
@@ -281,6 +287,9 @@ export async function mount(el, ctx) {
     strapBox.hidden = st.sport !== 'run';
     bothOpts.hidden = st.sport !== 'run' || st.surface !== 'both';
     scaleBox.hidden = !st.separate_curves;
+    tauNote.hidden = st.sport !== 'ride';
+    tauBox.title = TAU_HR_TIP + (st.sport === 'ride' ? TAU_DN_TIP : '');
+    tauNote.title = tauBox.title;
     const single = st.kind === 'single';
     daysIn.disabled = single;
     daysLabel.textContent = st.kind === 'exp' ? 'days (τ)' : 'days';
@@ -300,6 +309,7 @@ export async function mount(el, ctx) {
       robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
       cad_form: st.cad_form, threshold: st.threshold,
       separate_curves: st.separate_curves, trail_scale: st.separate_curves && st.trail_scale,
+      tau_hr: st.tau_hr,
       n_boot: num(st.n_boot) ?? 200,
     };
   }

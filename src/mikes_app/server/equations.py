@@ -16,7 +16,8 @@ from mikes_app.server import fmt
 # One colour per parameter name. Each reads as text on white (contrast 4.5:1 or more) and stands apart from black
 # text; the nine are spread as far as such colours go under protanopia and deuteranopia. Runs and rides never share
 # a view, so the rides' cadence terms and falling time constant take the grade terms' colours. The trail terms
-# are lighter or darker shades of the road ones'; s_t, which scales trail effort, a lighter one of k's.
+# are lighter or darker shades of the road ones'; s_t, which scales trail effort, a lighter one of k's; beta_tau,
+# which scales tau, a lighter one of tau's.
 PARAM_COLORS = {
     "h": "#907326",
     "k": "#0f64bf",
@@ -34,6 +35,7 @@ PARAM_COLORS = {
     "c_cad": "#a82b40",
     "c_cad2": "#0f7f7b",
     "tau_dn": "#433a77",
+    "beta_tau": "#a84a12",
 }
 SPARE = list(dict.fromkeys(PARAM_COLORS.values()))  # for other models' parameters, in this order
 
@@ -54,14 +56,16 @@ SYMBOLS = {
     "c_cad": r"c_{\mathrm{cad}}",
     "c_cad2": r"c_{\mathrm{cad2}}",
     "tau_dn": r"\tau_{\downarrow}",
+    "beta_tau": r"\beta_{\tau}",
 }
 UNITS = {
     "run_gap": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
-                "a": "", "b": "", "c": ""},
+                "a": "", "b": "", "c": "", "beta_tau": "per 10 bpm"},
     "run_gap_surfaces": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
-                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "s_t": "×"},
+                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "s_t": "×",
+                         "beta_tau": "per 10 bpm"},
     "ride_power": {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
-                   "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s"},
+                   "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s", "beta_tau": "per 10 bpm"},
 }  # fmt: skip
 WHERE = {
     "run_gap": "Model units: speed v in m/s, grade g as a fraction (5 % = 0.05), so P is in m/s and W (P × s) in m. "
@@ -73,8 +77,11 @@ WHERE = {
 }
 
 
-# Parameters listed next to their kin rather than in the model's stored order
-NEXT_TO = {"tau_dn": "tau"}
+TAU_HR_NOTE = ("τ is the fast time constant at 145 bpm, β_τ its change per 10 bpm on a log scale: τ(HR) = τ · "
+               "exp(β_τ (HR − 145) / 10), for rising and falling heart rate alike, with HR the modeled heart rate.")
+
+# Parameters listed next to their kin rather than in the model's stored order, in this order
+NEXT_TO = {"tau_dn": "tau", "beta_tau": "tau"}
 
 
 def display_order(names) -> list[int]:
@@ -86,7 +93,7 @@ def display_order(names) -> list[int]:
         if n in moved:
             continue
         out.append(j)
-        out += [names.index(m) for m in moved if NEXT_TO[m] == n]
+        out += [names.index(m) for m in NEXT_TO if m in moved and NEXT_TO[m] == n]
     return out
 
 
@@ -134,7 +141,10 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
     slow = held.get("d") != 0.0
     relax = r"(\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,"
     rate = relax + "@tau"
-    if opts.get("slow_fall"):  # rides: HR falls with its own time constant
+    if opts.get("tau_hr"):  # one time constant, a function of HR, both ways
+        rate = (relax + r"\tau(\mathrm{HR}),\quad \tau(\mathrm{HR}) = @tau\,"
+                r"\exp[@beta_tau\,(\mathrm{HR} - 145\ \mathrm{bpm})\,/\,10\ \mathrm{bpm}]")  # fmt: skip
+    elif opts.get("slow_fall"):  # rides: HR falls with its own time constant
         eq = r"\mathrm{HR}_{\mathrm{eq}}"
         rate = (rf"\begin{{cases}} {relax}@tau & \mathrm{{HR}} \le {eq} \\"
                 rf" {relax}@tau_dn & \mathrm{{HR}} > {eq} \end{{cases}}")  # fmt: skip
@@ -263,6 +273,9 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
             + (" C is 0 while coasting." if form else "")
             + (" Trail effort is also scaled by s_t." if fit.model_options.get("trail_scale") else ""),
         )
+        if fit.model_options.get("tau_hr"):
+            notes.insert(1, TAU_HR_NOTE + (" It replaces τ↓, a time constant of its own for falling heart rate."
+                                           if fit.model_name == "ride_power" else ""))  # fmt: skip
         why = {"d": "slow stage off" if slow_off else "", "p_d": "no threshold", "c_cad": "no cadence term",
                "c_cad2": f"not in the {form} cadence term" if form else "no cadence term"}  # fmt: skip
     held_str = [f"{symbol_text(n)} = {number(v)}" + (f" ({why[n]})" if why.get(n) else "") for n, v in held.items()
@@ -277,4 +290,4 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
 
 def symbol_text(name: str) -> str:
     """A parameter's symbol in plain text, for notes: ``τ_w``."""
-    return {"tau": "τ", "tau_w": "τ_w", "tau_dn": "τ↓"}.get(name, name)
+    return {"tau": "τ", "tau_w": "τ_w", "tau_dn": "τ↓", "beta_tau": "β_τ"}.get(name, name)

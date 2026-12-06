@@ -71,6 +71,7 @@ PARAM_LABELS = {
     "s_t": "Trail effort at flat (× road)",
     "c_cad": "Cadence cost (W per rpm)",
     "c_cad2": "Cadence cost, quadratic",
+    "beta_tau": "HR dependence of τ (per 10 bpm)",
 }
 TRAIL_SCALE_NOTE = (
     "s_t = 1: trail costs as much as road per unit of grade-adjusted speed. The additive difference "
@@ -78,6 +79,11 @@ TRAIL_SCALE_NOTE = (
 )
 Z = {68: 1.0, 95: 1.959964}
 ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn10")
+
+
+def param_labels(options: dict) -> dict:
+    """PARAM_LABELS for a fit with these model options: with tau_hr, tau is its value at 145 bpm."""
+    return {**PARAM_LABELS, "tau": "Fast time constant at 145 bpm (s)"} if options.get("tau_hr") else PARAM_LABELS
 
 
 def derived_labels(values: dict) -> dict:
@@ -340,11 +346,12 @@ def summary(pid: str, fid: str, request: Request):
     labels = model_labels(model)
     h_band = _band(ens, ens.h_typ, 68) if 68 in levels and ens.h_typ is not None else None  # of the typical baseline
     colors = param_colors(fit.names)
+    plabels = param_labels(fit.model_options)
     params = []
     for j in display_order(fit.names):
         name = fit.names[j]
         free = name in fit.free
-        label, unit = label_unit(name, labels, PARAM_LABELS)
+        label, unit = label_unit(name, labels, plabels)
         params.append({
             "name": name,
             "label": "" if label == name else label + (f" ({unit})" if unit else ""),
@@ -394,7 +401,8 @@ def summary(pid: str, fid: str, request: Request):
         surface += ", trail effort factor s_t" if fit.model_options.get("trail_scale") else ""
     info = [
         {"label": "Name", "value": meta["name"]},
-        {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"},
+        {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"
+         + (", τ depends on HR" if fit.model_options.get("tau_hr") else "")},
         {"label": "Sport", "value": "Runs" + (f" ({surface})" if surface else "")
          if meta["sport"] == "run" else "Rides"},
         {"label": "Window", "value": window_str(meta["window"], meta.get("kind", "fit"))},
@@ -434,7 +442,7 @@ def summary(pid: str, fid: str, request: Request):
         "response": response_curve(model, fit, units),
         "colors": colors,
         "equations": equations(fit, model, lo, hi, h_band, units, colors,
-                               lambda n: label_unit(n, labels, PARAM_LABELS)),
+                               lambda n: label_unit(n, labels, plabels)),
         "has_curve": any((d / F.curve_file(g)).is_file() for g in F.SURFACES),
         "has_rolling": (d / "rolling.json").is_file(),
         "current": _current(_root(request), pid).get(meta["sport"]) == fid,
@@ -569,7 +577,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         ]  # fmt: skip
         names = wins[0]["names"] if wins else []
         params = [
-            {**quantity(n, PARAM_LABELS, lambda u: 4), "color": colors.get(n),
+            {**quantity(n, param_labels(fit.model_options), lambda u: 4), "color": colors.get(n),
              **series(lambda w, j=j: w["theta"][j], lambda b, j=j: (b["theta_lo"][j], b["theta_hi"][j]))}
             for j, n in ((j, names[j]) for j in display_order(names))
         ]  # fmt: skip

@@ -6,8 +6,9 @@ trail | both, runs), separate_curves (both: the joint model, a grade curve per s
 trail_scale (with separate_curves: also the trail effort factor s_t), window {kind: single | boxcar | exp, days,
 until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible; default
 none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
-n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava, Garmin and flat
-curves too; runs), workers, start_from (a fit id to warm-start from, single start), name, strap_only (runs: only
+tau_hr (the fast time constant depends on HR; rides: in place of tau_dn), n_boot (0: a jackknife ensemble
+instead), cv, compare (cross-validate the fixed Strava, Garmin and flat curves too, with the fit's dynamics; runs),
+workers, start_from (a fit id to warm-start from, single start), name, strap_only (runs: only
 those with chest-strap HR; meta.json lists the runs it left out as ``strap_left_out``).
 
 Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
@@ -80,10 +81,10 @@ def cv_by_surface(sessions, preds, grp) -> dict | None:
     return out
 
 
-def fixed_curve_model(name):
+def fixed_curve_model(name, tau_hr=False):
     if name == "flat":
-        return RunGapModel(curve=lambda g: np.ones_like(g))
-    return RunGapModel(curve=GradeCurve.load(name))
+        return RunGapModel(curve=lambda g: np.ones_like(g), tau_hr=tau_hr)
+    return RunGapModel(curve=GradeCurve.load(name), tau_hr=tau_hr)
 
 
 @dataclass
@@ -163,7 +164,8 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Check
                 if ctx.should_stop():
                     break
                 emit(0.3 + 0.1 * k, f"cross-validating {label}")
-                e, pr = cross_validate(fixed_curve_model(name), sessions, w, fix=fix, **loss)
+                fixed = fixed_curve_model(name, getattr(model, "tau_hr", False))
+                e, pr = cross_validate(fixed, sessions, w, fix=fix, **loss)
                 comparison.append({"curve": name, "label": label, **cv_summary(e), **by(pr)})
             ctx.emit({"type": "stage", "stage": "compare", "comparison": comparison})
     if want_cv and cv is None:

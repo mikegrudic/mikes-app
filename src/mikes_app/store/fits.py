@@ -211,15 +211,18 @@ def list_models(root: Path) -> list[dict]:
 
 def build_model(root: Path, params: dict) -> HRModel:
     """The model a (normalized) fit request names: for runs, one grade curve, or with separate_curves the joint
-    road + trail model (with trail_scale, its trail effort factor s_t)."""
+    road + trail model (with trail_scale, its trail effort factor s_t); with tau_hr, the fast time constant a
+    function of HR (on rides in place of tau_dn)."""
     sport = params["sport"]
+    tau_hr = params["tau_hr"]
     if params["model"] == "builtin":
         if sport == "run":
             if params["separate_curves"]:
-                return RunGapSurfacesModel(trail_scale=params["trail_scale"])
-            return RunGapModel()
+                return RunGapSurfacesModel(trail_scale=params["trail_scale"], tau_hr=tau_hr)
+            return RunGapModel(tau_hr=tau_hr)
         cad = params["cad_form"]
-        return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"])
+        return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"],
+                              tau_hr=tau_hr)  # fmt: skip
     name = params["model"]
     if not _MODEL_FILE.fullmatch(name) or not (models_dir(root) / name).is_file():
         raise ValueError(f"no model file {name!r} in {models_dir(root)}")
@@ -235,7 +238,7 @@ def build_model(root: Path, params: dict) -> HRModel:
 def model_for(fit: Fit) -> HRModel:
     """Rebuilds the model a fit was made with; ValueError when that model is gone or its version changed."""
     if fit.model_name == "run_gap":
-        m = RunGapModel()
+        m = RunGapModel(**fit.model_options)
     elif fit.model_name == JOINT:
         m = RunGapSurfacesModel(**fit.model_options)
     elif fit.model_name == "ride_power":
@@ -332,11 +335,12 @@ def normalize_for(root: Path, pid: str, params: dict) -> dict:
 
 def normalize(params: dict, settings: dict | None = None, strap_only_default: bool = False) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
-    {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, n_boot, cv, compare, workers, start_from,
-    name, grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults),
-    strap_only (the request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids,
-    else false), and for runs of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only
-    with separate_curves), else false."""
+    {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, tau_hr (built-in models; false when the
+    request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name, grade_half_m and
+    speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the request's,
+    else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and for runs
+    of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only with separate_curves), else
+    false."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -375,9 +379,10 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     if strap_only is not True and strap_only is not False:
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     separate = sport == "run" and surface == "both" and bool(p.get("separate_curves", False))
+    model = p.get("model") or "builtin"
     return {
         "sport": sport,
-        "model": p.get("model") or "builtin",
+        "model": model,
         "ids": [A.check_aid(str(i)) for i in ids] if ids else None,
         "surface": surface if sport == "run" else None,
         "window": {"kind": kind, "days": float(days), "until": until, "from": start},
@@ -388,6 +393,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
         "separate_curves": separate,
         "trail_scale": separate and bool(p.get("trail_scale", False)),
+        "tau_hr": model == "builtin" and bool(p.get("tau_hr", False)),
         "n_boot": n_boot,
         "cv": bool(p.get("cv", True)),
         "compare": bool(p.get("compare", True)),
