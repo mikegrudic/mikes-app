@@ -61,6 +61,9 @@ so heart rate creeps up through a long effort and lingers after it. Each session
 \end{aligned}
 ```
 
+On rides, heart rate falls with a time constant of its own: $\tau_{\downarrow}$ replaces $\tau$ while
+$\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$.
+
 For runs, the effort is speed times a grade factor fitted to your own data:
 
 ```math
@@ -80,6 +83,7 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | $P$ | effort | m/s | 100 W |
 | $k$ | heart rate per unit of effort | bpm per m/s | bpm per 100 W |
 | $\tau$, $\tau_{\mathrm{w}}$ | fast and slow time constants | s | s |
+| $\tau_{\downarrow}$ | fast time constant while heart rate falls | | s |
 | $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
@@ -88,9 +92,9 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | power, cad | recorded power and cadence | | W, rpm |
 | $c_{\mathrm{cad}}$ | cadence cost | | W per rpm |
 
-**Fitted**: $k$, $\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms are shared by
-the sessions in the window; $h$ is fitted per session. For rides $p_{\mathrm{d}}$ is 0 unless you fit it. The
-held-out error comes from cross-validation.
+**Fitted**: $k$, $\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms (and
+$\tau_{\downarrow}$ for rides) are shared by the sessions in the window; $h$ is fitted per session. For rides
+$p_{\mathrm{d}}$ is 0 unless you fit it. The held-out error comes from cross-validation.
 
 **Uncertainty**: a bootstrap over sessions gives each parameter's interval; rolling windows use a
 delete-one-session jackknife instead.

@@ -15,6 +15,11 @@ $$
 \end{aligned}
 $$
 
+On rides, heart rate falls with a time constant of its own: $\tau_{\downarrow}$ replaces $\tau$ while
+$\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$. On 18 rides it came out at 84 ± 6 s against 58 ± 6 s for $\tau$, and
+the held-out error fell from 2.88 to 2.74 bpm. Runs keep one $\tau$: most of their falls are stops. Ride fits made
+before $\tau_{\downarrow}$ (ride_power v1) no longer open; refit them, starting from the old fit if you like.
+
 For runs, the effort is speed times a grade factor with a quadratic on each side of flat, floored at 0.1:
 
 $$
@@ -49,7 +54,8 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $h$ | baseline, one per session (or per hour) | bpm | bpm |
 | $P$ | effort | m/s | 100 W |
 | $k$ | heart rate per unit of effort | bpm per m/s | bpm per 100 W |
-| $\tau$ | fast time constant | s | s |
+| $\tau$ | fast time constant (rides: while heart rate rises) | s | s |
+| $\tau_{\downarrow}$ | fast time constant while heart rate falls | | s |
 | $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
@@ -65,10 +71,10 @@ The Parameters view shows the run threshold $p_{\mathrm{d}}$ as a pace too, and 
 
 ## Parameters
 
-$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$ and
-$c_{\mathrm{cad2}}$ (rides), are shared by every session in the fit's window. The baselines $h$ are fitted per
-session, or per hour of each session with **Hourly baselines**. The typical baseline, quoted in the tables, is
-their weighted median.
+$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$,
+$c_{\mathrm{cad2}}$ and $\tau_{\downarrow}$ (rides), are shared by every session in the fit's window. The
+baselines $h$ are fitted per session, or per hour of each session with **Hourly baselines**. The typical
+baseline, quoted in the tables, is their weighted median.
 
 Some parameters are held rather than fitted:
 
