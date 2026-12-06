@@ -412,7 +412,7 @@ HR_MAX_BPM = 250.0  # above the highest heart rates measured in people (about 22
 MAX_RUN_SPEED = 12.5  # m/s: faster than the fastest human sprint (about 12.4 m/s): a GPS or distance jump
 MAX_GRADE_PCT = 100.0  # steeper than 45 degrees is climbing, not running: altitude changing with no distance
 # Vertical speed v * grade, m/s: the vertical-kilometre record climbs at about 0.6 m/s; faster means an altitude jump.
-MAX_CLIMB, MAX_DESCENT = 1.0, 2.0
+MAX_CLIMB, MAX_DESCENT = 1.0, 1.5
 AUTO_MARGIN_S = 5.0  # neighbours go too: speed is a +-2 s difference, so a glitch spreads into the next records
 
 

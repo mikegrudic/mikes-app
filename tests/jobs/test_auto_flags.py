@@ -52,7 +52,7 @@ def test_each_rule_fires_on_its_sample_and_margin():
     # at the bounds nothing fires: a sprint, a wall of a hill, a low or high but human heart rate
     hr[:], v[:], g[:] = 140.0, 3.0, 0.0
     hr[10], hr[20], v[30], g[40], g[50] = A.HR_MIN_BPM, A.HR_MAX_BPM, A.MAX_RUN_SPEED, A.MAX_GRADE_PCT, -99.0
-    v[40], v[50] = 0.9, 2.0  # vertically 0.9 m/s up and 1.98 m/s down
+    v[40], v[50] = 0.9, A.MAX_DESCENT  # vertically 0.9 m/s up and 0.99 MAX_DESCENT down
     g[60], v[60] = 25.0, 4.0  # climbing at MAX_CLIMB
     assert A.detect(make_session(t, hr, {"v": v, "g": g})) == []
     # a 20 s hill sprint: fast, steep, the heart rate lagging low

@@ -710,10 +710,9 @@ def test_an_altitude_spike_sets_no_minute_record_and_leaves_the_capability_estim
     assert np.array_equal(cap2.v, cap.v)
 
 
-SHORT_SPIKE = pytest.mark.xfail(strict=True, reason="its descending side, -1.7 m/s vertically, is under MAX_DESCENT")
 
 
-@pytest.mark.parametrize("height", [pytest.param(15.0, marks=SHORT_SPIKE), 22.0])
+@pytest.mark.parametrize("height", [15.0, 22.0])
 def test_an_altitude_spike_sets_no_five_second_record(root, height):
     _, fid = model_ui.seed(root)
     before, _ = records(root, fid)

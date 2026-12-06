@@ -104,7 +104,7 @@ marked **flags differ** until you refit.
 
 Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
 outside 30 to 250 bpm, and on a run a speed over 12.5 m/s, a grade steeper than 100 %, or a vertical speed (speed
-times grade) over 1 m/s climbing or 2 m/s descending, which an altitude jump gives and no runner does (the vertical
+times grade) over 1 m/s climbing or 1.5 m/s descending, which an altitude jump gives and no runner does (the vertical
 kilometre record climbs at about 0.6 m/s). They are hatched in maroon and listed as automatic, with the value that
 gave them away; they cannot be removed.
 
