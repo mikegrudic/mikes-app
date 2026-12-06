@@ -3,7 +3,7 @@ roads and for trails (``curves/current.json``).
 
 A stored curve is a ``GradeCurve`` file whose meta carries name, kind ("imported" | "fitted"), surface and
 created; its first two columns are what vertmaxxer reads. A fitted curve published before curves stored their fit's
-quadratic (meta ``form``) takes it from the fit while that exists.
+formula (meta ``form``) takes it from the fit while that exists.
 """
 
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mikes_app.core.curves import BUILTINS, GradeCurve, for_search, quad_form
+from mikes_app.core.curves import BUILTINS, GradeCurve, for_search, form_values
 from mikes_app.store.fs import NotFound, check_id, new_id, now_iso, profile_dir, read_json, write_json
 
 BUILTIN = BUILTINS
@@ -80,7 +80,7 @@ def load_curve(root: Path, pid: str, cid: str) -> GradeCurve:
 
 
 def _form_from_fit(root: Path, pid: str, curve: GradeCurve) -> dict | None:
-    """The quadratic of the fit a curve was published from, when the fit still exists and gives the curve's table."""
+    """The formula of the fit a curve was published from, when the fit still exists and gives the curve's table."""
     from mikes_app.store import fits as F
 
     try:
@@ -90,7 +90,7 @@ def _form_from_fit(root: Path, pid: str, curve: GradeCurve) -> dict | None:
     form = F.curve_form(fit, curve.meta.get("fit_curve", "road"))
     if form is None:
         return None
-    own = quad_form([form["a"], form["b"], form["c"]], curve.grade, form["floor"])
+    own = form_values([form["a"], form["b"], form["c"]], curve.grade, form["floor"], form["type"])
     return form if np.allclose(own, curve.f, rtol=1e-9, atol=0) else None
 
 

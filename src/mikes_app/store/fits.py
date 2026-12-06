@@ -37,6 +37,7 @@ import numpy as np
 from hrmodel.fit import EXP_CUT, Fit, baselines, kernel_weights, scored
 from hrmodel.models import (
     CAD_FORMS,
+    GRADE_FORMS,
     HRModel,
     RidePowerModel,
     RunGapModel,
@@ -212,15 +213,16 @@ def list_models(root: Path) -> list[dict]:
 
 def build_model(root: Path, params: dict) -> HRModel:
     """The model a (normalized) fit request names: for runs, one grade curve, or with separate_curves the joint
-    road + trail model (with trail_scale, its trail effort factor s_t); with tau_hr, the fast time constant a
-    function of HR (on rides in place of tau_dn)."""
+    road + trail model (with trail_scale, its trail effort factor s_t), its grade curves of grade_form; with
+    tau_hr, the fast time constant a function of HR (on rides in place of tau_dn)."""
     sport = params["sport"]
     tau_hr = params["tau_hr"]
     if params["model"] == "builtin":
         if sport == "run":
+            form = params.get("grade_form") or "quad"
             if params["separate_curves"]:
-                return RunGapSurfacesModel(trail_scale=params["trail_scale"], tau_hr=tau_hr)
-            return RunGapModel(tau_hr=tau_hr)
+                return RunGapSurfacesModel(trail_scale=params["trail_scale"], tau_hr=tau_hr, grade_form=form)
+            return RunGapModel(tau_hr=tau_hr, grade_form=form)
         cad = params["cad_form"]
         return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"],
                               tau_hr=tau_hr)  # fmt: skip
@@ -276,18 +278,24 @@ def grade_factor(model, theta, grade_pct, surface: str = "road"):
     return model.grade_factor(theta, grade_pct, surface) if is_joint(model) else model.grade_factor(theta, grade_pct)
 
 
-QUAD_PARAMS = {"run_gap": {"road": ("a", "b", "c")}, JOINT: {"road": ("a", "b", "c"), "trail": ("a_t", "b_t", "c_t")}}
+CURVE_PARAMS = {"run_gap": {"road": ("a", "b", "c")}, JOINT: {"road": ("a", "b", "c"), "trail": ("a_t", "b_t", "c_t")}}
+
+
+def grade_form(fit: Fit) -> str:
+    """The form of a built-in run fit's grade curves; "quad" for fits made before the option."""
+    return fit.model_options.get("grade_form", "quad")
 
 
 def curve_form(fit: Fit, surface: str = "road") -> dict | None:
-    """A fit's grade curve on a surface as its quadratic (``core.curves.quad_form``): a, b, c at the fit and under
-    each draw; None for a model whose curve is not that quadratic."""
-    names = QUAD_PARAMS.get(fit.model_name, {}).get(surface)
+    """A fit's grade curve on a surface as its formula (``core.curves.form_values``): its type (hrmodel's grade
+    form) and a, b, c at the fit and under each draw; None for a model whose curve is not one of those."""
+    names = CURVE_PARAMS.get(fit.model_name, {}).get(surface)
     if names is None:
         return None
     i = [list(fit.names).index(n) for n in names]
     a, b, c = (float(x) for x in np.asarray(fit.theta)[i])
-    out = {"model": fit.model_name, "params": list(names), "a": a, "b": b, "c": c, "floor": FLOOR}
+    out = {"type": grade_form(fit), "model": fit.model_name, "params": list(names), "a": a, "b": b, "c": c,
+           "floor": FLOOR}  # fmt: skip
     if fit.ensemble is not None and len(fit.ensemble.draws):
         out["draws"] = np.asarray(fit.ensemble.draws)[:, i].tolist()
     return out
@@ -354,6 +362,7 @@ def normalize_for(root: Path, pid: str, params: dict) -> dict:
 def normalize(params: dict, settings: dict | None = None, strap_only_default: bool = False) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
     {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, tau_hr (built-in models; false when the
+    request leaves it out, as before the option), grade_form (built-in run models, else None; "quad" when the
     request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name, grade_half_m and
     speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the request's,
     else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and for runs
@@ -398,6 +407,9 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     separate = sport == "run" and surface == "both" and bool(p.get("separate_curves", False))
     model = p.get("model") or "builtin"
+    form = (p.get("grade_form") or "quad") if sport == "run" and model == "builtin" else None
+    if form is not None and form not in GRADE_FORMS:
+        raise ValueError(f"grade_form must be one of {', '.join(GRADE_FORMS)}, not {form!r}")
     return {
         "sport": sport,
         "model": model,
@@ -412,6 +424,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "separate_curves": separate,
         "trail_scale": separate and bool(p.get("trail_scale", False)),
         "tau_hr": model == "builtin" and bool(p.get("tau_hr", False)),
+        "grade_form": form,
         "n_boot": n_boot,
         "cv": bool(p.get("cv", True)),
         "compare": bool(p.get("compare", True)),

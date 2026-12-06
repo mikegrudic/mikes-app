@@ -77,6 +77,14 @@ WHERE = {
 }
 
 
+STEEP_LABEL = "Linear on steep grades"  # the Fit form's name for hrmodel's grade form "quad_linear"
+STEEP_Q = r"\begin{cases} g^2 & |g| < 0.25 \\ 0.5\,|g| - 0.0625 & |g| \ge 0.25 \end{cases}"  # in place of g^2
+STEEP_NOTE = (
+    "Linear on steep grades: the grade factor is the quadratic up to ±25 % and its tangent line beyond, "
+    "so past ±25 % it rises by a + 0.5 b per unit of grade uphill and by 0.5 c − a per unit of descent, "
+    "not ever faster. b and c are its curvature on the flat, as without the option."
+)
+
 TAU_HR_NOTE = ("τ is the fast time constant at 145 bpm, β_τ its change per 10 bpm on a log scale: τ(HR) = τ · "
                "exp(β_τ (HR − 145) / 10), for rising and falling heart rate alike, with HR the modeled heart rate.")
 
@@ -156,10 +164,12 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
         over = "P" if held.get("p_d") == 0.0 else "P - @p_d"
         lines.append(rf"\mathrm{{d}}W/\mathrm{{d}}t &= \max(0,\ {over}) - W/@tau_w")
     if name in ("run_gap", "run_gap_surfaces"):
+        steep = opts.get("grade_form", "quad") != "quad"
+        q = r"\,q(g)" if steep else r"\,g^2"
 
         def curve(f, a, b, c):
-            return (rf"{f}(g) &= \begin{{cases}} \max(0.1,\ 1 + {a}\,g + {b}\,g^2) & g \ge 0 \\"
-                    rf" \max(0.1,\ 1 + {a}\,g + {c}\,g^2) & g < 0 \end{{cases}}")  # fmt: skip
+            return (rf"{f}(g) &= \begin{{cases}} \max(0.1,\ 1 + {a}\,g + {b}{q}) & g \ge 0 \\"
+                    rf" \max(0.1,\ 1 + {a}\,g + {c}{q}) & g < 0 \end{{cases}}")  # fmt: skip
 
         if name == "run_gap":
             lines += [r"P &= v\,f(g)", curve("f", "@a", "@b", "@c")]
@@ -171,6 +181,8 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
                 curve("f", "@a", "@b", "@c"),
                 curve(ft, "@a_t", "@b_t", "@c_t"),
             ]
+        if steep:
+            lines.append(r"q(g) &= " + STEEP_Q)
         return r"\begin{aligned}" + r" \\ ".join(lines) + r"\end{aligned}"
     ref = f"{CAD_REF:g}"
     form = opts.get("cad_form")
@@ -273,6 +285,8 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
             + (" C is 0 while coasting." if form else "")
             + (" Trail effort is also scaled by s_t." if fit.model_options.get("trail_scale") else ""),
         )
+        if fit.model_options.get("grade_form", "quad") != "quad":
+            notes.insert(1, STEEP_NOTE)
         if fit.model_options.get("tau_hr"):
             notes.insert(1, TAU_HR_NOTE + (" It replaces τ↓, a time constant of its own for falling heart rate."
                                            if fit.model_name == "ride_power" else ""))  # fmt: skip

@@ -14,7 +14,7 @@ from mikes_app.core import intervals as I
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
-from mikes_app.server.equations import display_order, equations, param_colors
+from mikes_app.server.equations import STEEP_LABEL, display_order, equations, param_colors
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import pace_axis, pace_from_speed
 from mikes_app.server.routes_activities import (
@@ -402,7 +402,8 @@ def summary(pid: str, fid: str, request: Request):
     info = [
         {"label": "Name", "value": meta["name"]},
         {"label": "Model", "value": f"{fit.model_name} v{fit.model_version}"
-         + (", τ depends on HR" if fit.model_options.get("tau_hr") else "")},
+         + (", τ depends on HR" if fit.model_options.get("tau_hr") else "")
+         + (f", {STEEP_LABEL.lower()}" if F.grade_form(fit) != "quad" else "")},
         {"label": "Sport", "value": "Runs" + (f" ({surface})" if surface else "")
          if meta["sport"] == "run" else "Rides"},
         {"label": "Window", "value": window_str(meta["window"], meta.get("kind", "fit"))},
@@ -656,7 +657,7 @@ def curve_table(d, fit, surface: str) -> dict | None:
 @router.get("/api/p/{pid}/fits/{fid}/curve")
 def curve(pid: str, fid: str, request: Request):
     """The fitted grade curve with 68 / 95 % bands over the ensemble, the minutes of data per grade, the
-    built-in curves for comparison, and where it has been published. A joint fit's road and trail curves are
+    built-in curves for comparison, where it has been published, and its form when not the quadratic (form_str). A joint fit's road and trail curves are
     both in ``curves``, each over its own runs' grades, the first of them also at the top level as any fit's."""
     root = _root(request)
     d, fit, meta = _load(request, pid, fid)
@@ -676,6 +677,7 @@ def curve(pid: str, fid: str, request: Request):
     out["x_format"], out["y_format"] = fmt.hint("num", "%", 0), fmt.hint("num", "× flat", 3)
     out["minutes_format"] = fmt.hint("num", "min", 1)
     out["support_str"] = support_of(out["grade"])
+    out["form_str"] = "Linear past ±25 %." if F.grade_form(fit) != "quad" else ""
     out["estimator_str"] = f"{meta.get('estimator')}, {meta.get('n_draws')} draws. {APPROX}"
     out["published"] = meta.get("published", [])
     out["current"] = curve_store.get_current(root, pid)

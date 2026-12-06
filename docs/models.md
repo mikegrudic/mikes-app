@@ -61,6 +61,37 @@ $$
 The same $f$ grade-adjusts everywhere, past the grades the data cover too: in the published grade adjustment, the
 Pacing Plan, Best efforts and session GAP.
 
+### Linear on steep grades
+
+With **Linear on steep grades**, ticked by default for new run fits, the grade factor is the same quadratic up to
+±25 % and its tangent line beyond:
+
+$$
+\begin{aligned}
+f(g) &= \begin{cases} \max(0.1,\ 1 + a\,g + b\,q(g)) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,q(g)) & g < 0 \end{cases} \\
+q(g) &= \begin{cases} g^2 & |g| < 0.25 \\ 0.5\,|g| - 0.0625 & |g| \ge 0.25 \end{cases}
+\end{aligned}
+$$
+
+Up to ±25 % nothing changes, so road runs, which are seldom that steep, fit as before, and $a$, $b$, $c$ mean what
+they did: the slope and the curvature on the flat. Past ±25 % the factor rises at a constant rate,
+$a + 0.5\,b$ per unit of grade uphill and $0.5\,c - a$ per unit of descent, where the quadratic rises ever
+faster. That overshoot showed: on the author's trail runs the quadratic over-predicted heart rate by 3 to 6 bpm on
+descents steeper than −35 % (grade averaged over a minute), and extrapolated to steeper grades still, it runs away.
+Minetti et al. (2002) found the cost of running on a treadmill rising about linearly past ±20 %, by 11.8 per unit
+of grade uphill and 2.6 downhill relative to flat running; fitted to the author's trail runs, the straight parts
+came out at 11 to 12.5 uphill and about 4 downhill.
+
+Held out (three-fold cross-validation by session) on five sets of the author's runs, it lowered the error on the
+three trail sets by 0.02 to 0.04 bpm RMS (clearly on the largest, within noise on the other two) and by 0.07 to
+0.24 bpm on the stretches steeper than ±25 %, and changed the two road sets by +0.001 and +0.005 bpm, within noise.
+Smooth curves with the same steep slopes (log-cosh, hyperbolic, and a hyperbolic with a sharper knee) did as well
+or slightly better on trail, but leave the quadratic before ±25 % and cost road runs 0.003 to 0.008 bpm more, at
+the edge of noise or beyond it.
+
+Untick it to compare with fits made without it. Fits made before the option open as they were, and a refit of one
+(after an import) keeps the quadratic. The option applies to both curves of a fit with separate grade curves.
+
 ### Road and trail together
 
 A **Road + trail** fit takes road and trail runs together, by default with the model above: one grade curve for
@@ -152,7 +183,8 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $\tau_{\mathrm{w}}$ | slow time constant | s | s |
 | $v$ | speed | m/s | |
 | $g$ | grade, as a fraction (5 % = 0.05) | | |
-| $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature | none | |
+| $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature, on the flat | none | |
+| $q(g)$ | $g^2$ up to ±25 %, its tangent line beyond (Linear on steep grades) | | |
 | $a_{\mathrm{t}}$, $b_{\mathrm{t}}$, $c_{\mathrm{t}}$ | the same, for trail runs (Separate grade curves) | none | |
 | $s_{\mathrm{t}}$ | trail effort at flat, relative to road (Trail effort factor s_t) | × road | |
 | power | recorded power | | W |

@@ -70,12 +70,18 @@ two. Without it
 $\tau$ is a constant, and on rides heart rate then falls with a time constant of its own, $\tau_{\downarrow}$, while
 $\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$.
 
-For runs, the effort is speed times a grade factor fitted to your own data:
+For runs, the effort is speed times a grade factor fitted to your own data, quadratic up to ±25 % grade and
+straight beyond:
 
 ```math
 P = v\,f(g), \qquad
-f(g) = \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,g^2) & g < 0 \end{cases}
+f(g) = \begin{cases} \max(0.1,\ 1 + a\,g + b\,q(g)) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,q(g)) & g < 0 \end{cases},
+\qquad q(g) = \begin{cases} g^2 & |g| < 0.25 \\ 0.5\,|g| - 0.0625 & |g| \ge 0.25 \end{cases}
 ```
+
+A quadratic all the way overshoots on steep pitches, as the cost of running measured on a treadmill rises about
+linearly there; the straight tails predicted held-out trail runs better and road runs as well. This is the default
+for new fits (**Linear on steep grades**); without it $q(g) = g^2$ at every grade.
 
 Fitted on road and trail together, all runs share one grade curve; as options, trail runs get a grade curve of their
 own, with everything else shared, and a factor $s_{\mathrm{t}}$ on their effort. Their higher baselines are reported
@@ -99,7 +105,7 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
 | $v$, $g$ | speed; grade as a fraction (5 % = 0.05) | m/s | |
-| $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature | none | |
+| $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature, on the flat | none | |
 | power, cad | recorded power and cadence | | W, rpm |
 | $c_{\mathrm{cad}}$ | cadence cost | | W per rpm |
 

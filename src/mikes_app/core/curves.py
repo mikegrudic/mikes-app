@@ -12,10 +12,10 @@ File format (``save`` writes it, ``load`` reads it and also plain 2-column and l
 
 The first two columns are (grade, factor), which is all vertmaxxer reads.
 
-Past its table a curve follows its own form: Strava's, Garmin's and Minetti's their own definitions; any other the
-quadratic family of hrmodel's running model, scaled to meet the table at each end. A fitted curve's meta holds the
-fit's own quadratic (``form``) and the grades its data cover (``support``); any other table gets the quadratic
-fitted to its rows.
+Past its table a curve follows its own form: Strava's, Garmin's and Minetti's their own definitions; any other a
+grade form of hrmodel's running model, scaled to meet the table at each end. A fitted curve's meta holds the fit's
+own formula (``form``: its ``type``, one of hrmodel's grade forms, "quad" when absent, with a, b, c) and the grades
+its data cover (``support``); any other table gets the quadratic fitted to its rows.
 """
 
 import functools
@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from hrmodel.models import grade_f
 
 DATA_DIR = Path(__file__).parent / "data" / "curves"
 STRAVA_TABLE = DATA_DIR / "strava.dat"
@@ -73,6 +74,16 @@ def quad_form(abc, grade_pct, floor=FLOOR):
     return np.maximum(1 + a * (g / 100) + np.where(g < 0, c, b) * (g / 100) ** 2, floor)
 
 
+def form_values(abc, grade_pct, floor=FLOOR, kind="quad"):
+    """The grade factor of hrmodel's grade form ``kind`` with ``abc`` = (a, b, c), floored: "quad" is
+    ``quad_form``. ``abc`` is (3,), or (K, 3) for K curves at once."""
+    if kind == "quad":
+        return quad_form(abc, grade_pct, floor)
+    abc = np.asarray(abc, dtype=float)
+    a, b, c = (abc[..., i, None] if abc.ndim > 1 else abc[i] for i in range(3))
+    return grade_f(a, b, c, grade_pct, kind, floor)
+
+
 def fit_quad(grade, f, weights=None, floor=FLOOR):
     """(a, b, c) of ``quad_form`` fitted to a table by weighted least squares, leaving out rows at the floor."""
     x = np.asarray(grade, dtype=float) / 100
@@ -83,17 +94,17 @@ def fit_quad(grade, f, weights=None, floor=FLOOR):
     return np.linalg.lstsq(A * sw[:, None], (np.asarray(f, dtype=float)[ok] - 1) * sw, rcond=None)[0]
 
 
-def extend_with_form(x, grade, f, abc, floor=FLOOR):
-    """A table ``f`` on ``grade`` evaluated at ``x``: linear within it and, past each end, ``quad_form`` scaled to
-    meet it there (a scale of exactly 1 when the table is the form's own values). ``f`` may be (K, n) rows with
-    ``abc`` (K, 3), for K curves at once."""
+def extend_with_form(x, grade, f, abc, floor=FLOOR, kind="quad"):
+    """A table ``f`` on ``grade`` evaluated at ``x``: linear within it and, past each end, the grade form ``kind``
+    (``form_values``) scaled to meet it there (a scale of exactly 1 when the table is the form's own values). ``f``
+    may be (K, n) rows with ``abc`` (K, 3), for K curves at once."""
     x0 = np.asarray(x, dtype=float)
     x, rows = x0.ravel(), np.atleast_2d(f)
     out = np.array([np.interp(x, grade, row) for row in rows])
     for end, past in ((0, x < grade[0]), (-1, x > grade[-1])):
         if np.any(past):
-            at_end = np.atleast_2d(quad_form(abc, grade[[end]], floor))[:, 0]
-            out[:, past] = np.atleast_2d(quad_form(abc, x[past], floor)) * (rows[:, end] / at_end)[:, None]
+            at_end = np.atleast_2d(form_values(abc, grade[[end]], floor, kind))[:, 0]
+            out[:, past] = np.atleast_2d(form_values(abc, x[past], floor, kind)) * (rows[:, end] / at_end)[:, None]
     return out.reshape(x0.shape) if np.ndim(f) == 1 else out.reshape((len(rows), *x0.shape))
 
 
@@ -140,15 +151,20 @@ class GradeCurve:
     def floor(self):
         return (self.meta.get("form") or {}).get("floor", FLOOR)
 
+    @property
+    def form_type(self):
+        """The grade form past the table: the fit's own when stored, else the quadratic."""
+        return (self.meta.get("form") or {}).get("type", "quad")
+
     def form(self):
-        """(a, b, c) of the quadratic past the table: the fit's own when stored, else fitted to the rows."""
+        """(a, b, c) of the form past the table: the fit's own when stored, else a quadratic fitted to the rows."""
         own = self.meta.get("form")
         if own:
             return np.array([own["a"], own["b"], own["c"]], dtype=float)
         return fit_quad(self.grade, self.f, self.minutes, self.floor)
 
     def draw_forms(self):
-        """(K, 3): each draw's quadratic, the fit's own when stored, else fitted to the draw's row."""
+        """(K, 3): each draw's (a, b, c), the fit's own when stored, else a quadratic fitted to the draw's row."""
         own = (self.meta.get("form") or {}).get("draws")
         if own is not None and len(own) == len(self.draws):
             return np.array(own, dtype=float)
@@ -161,7 +177,7 @@ class GradeCurve:
             return minetti_factor(grade_pct)
         if self.builtin == "garmin":
             return garmin_factor(grade_pct)
-        return extend_with_form(grade_pct, self.grade, self.f, self.form(), self.floor)
+        return extend_with_form(grade_pct, self.grade, self.f, self.form(), self.floor, self.form_type)
 
     def draws_at(self, grade_pct):
         """(K, n) factors of every draw at ``grade_pct``, each extended past the grid like the best curve."""
@@ -170,7 +186,7 @@ class GradeCurve:
         x = np.asarray(grade_pct, dtype=float)
         if self.past_ends == "linear":
             return np.array([interp_extrap(x, self.grade, d) for d in self.draws])
-        return extend_with_form(x, self.grade, self.draws, self.draw_forms(), self.floor)
+        return extend_with_form(x, self.grade, self.draws, self.draw_forms(), self.floor, self.form_type)
 
     @classmethod
     def load(cls, name_or_path):

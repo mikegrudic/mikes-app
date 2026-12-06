@@ -147,9 +147,11 @@ curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
   [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Each published copy is listed
   with **Set current road** and **Set current trail**. The adjustment is the fit's own factor from −60 % to
   +60 % and its formula past that, so it agrees with the heart-rate model at every grade; past the grades your
-  data cover it is extrapolated, and its bands widen. Its support is the grades your data cover. An adjustment
-  published before it held the formula takes it from its fit while the fit exists, else from a quadratic fitted
-  to its table.
+  data cover it is extrapolated, and its bands widen. The formula is the fit's own: the quadratic, or with
+  [Linear on steep grades](models.md#linear-on-steep-grades) the quadratic up to ±25 % and a straight line beyond,
+  which the view notes beside the grades your data cover. Its support is the grades your data cover. An
+  adjustment published before it held the formula takes it from its fit while the fit exists, else from a
+  quadratic fitted to its table.
 
 ## Best efforts
 

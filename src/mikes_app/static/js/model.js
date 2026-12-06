@@ -17,9 +17,11 @@ const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic
 const DEFAULT_DAYS = { run: 91, ride: 120 };
 const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
+const STEEP_TIP = 'The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so it grows linearly on '
+  + 'steep grades instead of ever faster. Off: the quadratic at every grade, as fits made before the option.';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, tau_hr: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -249,7 +251,9 @@ export async function mount(el, ctx) {
   const TAU_DN_TIP = ' For rides it replaces τ↓, the time constant of falling heart rate; off, τ↓ is fitted beside τ.';
   const tauBox = check('tau_hr', 'τ depends on HR');
   const tauNote = h('span', { class: 'muted' }, 'in place of τ↓');
-  const tauOpts = h('div', { class: 'm-row' }, tauBox, tauNote);
+  const gradeBox = check('steep_linear', 'Linear on steep grades');
+  gradeBox.title = STEEP_TIP;
+  const tauOpts = h('div', { class: 'm-row' }, tauBox, tauNote, gradeBox);
   const bootIn = input('n_boot', { type: 'number', min: 0, max: 2000, step: 1, class: 'm-num' });
   const stepIn = input('step_days', { type: 'number', min: 1, step: 'any', class: 'm-num' });
   const jobLine = h('div', { class: 'm-jobline' });
@@ -288,6 +292,7 @@ export async function mount(el, ctx) {
     bothOpts.hidden = st.sport !== 'run' || st.surface !== 'both';
     scaleBox.hidden = !st.separate_curves;
     tauNote.hidden = st.sport !== 'ride';
+    gradeBox.hidden = st.sport !== 'run';
     tauBox.title = TAU_HR_TIP + (st.sport === 'ride' ? TAU_DN_TIP : '');
     tauNote.title = tauBox.title;
     const single = st.kind === 'single';
@@ -310,6 +315,7 @@ export async function mount(el, ctx) {
       cad_form: st.cad_form, threshold: st.threshold,
       separate_curves: st.separate_curves, trail_scale: st.separate_curves && st.trail_scale,
       tau_hr: st.tau_hr,
+      grade_form: st.sport === 'run' ? (st.steep_linear ? 'quad_linear' : 'quad') : null,
       n_boot: num(st.n_boot) ?? 200,
     };
   }
@@ -877,7 +883,7 @@ export async function mount(el, ctx) {
     const support = c.curves ? curves.map(([k, v]) => `${k} ${v.support_str}`).join('; ') : c.support_str;
     const keyItems = curves.flatMap(([k]) => [[look[k][2], look[k][0]], ['68 %', look[k][1], 'band68'], ['95 %', look[k][1], 'band95']]);
     clear(panel, h('div', { class: 'toolbar' }, curves.map(([k]) => button(k ? `Publish ${k} curve…` : 'Publish…', () => publishDialog(c, k))),
-      h('span', { class: 'muted' }, ` Data cover ${support}.`)),
+      h('span', { class: 'muted' }, ` Data cover ${support}.` + (c.form_str ? ` ${c.form_str}` : ''))),
       pub, plotHead('Grade factor', [...keyItems,
         ['Strava', VGA.gray, 'dash'], ['Garmin', VGA.teal, 'dash'], ['Minetti', VGA.olive, 'dash']], 'm-plothead m-h4'), fBox,
       h('h4', {}, 'Minutes of moving data per grade'), mBox, h('p', { class: 'm-note' }, c.estimator_str));

@@ -133,6 +133,12 @@ rules**. **Clear ticks** clears them.
   [A time constant that depends on heart rate](models.md#a-time-constant-that-depends-on-heart-rate)). Unticked:
   one $\tau$ (rides: and $\tau_{\downarrow}$), as fits made before the option.
 
+**Linear on steep grades** (runs)
+: The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so on steeper grades it rises at
+  a constant rate instead of ever faster. Ticked by default: it predicted held-out trail runs better, steep
+  stretches most, and road runs as well (see [Linear on steep grades](models.md#linear-on-steep-grades)). Unticked:
+  the quadratic at every grade, as fits made before the option.
+
 **Window**
 : Which sessions count, and how much. **Boxcar**: every session in the last N days counts fully (91 days for
   runs, 120 for rides when empty). **Exponential**: a session's weight falls off with its age as
