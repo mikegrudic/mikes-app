@@ -64,7 +64,8 @@ export function hatch(color) {
  * opts.height:   px; omitted means fill el's height.
  * opts.group:    charts with the same group share a cursor and selection.
  * opts.onCursor(x | null, idx | null)   user moved the cursor (not called for setCursor()).
- * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a click.
+ * opts.onSelect(x0, x1) | onSelect(null) user dragged a range on x, or cleared it with a double-click (zoomable
+ *                charts; a plain click leaves it).
  * opts.onPick(idx, k)   a click (not a drag) on the plot: the x index and the data index of the series with notes
  *                       whose value there is nearest the pointer.
  * opts.zoom:     a drag zooms x to the dragged span (with onSelect, the drag selects and zoomTo() zooms);
@@ -291,7 +292,9 @@ export function chart(el, opts = {}) {
     if (members?.range) applyZoom(members.range); // joining a zoomed group
   }
 
-  // A click without a drag clears the selection. uPlot handles mouseup on the document, so check afterwards.
+  // After a press, clears the selection if uPlot's select box is empty by then. A plain click leaves the box in
+  // place, so in practice a double-click on a zoomable chart is what clears it. uPlot handles mouseup on the
+  // document, so check afterwards.
   if (onSelect) {
     u.over.addEventListener('mousedown', () => {
       document.addEventListener('mouseup', () => setTimeout(() => {
