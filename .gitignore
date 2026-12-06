@@ -7,3 +7,6 @@ __pycache__/
 
 # Private activity data and anything derived from it never enters the repo.
 tests/local/
+
+# Built documentation
+docs/_build/

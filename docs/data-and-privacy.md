@@ -1,0 +1,94 @@
+# Data and privacy
+
+Everything the app knows about you stays on your machine, in plain files. Nothing is sent anywhere except the
+requests listed below, and there are no accounts, analytics or telemetry.
+
+## Where files live
+
+The data folder is `~/mikes-app-data/`, or the folder given by `--data` or the `MIKES_APP_HOME` environment
+variable. In it:
+
+`window.json`
+: The desktop window's size and position.
+
+`models/`
+: Model files of your own (see [Writing your own model](models.md#writing-your-own-model)).
+
+`profiles/<profile>/`
+: One folder per profile:
+
+  - `profile.json`: the profile's name, units and settings.
+  - `activities/raw/`: your FIT files, as imported. The only files that cannot be made again from the others.
+  - `activities/annotations.json`: exclusions, surfaces you set, and stretches flagged as bad data.
+  - `routes/`: each route's GPX file as given, its details, and its saved plan settings.
+  - `fits/`: each fit's parameters, draws, baselines and checks; which fit is current; the forecast errors of new
+    sessions.
+  - `curves/`: imported and published grade adjustments, and which are current.
+  - `workouts/` and `predict_settings.json`: saved workouts and Predict's efforts.
+  - `places.json`: looked-up place names, by rounded start position.
+  - `secrets/`: the Garmin key, if you stored one.
+  - `jobs/`: each job's request, progress, log and result.
+  - `cache/`: decoded activities and other derived files, which can be deleted.
+
+Outside the data folder: the interface preferences in the web view's storage (see [Settings](settings.md)), and
+vertmaxxer's cache of downloaded map and elevation data, in `~/.cache/vertmaxxer` (or `VERTMAXXER_CACHE`).
+
+## What is sent, and when
+
+### Map tiles
+
+The map loads its images from the basemap you choose: the USGS (`basemap.nationalmap.gov`), OpenTopoMap
+(`tile.opentopomap.org`) or OpenStreetMap (`tile.openstreetmap.org`), and, with **Hillshade**, the AWS terrain
+tiles (`s3.amazonaws.com`). Each request names only a tile's zoom level and coordinates, so it reveals the area
+on screen, along with what any web request carries (your IP address, and the web view's name and version).
+
+### Go to
+
+A place name typed in **Go to…** is sent to OpenStreetMap Nominatim's search (`nominatim.openstreetmap.org`).
+Coordinates typed there are read by the app itself and sent nowhere.
+
+### Place names
+
+The names of the towns where activities start come from Nominatim's reverse lookup, and only after you agree
+(see [Places](data-and-modeling.md#places)).
+
+What is sent
+: The activity's first GPS position, rounded to 3 decimals (about 100 m), with fixed parameters (format, zoom
+  level, language) and the app's name and version as its User-Agent. Nothing else: no activity id, name, time or
+  profile detail. Indoor and virtual activities have no start position and send nothing.
+
+When
+: After you agree once: the first time a Garmin sync or FIT import brings activities with a GPS start, its
+  message asks, with **Look up** and **Not now**; **Garmin > Look up places…** asks too, the first time. From then
+  on the starts of new activities are looked up after each sync or import. Requests go one per second at most,
+  together with **Go to** searches. Listing activities never sends anything.
+
+Kept
+: In `places.json`, one entry per rounded start with its short label, full name and the date looked up, so no
+  start is asked about twice. A start Nominatim had no place for is asked again after 90 days, a failed lookup
+  after 7. If Nominatim refuses (HTTP 429 or 403), fails or cannot be reached, the lookup stops with a message
+  and places stay blank until the next one.
+
+Leaving it off
+: Answer **Not now** (the question is then not asked again; the menu item still works, after its explanation),
+  or never agree, and nothing is sent. Untick **Garmin > Look up places after imports** to stop the automatic
+  lookups. `MIKES_APP_NOMINATIM` points the app at another Nominatim server, such as one you run yourself, for
+  both lookups and **Go to**.
+
+### Garmin Connect
+
+**Garmin > Sync…** asks Garmin Connect's Personal API, with your key, for the list of activities in the period
+you chose and downloads the FIT files of those not yet in the library. Nothing is uploaded to Garmin.
+
+### Route searches
+
+A Vertmaxxer search, or **Add summit side trips…**, downloads the OpenStreetMap trails and roads around its starts
+and end from the Overpass API (`overpass-api.de`, with `overpass.openstreetmap.fr` as a fallback), and the
+elevation of that area from the USGS 3DEP elevation service in the United States or the AWS terrain tiles
+elsewhere (the **Elevation** advanced option chooses). The requests name the area's bounding box; vertmaxxer keeps
+what it downloads in its cache, so a second search nearby may send nothing.
+
+### Installing and updating
+
+`uv tool install` and `uv tool upgrade` fetch the app, hrmodel and vertmaxxer from GitHub and their other
+packages from the Python Package Index.

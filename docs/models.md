@@ -1,0 +1,205 @@
+# The model
+
+The built-in models are [hrmodel](https://github.com/mikegrudic/hrmodel)'s running model (speed and grade) and
+cycling model (power and cadence). Both share one dynamics: heart rate relaxes toward an equilibrium set by the
+effort, and above a threshold a slow stage builds up that makes heart rate creep up through a long effort and
+linger after it. Each session has its own baseline, which absorbs the day's fitness, fatigue, heat and caffeine.
+
+## Equations
+
+$$
+\begin{aligned}
+\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,\tau \\
+\mathrm{HR}_{\mathrm{eq}} &= h + k\,P + d\,W \\
+\mathrm{d}W/\mathrm{d}t &= \max(0,\ P - p_{\mathrm{d}}) - W/\tau_{\mathrm{w}}
+\end{aligned}
+$$
+
+For runs, the effort is speed times a grade factor with a quadratic on each side of flat, floored at 0.1:
+
+$$
+\begin{aligned}
+P &= v\,f(g) \\
+f(g) &= \begin{cases} \max(0.1,\ 1 + a\,g + b\,g^2) & g \ge 0 \\ \max(0.1,\ 1 + a\,g + c\,g^2) & g < 0 \end{cases}
+\end{aligned}
+$$
+
+For rides, the effort is power plus a cadence term $C$, in units of 100 W, with the cadence measured from 80 rpm,
+about the median pedalling cadence:
+
+$$
+\begin{aligned}
+P &= (\text{power} + C)\,/\,100\ \mathrm{W} \\
+C &= c_{\mathrm{cad}}\,(\text{cad} - 80)
+\end{aligned}
+$$
+
+That is the default, **linear** cadence term. **quadratic** adds $c_{\mathrm{cad2}}\,(\text{cad} - 80)^2$ to it,
+**cubic** takes $C = c_{\mathrm{cad}}\,(80/3)\,[(\text{cad}/80)^3 - 1]$ (internal work growing as
+the cube of cadence), and **none** drops the term. $C$ is 0 while coasting.
+
+The model runs on the recorded samples. Its state starts at the first measured heart rate, and restarts at the
+measured heart rate after a pause of more than 30 s, or after a stretch flagged as bad data.
+
+## Symbols and units
+
+| Symbol | Meaning | Runs | Rides |
+| --- | --- | --- | --- |
+| $\mathrm{HR}$ | heart rate | bpm | bpm |
+| $h$ | baseline, one per session (or per hour) | bpm | bpm |
+| $P$ | effort | m/s | 100 W |
+| $k$ | heart rate per unit of effort | bpm per m/s | bpm per 100 W |
+| $\tau$ | fast time constant | s | s |
+| $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
+| $d$ | slow-stage gain | bpm per m | bpm per 100 J |
+| $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
+| $\tau_{\mathrm{w}}$ | slow time constant | s | s |
+| $v$ | speed | m/s | |
+| $g$ | grade, as a fraction (5 % = 0.05) | | |
+| $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature | none | |
+| power | recorded power | | W |
+| cad | cadence | | rpm |
+| $c_{\mathrm{cad}}$, $c_{\mathrm{cad2}}$ | cadence cost | | W per rpm, W per rpm² |
+
+The Parameters view shows the run threshold $p_{\mathrm{d}}$ as a pace too, and the ride threshold in watts.
+
+## Parameters
+
+$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$ and $c_{\mathrm{cad2}}$
+(rides), are shared by every session in the fit's window. The baselines $h$ are fitted per session, or per hour
+of each session with **Hourly baselines**. The typical baseline, quoted in the tables, is their weighted median.
+
+Some parameters are held rather than fitted:
+
+- With **Slow stage** unticked, $d = 0$; $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ then have no effect and are not identified.
+- For rides, $p_{\mathrm{d}} = 0$ unless **Threshold p_d** is ticked: the slow stage builds from any power.
+- $c_{\mathrm{cad}}$ is 0 with no cadence term, and $c_{\mathrm{cad2}}$ is 0 except with the quadratic one.
+
+The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
+between them) are less correlated than the parameters, so they are often the better thing to follow in
+[Trends](fit-results.md#trends). The steady state solves the equations with $dW/dt = 0$:
+$\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
+
+## Fitting
+
+A fit minimises the squared difference between modeled and measured heart rate over the window's sessions, each
+weighted by the window (a boxcar, or an exponential in the session's age), or a soft-L1 loss with **Robust loss**,
+which pulls less on a few bad stretches. The fit starts from several values of $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ and keeps the
+best.
+
+The **held-out error** comes from three-fold cross-validation by session: each third of the sessions is left out
+in turn, the parameters are refitted on the rest, and only the left-out sessions' baselines are fitted. For runs,
+the same is done with the grade factor fixed to Strava's, Garmin's or none, for comparison.
+
+## Uncertainty
+
+**Bootstrap**
+: The fit's sessions are resampled with replacement and the model refitted to each resample, 200 times by
+  default. Sessions, not seconds, are the independent unit, since seconds within a session are strongly
+  correlated. The intervals are the draws' percentiles.
+
+**Jackknife**
+: A linearized delete-one-session jackknife, from the fit's own derivatives, with no refits. It gives the bands of
+  a rolling fit's windows, of a refit after an import, and of a fit with **Bootstrap** at 0 (or a bootstrap
+  stopped before 10 replicates). With the jackknife, the intervals of derived quantities and of the steady-state
+  curve come from the delta method, centred on the estimate.
+
+With a few dozen sessions, the width of a band is itself uncertain by 15 to 20 %.
+
+## A held-out run
+
+```{image} images/heldout.png
+:alt: A road run's measured heart rate and its held-out prediction, their difference, pace and grade
+```
+
+A road run of 11 November 2026 under a 90-day road fit, drawn from the series the
+[Sessions](fit-results.md#sessions) view shows. The fit's 24 runs are split into three folds, every third run in
+date order. For this run's fold, the shared parameters are refitted on the other 16 runs; then only this run's
+baseline is fitted to it, with those parameters held, and the model runs with them. That is the held-out line,
+and its error is 1.97 bpm RMS after the run's first 2 minutes, which the app leaves unscored in every session.
+`tools/heldout_figure.py` draws the figure from a copy of a data folder.
+
+## Writing your own model
+
+A model of your own is a Python file in the `models` folder of the data folder (`~/mikes-app-data/models/` by
+default) that defines `MODEL`, an instance of a subclass of `hrmodel.models.HRModel`. It then appears in the
+**Model** list on Data and Modeling (reload the page after adding it); a file with problems is greyed out, with
+the problems in its tooltip. `hrmodel.models.check_model(MODEL)` lists the same problems.
+
+```python
+"""One time constant and a linear grade term: heart rate relaxes toward h + k v (1 + a g)."""
+
+import numpy as np
+from hrmodel.models import HRModel, Param, simulate
+
+
+class OneStage(HRModel):
+    name = "one_stage"
+    version = 1
+    channels = ("v", "g")  # speed (m/s) and grade (%) of a run
+    params = (
+        Param("k", 12.0, 0.0, 100.0),
+        Param("tau", 45.0, 5.0, 300.0),
+        Param("a", 3.0, -50.0, 50.0),
+    )
+    labels = {"k": ("HR per unit effort", "bpm per m/s"), "tau": ("Time constant", "s"), "a": ("Grade slope", "")}
+    latex = [
+        r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (@h + @k\,P - \mathrm{HR})\,/\,@tau",
+        r"P &= v\,\max(0.1,\ 1 + @a\,g)",
+    ]
+
+    def grade_factor(self, theta, grade_pct):
+        return np.maximum(1 + theta[2] * np.asarray(grade_pct, float) / 100, 0.1)
+
+    def predict(self, theta, h, s):
+        k, tau, a = theta
+        P = s.channels["v"] * self.grade_factor(theta, s.channels["g"])
+        # the built-in models' integrator, with the slow stage off (d = 0)
+        return simulate(s.dt, s.gap, s.reset, s.hr, P, h, k, tau, 0.0, 0.0, 600.0)[0]
+
+
+MODEL = OneStage()
+```
+
+What a model needs:
+
+`name`, `version`
+: Stored with every fit. Change `version` when you change the model: a fit made with another version can no
+  longer be used for prediction.
+
+`channels`
+: The recorded series `predict` reads: `("v", "g")` for runs (speed in m/s, grade in %) or `("w", "cad")` for
+  rides (power in W, cadence in rpm). They decide which sport the model is for.
+
+`params`
+: A tuple of `Param(name, x0, lo, hi)`: the starting value and bounds, optionally `starts` (several starting
+  values to try) and `free=False` to hold it at `x0`. The name `h` is the baseline's.
+
+`predict(theta, h, s)`
+: The modeled heart rate at each sample of session `s`, for parameter values `theta` (in the order of `params`)
+  and baseline `h` (an array, one value per sample). `s.t` is the time in s, `s.dt` the step, `s.reset` marks
+  where the state restarts (the first sample, after a pause), `s.hr` the measured heart rate (only the first
+  value for a planned session) and `s.channels` the series. It must not change `s`.
+
+Optional:
+
+`grade_factor(theta, grade_pct)`
+: The effort factor at each grade. With it, a fit yields a grade adjustment to plot, publish and use in
+  [Best efforts](fit-results.md#best-efforts).
+
+`derived(theta, h_typ)`
+: A dict of quantities worth reporting, from the parameters and the typical baseline.
+
+`jac(theta, h, s)`
+: Exact derivatives of `predict`, with respect to the parameters and to each segment's baseline, to speed the
+  fit.
+
+`labels`
+: Names for the app's tables and charts: a dict mapping each parameter or derived quantity to `(label, unit)`,
+  for example `{"recovery": ("Recovery rate", "bpm/min")}`. A name without one shows the app's own label, if it
+  has one, or the bare name.
+
+`latex`
+: The model's equations for the [Parameters](fit-results.md#parameters) view, as a list of lines aligned on `&`,
+  in which `@name` stands for parameter `name` and `@h` for the baseline. Each parameter is then drawn in its own
+  colour, with its value beside it. Without `latex`, a model file gets no equations panel.

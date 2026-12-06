@@ -1,0 +1,166 @@
+# Fit results
+
+The views beside the fit form show the fit chosen under **Result**. The charts in them show the values under the
+cursor in a tooltip, with the interval where a band is drawn; a drag across a chart zooms to that stretch, and a
+double-click shows everything again.
+
+## Parameters
+
+**Model equations**
+: The fitted model's equations, beside each parameter's symbol, fitted value, 68 % interval and unit. Each
+  parameter keeps one colour here, in the tables and in [Trends](#trends); hovering a symbol in the equations
+  names its parameter. The notes under them give the model's units, how many baselines there are and their
+  range, and which parameters were held rather than fitted. Shown for the built-in models, and for a model file
+  that gives its equations (see [Writing your own model](models.md#writing-your-own-model)). The ▼ button folds
+  the panel.
+
+**Fit**
+: What the fit was: its model, sport and surface, window, grade window and speed source (runs), heart-rate
+  source rule, sessions and their dates, effective number of sessions (the weights' worth), loss, parameters held
+  fixed, the ensemble behind the bands (bootstrap or jackknife, and how many draws), the held-out error, and any
+  check a Stop cut short.
+
+**Held-out error against fixed grade adjustments** (runs)
+: Cross-validated errors of the fitted model beside the same model with Strava's, Garmin's or no grade
+  adjustment: RMS, median absolute error, and the difference from the fitted one. A positive difference means
+  the fixed adjustment predicts your heart rate worse.
+
+**Parameters**
+: Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
+  one means.
+
+**Derived quantities**
+: Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
+  at 10:00 and 8:00 per mile GAP, the rise between them, the share of that rise on the fast timescale, and the
+  grade factor at ±5 % and ±10 %; for rides, the steady heart rate at 150, 200 and 250 W, the rise from 200 to
+  250 W and its fast share.
+
+**Steady-state heart rate**
+: The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
+  with 68 % and 95 % bands.
+
+The bands are approximate: with a few dozen sessions their width is itself uncertain by 15 to 20 %.
+
+## Sessions
+
+```{image} images/sessions.png
+:alt: The Sessions view: every session's errors, and one session's heart rate, error, pace and grade
+```
+
+The table lists every session of the fit's sport with its errors under the fit: **RMS** and **Mean** (model
+minus measured), **Held-out** (the cross-validated error, for sessions in the fit), the session's **Baseline**,
+the number of stretches flagged as **Bad**, and **Sample**: **in-sample** (in the fit, with its own fitted
+baseline) or **out-of-sample** (not in the fit: only its baseline was fitted, with the fit's parameters held).
+A click on a heading sorts by it; a click on a row plots the session.
+
+The plots, one above the other on one time axis:
+
+Heart rate
+: Measured, the model, the held-out model (refitted without this session), and the model without its slow stage.
+
+Error
+: Model minus measured, and held-out minus measured.
+
+Inputs
+: For runs, pace and GAP, and grade; for rides, the power and cadence the model reads.
+
+Beside the plots, **Activity** gives the session's own numbers: distance, moving and elapsed time, pace and GAP
+under the selected fit, gain and loss, heart rate, heart-rate source and surface (for rides, power and work),
+leaving flagged stretches out. **Send to routes** puts the activity on the route list. **This session** gives
+its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle folds this column away.
+
+When the selected fit is of the other sport, the statistics still show but the session is not plotted; opening a
+session from the library picks the current fit of its sport.
+
+### Flagging bad data
+
+A drag across any of the plots selects a stretch and opens a menu: **Zoom to** that stretch, or **Flag as bad
+data…** with an optional reason (a strap dropout, a GPS spike). Flagged stretches are hatched in grey, listed
+under **Flagged as bad data**, and kept with the activity; **Remove** uses a stretch again.
+
+Every fit made afterwards leaves flagged stretches out, restarting the modeled heart rate at the measured value
+after each. A fit records the stretches it left out, so a session whose flags have changed since is marked
+**flags differ** until you refit.
+
+Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
+outside 30 to 250 bpm, and on a run a speed over 12.5 m/s or a grade steeper than 100 %. They are hatched in
+maroon and listed as automatic, with the value that gave them away; they cannot be removed.
+
+## Trends
+
+```{image} images/trends.png
+:alt: Trends: the steady heart rate of each rolling window, and each session's baseline with its trend
+```
+
+**Show from** and **through** set the dates shown, independently of the fit's own dates; a drag on a chart fills
+them, and **All** or a double-click shows everything.
+
+**Rolling** (a rolling fit only)
+: One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
+  ticked (drawn in the parameter's colour). The band list chooses 68 %, 95 % or both. Bands come from the
+  jackknife and are drawn only where a window holds enough sessions.
+
+**Baselines and trend**
+: Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
+  bandwidth is a number of days, or **auto** to choose it by maximum likelihood (**Apply**, **Auto**). The note
+  gives the timescale, the scatter of single sessions about the trend, and the forecast for today, which Predict
+  uses as its default baseline.
+
+## Grade adjustment
+
+For a model with a grade factor (the built-in running model): the fitted factor against grade with 68 % and 95 %
+bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover; and the minutes of moving data at
+each grade.
+
+**Publish…**
+: Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface,
+  optionally making it the current one for that surface. The [Pacing Plan](pacing-plan.md) and
+  [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Past the grades the fit covers,
+  a published factor follows Strava's adjustment, scaled to meet it. Each published copy is listed with **Set
+  current road** and **Set current trail**.
+
+## Best efforts
+
+```{image} images/best-efforts.png
+:alt: Best efforts: the best grade-adjusted pace by duration, and the race-distance table
+```
+
+The best sustained effort against duration, from 5 s to hours: for runs, the best grade-adjusted pace under the
+selected fit's grade factor, with bands from its parameter draws; for rides, the power curve, with a
+constant-work reference curve, and a second chart of work against duration.
+
+**Surface** (runs)
+: Road, trail or all runs; it starts from the fit's surface.
+
+**Sessions**
+: **All dates**, the **Fit's date range** (a date filter only: the surface still applies, and sessions in those
+  dates the fit left out for other reasons count), **Only the fit's sessions** (exactly those it was fitted to),
+  or **Custom dates**, which typing a date selects.
+
+**Compare with**
+: A second set drawn in maroon: all runs of the surface (or all rides), the fit's date range or sessions, the
+  last 6 weeks, 3, 6 or 12 months, or typed dates.
+
+**Monotone**
+: Ticked, each curve is drawn monotone (at each duration, the best effort held that long or longer) over the
+  observed one, dotted; unticked, the observed curve alone, with its own bands.
+
+No window spans a pause, a recording gap or a flagged stretch, and excluded activities are left out. A click on a
+point opens the session that set it in [Sessions](#sessions), zoomed to that stretch, so a bogus record can be
+flagged.
+
+The table, from the monotone curve, gives for runs the time and pace in which you covered standard race
+distances, grade-adjusted: flat-equivalent efforts, not race results, and nothing past your longest effort. For
+rides it gives the best power at standard durations. A row opens the session that set it; **Save CSV…** saves the
+table, and ▼ folds it.
+
+## Calibration
+
+**Baseline trend: one-step-ahead forecasts**
+: Each session's baseline forecast from the sessions before it: the spread of the z-scores (1 when the bands
+  are right), the share inside the 68 % band, and the trend's timescale, with the z-scores plotted against date.
+
+**Recorded forecast errors of new sessions**
+: Each run or ride imported or synced while a fit of its sport was current gets a forecast before any fit uses
+  it: its baseline beside the forecast one, the z-score, and the heart-rate error with the forecast baseline and
+  with its own. These are true out-of-sample checks of the model.

@@ -1,0 +1,81 @@
+# Predict
+
+Predict forecasts heart rate, with bands, for a workout or for a route with its pacing plan, from a fit and a
+baseline for the day.
+
+```{image} images/predict.png
+:alt: Predict: an interval workout typed on the left, its forecast heart rate with bands on the right
+```
+
+## Source
+
+**Workout**
+: A workout you type, import or saved earlier, for a run or a ride.
+
+**Route + plan**
+: A route from the route list, paced with the plan settings last saved for it on the
+  [Pacing Plan](pacing-plan.md). Runs only.
+
+## Workout
+
+Type one step per line; the margin numbers the lines and marks a line it cannot read with **!**, with the reason
+in its tooltip and under the editor. A preview of the workout's pace or power, with its total time, distance and
+number of steps, follows as you type. Tab indents.
+
+| Line | Means |
+| --- | --- |
+| `10min easy` | a duration, then an effort: `easy`, `jog`, `threshold`, `rest` |
+| `5x` | repeat the indented lines below it |
+| `  3min @ 6:30/mi` | a pace (runs), also `/km` |
+| `2mi @ 7:00/mi +4%` | a distance (runs), with a treadmill grade |
+| `8min @ 250W 90rpm` | watts and cadence (rides) |
+| `20min @ 88%` | % of FTP, or of threshold pace for runs |
+| `10min @ 55% -> 75%` | a ramp |
+
+The table is also under **Syntax**, below the editor.
+
+**Saved**
+: Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
+  time), **Save as…** saves a copy, and **Delete** deletes it.
+
+**Import…**
+: A Zwift workout (`.zwo`) or a FIT workout file (`.fit`). What could not be carried over is listed under the
+  editor.
+
+**Sport**
+: Run or ride: which efforts the steps can name, and which fits are offered.
+
+## Efforts
+
+**Easy pace**, **Threshold pace**, **FTP** and **Cadence** are what named efforts (`easy`, `threshold`) and
+percentages mean, for this profile.
+
+## Prediction
+
+**Fit**
+: The fits of the sport; the current one (marked ●) is chosen first.
+
+**Date**
+: The day of the workout, today by default.
+
+**Baseline**
+: **Trend forecast**: the fit's baseline trend forecast for that date (see
+  [Trends](fit-results.md#trends)), with its uncertainty. **Manual**: a baseline you type, in bpm.
+
+**Outer band: add the fit's held-out scatter**
+: Widens the band by how far sessions scatter about the model when held out, so the band covers a real day
+  rather than the model's uncertainty only.
+
+**Predict** draws the result.
+
+## Result
+
+The heading names the workout, the fit (with its number of draws and held-out error) and the baseline used. Under
+it, the workout's pace or power, then the forecast heart rate: the model is run under each of the fit's parameter
+draws, each with its own baseline drawn from the trend forecast, and the chart shows the median with 68 % and
+(when the fit has enough draws) 95 % bands, and the outer band when asked for. Heat, altitude and how you actually
+run the session are not modeled.
+
+**Time above** a heart rate you type gives the time the forecast spends above it; the line beside it gives the
+whole session's mean and peak. The table gives each step (or each split of a route) with its time, target, and
+mean and peak heart rate, each with its interval from the same draws; a click on a row moves the cursor there.

@@ -16,6 +16,8 @@ const PANELS = [
 
 const LIVE = new Set(['queued', 'running']);
 
+const DOCS_URL = 'https://mikes-app.readthedocs.io/';
+
 function makeBus() {
   const subs = new Map();
   return {
@@ -143,7 +145,14 @@ async function main() {
         { label: 'New…', disabled: !meta.local_mode, onClick: () => newProfile() },
       ],
     },
-    { label: 'Help', items: [{ label: 'About Mike’s App…', onClick: () => about(meta) }] },
+    {
+      label: 'Help',
+      items: [
+        { label: 'Documentation', onClick: () => openLink(DOCS_URL) },
+        { separator: true },
+        { label: 'About Mike’s App…', onClick: () => about(meta) },
+      ],
+    },
   ]);
 
   top.select(load('tab', 'routes'));
@@ -223,6 +232,15 @@ async function settingsDialog(ctx, profileName) {
       }
     },
   }).result;
+}
+
+// Open href as a clicked link: a browser opens a new tab, and the desktop window passes it to the system browser,
+// which it does for a clicked target=_blank link but not for window.open.
+function openLink(href) {
+  const a = h('a', { href, target: '_blank', rel: 'noopener' });
+  document.body.append(a);
+  a.click();
+  a.remove();
 }
 
 function about(meta) {

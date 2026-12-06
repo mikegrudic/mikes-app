@@ -1,0 +1,8 @@
+[theme]
+inherit = "basic"
+stylesheets = [
+    "vendor/98css/98.css",
+    "win95.css",
+]
+sidebars = []
+pygments_style = { default = "bw" }

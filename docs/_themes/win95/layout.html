@@ -1,0 +1,68 @@
+{#- The app's own look for its documentation: the page is a Windows 95 window on the teal desktop, with a
+    navy title bar, a toolbar with the search, the contents as a sunken list beside a sunken white page, and a
+    status bar. On a phone the contents fold into a button above the page. -#}
+{%- extends "basic/layout.html" %}
+
+{%- block htmltitle %}
+    <title>{{ title|striptags|e }} - {{ docstitle|e }}</title>
+{%- endblock %}
+
+{%- block relbar1 %}{% endblock %}
+{%- block relbar2 %}{% endblock %}
+{%- block footer %}{% endblock %}
+
+{%- block content %}
+<div class="window docs-window">
+  <div class="title-bar">
+    <div class="title-bar-text">
+      <svg class="app-icon" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><rect width="16" height="16" fill="#008080"/><path d="M1 13l4-6 3 3 3-6 4 9z" fill="#fff" stroke="#000"/></svg>
+      <span>{{ docstitle|e }}{% if pagename != root_doc %} - {{ title|striptags|e }}{% endif %}</span>
+    </div>
+  </div>
+
+  <div class="docs-toolbar">
+    <a class="button" href="{{ pathto(root_doc)|e }}">Contents</a>
+    {%- if prev %}<a class="button" href="{{ prev.link|e }}" rel="prev" title="{{ prev.title|striptags|e }}">&lt; Back</a>{% else %}<span class="button" aria-disabled="true">&lt; Back</span>{% endif %}
+    {%- if next %}<a class="button" href="{{ next.link|e }}" rel="next" title="{{ next.title|striptags|e }}">Next &gt;</a>{% else %}<span class="button" aria-disabled="true">Next &gt;</span>{% endif %}
+    {%- if builder != "singlehtml" %}
+    <form class="docs-search" action="{{ pathto('search') }}" method="get" role="search">
+      <input type="search" name="q" aria-label="Search the documentation" placeholder="Search" autocomplete="off" spellcheck="false">
+      <button type="submit">Search</button>
+    </form>
+    {%- endif %}
+  </div>
+
+  <div class="docs-main">
+    <details class="docs-nav" id="docs-nav" open>
+      <summary class="button">Topics</summary>
+      <nav class="sunken-panel docs-tree" aria-label="Contents">
+        <a class="docs-home{% if pagename == root_doc %} current{% endif %}" href="{{ pathto(root_doc)|e }}">{{ shorttitle|e }}</a>
+        {{ toctree(collapse=True, maxdepth=2, titles_only=False, includehidden=True) }}
+      </nav>
+    </details>
+
+    <main class="sunken-panel docs-page" role="main">
+      <div class="body">
+        {% block body %}{% endblock %}
+      </div>
+      {%- if prev or next %}
+      <nav class="docs-pager" aria-label="Previous and next">
+        {%- if prev %}<a class="button" href="{{ prev.link|e }}" rel="prev">&lt; {{ prev.title|striptags|e }}</a>{% endif %}
+        {%- if next %}<a class="button" href="{{ next.link|e }}" rel="next">{{ next.title|striptags|e }} &gt;</a>{% endif %}
+      </nav>
+      {%- endif %}
+    </main>
+  </div>
+
+  <div class="status-bar">
+    <p class="status-bar-field">{{ docstitle|e }}{% if release %}, version {{ release|e }}{% endif %}</p>
+    {%- if show_sphinx %}
+    <p class="status-bar-field docs-built">Built with <a href="https://www.sphinx-doc.org/">Sphinx</a></p>
+    {%- endif %}
+  </div>
+</div>
+<script>
+  // Phone width: the contents start folded, a tap away.
+  if (matchMedia('(max-width: 760px)').matches) document.getElementById('docs-nav').open = false;
+</script>
+{%- endblock %}

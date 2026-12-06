@@ -1,0 +1,187 @@
+/* The documentation in the app's look: 98.css's widgets and pixel font, and app.css's Windows 95 colours and
+   bevels. Chrome (title bar, toolbar, contents, status bar) and the two top heading levels use the pixel font;
+   running text is Arial, as 98.css sets the body, because the pixel font reads well only in short labels. */
+
+:root {
+  /* as in src/mikes_app/static/css/app.css */
+  --face: #c0c0c0;
+  --hi: #ffffff;
+  --light: #dfdfdf;
+  --shadow: #808080;
+  --dark: #0a0a0a;
+  --navy: #000080;
+  --desk: #008080;
+  --pixel: "Pixelated MS Sans Serif", Arial, sans-serif;
+  --raised: inset -1px -1px var(--dark), inset 1px 1px var(--hi), inset -2px -2px var(--shadow), inset 2px 2px var(--light);
+  --sunken: inset -1px -1px var(--hi), inset 1px 1px var(--shadow), inset -2px -2px var(--light), inset 2px 2px var(--dark);
+  --field: inset -1px -1px var(--light), inset 1px 1px var(--shadow);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--desk); }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--desk);
+  color: #000;
+  font: 16px/1.55 Arial, Helvetica, sans-serif;
+}
+
+/* ---- the window ---- */
+.docs-window { max-width: 1060px; margin: 0 auto; display: flex; flex-direction: column; min-height: calc(100vh - 32px); }
+.docs-window > .title-bar { background: var(--navy); flex: none; }
+.title-bar-text { display: flex; align-items: center; gap: 4px; min-width: 0; margin-right: 0; }
+.title-bar-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-icon { flex: none; }
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 75px; min-height: 23px; padding: 0 12px;
+  background: var(--face); box-shadow: var(--raised); color: #000; text-decoration: none;
+  font: 11px var(--pixel); -webkit-font-smoothing: none; line-height: 1.2; cursor: default;
+}
+a.button { cursor: pointer; }
+a.button:active { box-shadow: var(--sunken); }
+a.button:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
+.button[aria-disabled=true] { color: var(--shadow); text-shadow: 1px 1px var(--hi); }
+
+.docs-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none;
+  padding: 4px 2px 5px; margin-bottom: 2px;
+  border-bottom: 1px solid var(--shadow); box-shadow: 0 1px var(--hi);
+}
+.docs-search { display: flex; gap: 4px; margin: 0 0 0 auto; }
+.docs-search input[type=search] { width: 200px; font: 11px var(--pixel); }
+.docs-search button { font: 11px var(--pixel); }
+
+.docs-main {
+  flex: 1; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 6px; align-items: start;
+  padding: 4px 2px 6px;
+}
+
+/* ---- contents: a sunken list, as the app's route list ---- */
+.docs-nav { position: sticky; top: 8px; }
+.docs-nav > summary { display: none; }
+.docs-tree {
+  display: block; max-height: calc(100vh - 32px); overflow: auto;
+  background: #fff; box-shadow: var(--sunken); padding: 4px;
+  font: 11px var(--pixel); -webkit-font-smoothing: none; line-height: 1.2;
+}
+.docs-tree ul { list-style: none; margin: 0; padding: 0; }
+.docs-tree ul ul { margin: 1px 0 3px 12px; padding-left: 6px; border-left: 1px dotted var(--shadow); }
+.docs-tree a { display: block; padding: 3px 5px; color: #000; text-decoration: none; }
+.docs-tree a:hover { text-decoration: underline; }
+.docs-tree a.current { background: var(--navy); color: #fff; }
+.docs-tree a:focus-visible { outline: 1px dotted #000; outline-offset: -1px; }
+.docs-home { font-weight: bold; margin-bottom: 2px; }
+
+/* ---- the page: a sunken white box ---- */
+/* .window (98.css) sets the pixel font for everything in it; the page's text is Arial again */
+.docs-page {
+  min-width: 0; background: #fff; box-shadow: var(--sunken); padding: 22px 32px 18px;
+  font: 16px/1.55 Arial, Helvetica, sans-serif; -webkit-font-smoothing: auto;
+}
+.docs-page .body { max-width: 44em; } /* about 80 characters a line */
+.docs-page .body > section:first-child > h1:first-child { margin-top: 0; }
+
+h1, h2 { font-family: var(--pixel); font-weight: bold; -webkit-font-smoothing: none; line-height: 1.25; }
+h1 { font-size: 22px; margin: 0 0 18px; }
+h2 {
+  font-size: 22px; font-weight: normal; margin: 34px 0 12px; padding-top: 12px;
+  border-top: 1px solid var(--shadow); box-shadow: inset 0 1px var(--light);
+}
+h3 { font-size: 17px; margin: 26px 0 8px; }
+h4 { font-size: 16px; margin: 20px 0 6px; }
+.headerlink { visibility: hidden; margin-left: 6px; color: var(--shadow); text-decoration: none; font-weight: normal; }
+h1:hover > .headerlink, h2:hover > .headerlink, h3:hover > .headerlink, h4:hover > .headerlink,
+dt:hover > .headerlink, .headerlink:focus { visibility: visible; }
+
+p, ul, ol, dl, table, div.highlight, figure, .admonition { margin: 0 0 14px; }
+ul, ol { padding-left: 26px; }
+li > p { margin-bottom: 6px; }
+a { color: var(--navy); }
+a:visited { color: #800080; }
+a:focus-visible { outline: 1px dotted var(--navy); }
+strong { font-weight: bold; }
+
+dl dt { font-weight: bold; }
+dl dd { margin: 2px 0 10px 24px; }
+dl dd > p { margin-bottom: 6px; }
+
+/* keys, menu items and file names */
+code.literal, kbd {
+  font: 0.88em/1 ui-monospace, Menlo, Consolas, monospace;
+  background: #eee; padding: 1px 3px; overflow-wrap: anywhere;
+}
+a code.literal { background: none; padding: 0; }
+
+/* code: 98.css's sunken white pre */
+div.highlight { max-width: 100%; }
+div.highlight pre, pre {
+  margin: 0; padding: 10px 12px; overflow-x: auto;
+  font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace;
+}
+.highlight .c, .highlight .c1, .highlight .cm { color: #505050; }
+
+/* math */
+div.math { overflow-x: auto; overflow-y: hidden; margin: 0 0 14px; }
+.katex { font-size: 1.05em; }
+
+/* tables, as the app's: white cells under raised headings, in a sunken frame */
+table.docutils { border-collapse: separate; border-spacing: 0; background: #fff; box-shadow: var(--sunken); padding: 2px; font: inherit; }
+table.docutils th {
+  background: var(--face); box-shadow: var(--raised); font: 11px var(--pixel); -webkit-font-smoothing: none;
+  text-align: left; padding: 4px 8px; white-space: nowrap; line-height: 1.2;
+}
+table.docutils td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--light); }
+table.docutils tr:last-child td { border-bottom: 0; }
+table.docutils td p { margin: 0; }
+.docs-page .body > section .table-wrapper, .docs-page .body table.docutils { max-width: 100%; overflow-x: auto; display: block; }
+
+/* screenshots, framed like the app's panels */
+.docs-page img { max-width: 100%; height: auto; }
+figure, .docs-page p > img:only-child { display: block; }
+.docs-page img.shot, figure img, .docs-page p > img:only-child { background: var(--face); padding: 4px; box-shadow: var(--raised); }
+figcaption { font-size: 14px; color: #333; margin-top: 4px; }
+figcaption p { margin: 0; }
+
+/* notes, as the app's yellow notes; a warning in a raised box with the pixel-font title */
+.admonition { padding: 8px 12px; background: #ffffe1; border: 1px solid #000; }
+.admonition.warning, .admonition.caution, .admonition.important { background: var(--face); border: 0; box-shadow: var(--raised); }
+.admonition > .admonition-title { margin: 0 0 4px; font: bold 11px var(--pixel); -webkit-font-smoothing: none; }
+.admonition > :last-child { margin-bottom: 0; }
+
+.docs-pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 28px; }
+.docs-pager .button { max-width: 100%; }
+
+/* ---- search results (Sphinx's search page) ---- */
+#search-results h2 { border: 0; padding: 0; margin-top: 20px; }
+#search-results ul.search { list-style: none; padding: 0; }
+#search-results ul.search > li { margin-bottom: 14px; }
+#search-results .context { margin: 2px 0 0; font-size: 14px; color: #333; }
+span.highlighted { background: #ffffe1; outline: 1px solid #c0c080; }
+.search-summary { color: #333; }
+#search-progress { font: 11px var(--pixel); }
+
+.docs-window > .status-bar { flex: none; margin-top: 2px; font: 11px var(--pixel); -webkit-font-smoothing: none; }
+.status-bar-field { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docs-built { flex-grow: 0 !important; }
+.docs-window > .status-bar a { color: #000; }
+
+/* ---- phone: one column, the contents folded into a button ---- */
+@media (max-width: 760px) {
+  body { padding: 0; font-size: 16px; }
+  .docs-window { min-height: 100vh; padding: 2px; }
+  .docs-main { grid-template-columns: minmax(0, 1fr); }
+  .docs-nav { position: static; }
+  .docs-nav > summary { display: flex; width: 100%; min-height: 32px; list-style: none; }
+  .docs-nav > summary::-webkit-details-marker { display: none; }
+  .docs-nav[open] > summary { box-shadow: var(--sunken); }
+  .docs-tree { max-height: none; margin-top: 4px; font-size: 11px; }
+  .docs-tree a { padding: 7px 6px; }
+  .docs-page { padding: 16px 16px 12px; }
+  .docs-search { margin-left: 0; flex: 1 1 100%; }
+  .docs-search input[type=search] { flex: 1; width: auto; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 22px; margin-top: 28px; }
+}
