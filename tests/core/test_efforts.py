@@ -119,14 +119,11 @@ def test_envelope_names_the_session_and_the_window():
     assert top[np.searchsorted(D, 3600)].tolist() == [1, 0, -1]
 
 
-def test_window_means_and_constant_work():
+def test_window_means():
     x = np.arange(10.0)
     c = np.r_[0.0, np.cumsum(x)]
     assert E.window_means(c, [0, 5], [2, 5]).tolist() == [0.5, 7.0]
     assert E.window_means(np.stack([c, 2 * c]), [1], [3]).tolist() == [[2.0], [4.0]]
-    d = D[D <= 3600]
-    assert E.constant_work(20000.0 / d, d) == pytest.approx(20000.0)
-    assert E.constant_work(np.full(3, np.nan), D[:3]) is None
 
 
 # --- the monotone curve and race-distance times ---------------------------------------------------------------

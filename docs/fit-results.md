@@ -151,7 +151,7 @@ curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
 
 The best sustained effort against duration, up to the longest you recorded: for runs from 5 s, the best
 grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws; for rides from
-1 s, the power curve, with a constant-work reference curve, and a second chart of work against duration.
+1 s, the power curve.
 
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.

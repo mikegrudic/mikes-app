@@ -466,8 +466,6 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         "x_format": fmt.hint("clock"),
         "lines": out_lines,
         "capability": cap_out,
-        "reference": None,
-        "work": None,
     }
     if run:
         lo, hi = (float(values.min()) * 0.98, float(values.max()) * 1.02) if len(values) else (None, None)
@@ -477,18 +475,6 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     else:
         out.update(y_label="W", y_format=fmt.hint("num", "W", 0), y_invert=False,
                    y_range=[0.0, 1.05 * float(values.max())] if len(values) else None, y_ticks=None)  # fmt: skip
-        work = E.constant_work(out_lines[0]["raw"], d) if len(d) else None
-        if work:
-            kj = work / 1e3
-            out["reference"] = {"label": f"Power = work / time, {kj:.0f} kJ", "y": work / d,
-                                "work_label": f"Work = {kj:.0f} kJ at any duration", "work_kj": kj}  # fmt: skip
-        out["work"] = {
-            "title": "Work at best average power",
-            "y_label": "kJ",
-            "y_format": fmt.hint("num", "kJ", 1),
-            "lines": [ln["raw"] * d / 1e3 for ln in out_lines],
-            "observed": [ln["observed"]["raw"] * d / 1e3 for ln in out_lines] if monotone else None,
-        }
         out["table"] = ride_rows(lines, labels, cols) if len(d) else None
     for ln in out_lines:
         ln.pop("raw")
@@ -520,8 +506,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         if cap:
             note += f"{CAP_STR} "
     else:
-        note = (f"Recorded power. {mono}{rules}The dashed curve is constant work, P = W / t, fitted to the first "
-                f"{'monotone' if monotone else 'observed'} line. ")  # fmt: skip
+        note = f"Recorded power. {mono}{rules}"
     if skipped:
         note += f"{len(skipped)} {what} could not be read. "
     out["note"] = note + "Click a point or a table row to open the session that set it."
@@ -548,10 +533,10 @@ def efforts(
     dates, empty for open), and with ``compare`` ("dates" for cmp_from..cmp_through, or a number of days ending
     today) a second line; for runs, those of ``surface`` (road, trail or all; empty for the fit's). With
     ``monotone`` (the default) each line comes monotone (with bands for runs under a fit with draws) and as
-    observed; without, as observed only, with its own bands, notes and the reference fitted to it. Runs:
+    observed; without, as observed only, with its own bands and notes. Runs:
     grade-adjusted pace under the fit's grade factor and the race-distance table, and with ``capability`` (the
-    default) the main line's capability estimate, from 1 min to 12 h, with its times in the table; rides: power,
-    the constant-work reference curve, work against duration and the standard-duration table. The tables' records
+    default) the main line's capability estimate, from 1 min to 12 h, with its times in the table; rides: power
+    and the standard-duration table. The tables' records
     are always from the monotone curve."""
     out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, monotone, sessions,
                   capability)  # fmt: skip

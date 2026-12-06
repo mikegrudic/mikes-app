@@ -146,15 +146,6 @@ def contenders(best: np.ndarray, m: int) -> np.ndarray:
     return out
 
 
-def constant_work(best: np.ndarray, durations: np.ndarray = DURATIONS) -> float | None:
-    """The work W of the curve P = W / t fitted to ``best`` in log P over the grid's durations (log-spaced, so
-    each decade counts about equally): log W = mean(log(P t)). None without positive values."""
-    ok = np.isfinite(best) & (np.asarray(best) > 0)
-    if not ok.any():
-        return None
-    return float(np.exp(np.mean(np.log(best[ok] * durations[ok]))))
-
-
 def monotone(best: np.ndarray) -> np.ndarray:
     """Running maximum from the long end along the last axis: the best at each duration or any longer one. NaN (no
     session that long) stays NaN."""

@@ -196,7 +196,7 @@ def test_a_spike_sets_the_record_until_flagged_and_exclusion_leaves_a_session_ou
     assert at(out, 0, 60) >= at(after, 0, 60)  # pace: no faster without it
 
 
-def test_rides_power_with_the_constant_work_curve(root, client):
+def test_rides_power(root, client):
     _ids, fid = seed_rides(root)
     out = efforts(client, fid)
     assert out["sport"] == "ride" and out["title"] == "Best power by duration" and not out["y_invert"]
@@ -204,14 +204,9 @@ def test_rides_power_with_the_constant_work_curve(root, client):
     (line,) = out["lines"]
     assert line["label"] == "All (4 rides)" and not line["bands"] and "lo68" not in line
     # the rides hold their power for whole minutes, so the 1 s and 60 s bests agree
-    p = np.array(line["y"], float)
     assert at(out, 0, 1) == pytest.approx(at(out, 0, 60)) and at(out, 0, 600) < at(out, 0, 60)
-    # the reference curve P = W / t, W the geometric mean of P t over the grid, and work against duration
-    d = np.array(out["x"], float)
-    work = np.exp(np.mean(np.log(p * d)))
-    assert np.allclose(out["reference"]["y"], work / d) and out["reference"]["work_kj"] == pytest.approx(work / 1e3)
-    assert np.allclose(out["work"]["lines"][0], p * d / 1e3)
-    assert f"{work / 1e3:.0f} kJ" in out["reference"]["label"]
+    # power only: no constant-work reference, no work chart
+    assert "reference" not in out and "work" not in out and "constant work" not in out["note"]
     # rides do not depend on the fit: the cache is the profile's
     assert (root / "profiles/me/cache/efforts_ride.npz").is_file()
 
@@ -519,14 +514,9 @@ def test_without_the_monotone_curve_the_observed_line_has_its_own_bands_and_note
     assert off["table"] == on["table"] and "monotone curve takes" in off["table"]["note"]
 
 
-def test_rides_reference_follows_the_main_line(root, client):
+def test_rides_table_is_from_the_monotone_curve(root, client):
     _, fid = seed_rides(root)
     on, off = efforts(client, fid), efforts(client, fid, monotone="false")
-    d = np.array(off["x"], float)
-    p = np.array(off["lines"][0]["y"], float)
-    assert np.allclose(off["reference"]["y"], np.exp(np.mean(np.log(p * d))) / d)
-    assert np.allclose(off["work"]["lines"][0], p * d / 1e3) and off["work"]["observed"] is None
-    assert "fitted to the first observed line" in off["note"] and "fitted to the first monotone line" in on["note"]
     assert off["table"] == on["table"]
     r = client.get(f"/api/p/me/fits/{fid}/efforts.csv", params={"monotone": "false"})
     assert r.text == client.get(f"/api/p/me/fits/{fid}/efforts.csv").text

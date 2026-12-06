@@ -1072,27 +1072,13 @@ export async function mount(el, ctx) {
     const x = { label: 'duration', log: true, ticks: e.x_ticks, range: e.x_range, format: e.x_format };
     const main = build(e.lines.map((ln) => ln.y), e.lines.map((ln) => ln.observed?.y), true);
     if (e.capability) addCapability(main, e.capability);
-    if (e.reference) {
-      main.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
-      main.data.push(e.reference.y);
-      main.items.push([e.reference.label, VGA.gray, 'dash']);
-    }
     const box = plotBox('m-eff m-fill');
     const plots = [plotHead(e.title, main.items, 'm-plothead m-h4'), box];
-    let work = null, wbox = null;
-    if (e.work) {
-      work = build(e.work.lines, e.work.observed || [], false);
-      work.series.push({ label: 'Constant work', color: VGA.gray, dash: [4, 3] });
-      work.data.push(e.x.map(() => e.reference?.work_kj ?? null));
-      if (e.reference) work.items.push([e.reference.work_label, VGA.gray, 'dash']);
-      wbox = plotBox('m-effwork m-fill');
-      plots.push(plotHead(e.work.title, work.items, 'm-plothead m-h4'), wbox);
-    }
     // the fit's sessions that are no longer usable, said under the toolbar
     const top = [bar, e.sessions_note ? h('p', { class: 'm-note m-efflost' }, e.sessions_note) : null];
-    // the runs' wide table goes under the plot; the rides' narrow one beside their two plots, in a folding column
+    // the runs' wide table goes under the plot; the rides' narrow one beside it, in a folding column
     if (!e.table) clear(panel, top, plots, h('p', { class: 'm-note' }, e.note));
-    else if (!e.work) clear(panel, top, plots, effortsTable(e.table, q, false), h('p', { class: 'm-note' }, e.note));
+    else if (e.sport !== 'ride') clear(panel, top, plots, effortsTable(e.table, q, false), h('p', { class: 'm-note' }, e.note));
     else {
       const open = st.effTable !== false;
       const handle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', title: open ? 'Hide the table' : 'Show the table',
@@ -1103,7 +1089,6 @@ export async function mount(el, ctx) {
     setTimeout(() => {
       draw('efforts', box, { ...main, group: EFFORT_GROUP, onPick: pick(main.lineOf), x,
         y: { label: e.y_label, format: e.y_format, invert: e.y_invert, ticks: e.y_ticks || undefined, range: e.y_range || undefined } });
-      if (work) draw('effwork', wbox, { ...work, group: EFFORT_GROUP, onPick: pick(work.lineOf), x, y: { label: e.work.y_label, format: e.work.y_format, log: true } });
     });
   }
 

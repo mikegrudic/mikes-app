@@ -61,7 +61,7 @@ def test_runs_tooltip_and_click_through_to_the_session(model):
     assert aid in httpx.get(f"{model.base}/api/p/me/activities?sport=run").text
 
 
-def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
+def test_comparison_line_and_rides(model, tmp_path):
     open_view(model)
     model.locator("select[aria-label='Compare with']").select_option("dates")
     cmp_from = model.locator("input[aria-label='Compare from']")
@@ -77,11 +77,11 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     model.reload()
     model.get_by_role("tab", name="Data and Modeling", exact=True).click()
     model.locator(".m-left select[name=sport]").select_option("ride")
-    model.locator(".m-effwork canvas").first.wait_for()
+    model.locator(".m-eff canvas").first.wait_for()
     head = model.locator("[data-tab=efforts] .m-plothead")
     expect(head.first).to_contain_text("Best power by duration")
-    expect(head.first).to_contain_text("Power = work / time")
-    expect(head.nth(1)).to_contain_text("Work at best average power")
+    expect(head.first).not_to_contain_text("work")  # no constant-work line
+    expect(model.locator("[data-tab=efforts] .m-effplots .uplot")).to_have_count(1)  # the power curve alone
     expect(head.first).not_to_contain_text("68 %")  # recorded power: no band
     expect(model.locator("[data-tab=efforts] label", has_text="Capability estimate")).to_be_hidden()  # runs only
     model.wait_for_timeout(300)
@@ -89,7 +89,6 @@ def test_comparison_line_and_rides_with_the_work_plot(model, tmp_path):
     p = model.locator(".m-eff").evaluate(POINT)
     model.mouse.move(over["x"] + p["x"], over["y"] + p["y"])
     expect(model.locator(".m-eff .chart-tip")).to_contain_text(re.compile(r"rides\) \d+ W\n .*into it"))
-    expect(model.locator(".m-effwork .chart-tip")).to_contain_text(re.compile(r"\d kJ"))
     # the rides' table sits in a side column that folds, and saves as CSV
     side = model.locator(".m-effside .m-efftable")
     expect(side).to_contain_text("5 min")
