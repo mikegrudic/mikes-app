@@ -2,7 +2,8 @@
 
 ## Install
 
-The app installs with [uv](https://docs.astral.sh/uv/) (tested with 0.13.13). To get uv: `brew install uv`, or
+The app installs with [uv](https://docs.astral.sh/uv/) (tested with 0.13.13), which fetches it from GitHub with
+git, so you need both. To get uv: `brew install uv`, or
 
 ```
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -11,15 +12,14 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 Then install the app and start it:
 
 ```
-uv tool install "mikes-app[finder,garmin] @ git+ssh://git@github.com/mikegrudic/mikes-app"
+uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mikes-app"
 mikes-app
 ```
 
 `uv tool install` puts the app in an environment of its own and the `mikes-app` command in `~/.local/bin`; if
 that folder is not on your `PATH`, `uv tool update-shell` adds it.
 
-The repository is private, so the `git+ssh` address uses your GitHub SSH key. With a GitHub credential in git
-instead (for example after `gh auth setup-git`), use `git+https://github.com/mikegrudic/mikes-app`.
+If you use GitHub over SSH, the address `git+ssh://git@github.com/mikegrudic/mikes-app` works as well.
 
 The heart-rate engine, [hrmodel](https://github.com/mikegrudic/hrmodel), comes from GitHub with the app. The
 extras add the rest:

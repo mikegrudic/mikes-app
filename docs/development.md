@@ -3,7 +3,7 @@
 ## Setting up
 
 ```
-git clone git@github.com:mikegrudic/mikes-app && cd mikes-app
+git clone https://github.com/mikegrudic/mikes-app && cd mikes-app
 uv sync --extra test --extra finder --extra garmin   # .venv, as pyproject.toml says
 uv run playwright install chromium                   # only for the browser tests
 uv run pytest

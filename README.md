@@ -101,11 +101,11 @@ fitted without this run (and the rest of its cross-validation third); only its b
 
 ## Install and run
 
-Get [uv](https://docs.astral.sh/uv/) (`brew install uv`, or `curl -LsSf https://astral.sh/uv/install.sh | sh`),
-then:
+You need git and [uv](https://docs.astral.sh/uv/) (`brew install uv`, or
+`curl -LsSf https://astral.sh/uv/install.sh | sh`). Then:
 
 ```
-uv tool install "mikes-app[finder,garmin] @ git+ssh://git@github.com/mikegrudic/mikes-app"
+uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mikes-app"
 mikes-app                    # opens the app in its own window
 uv tool upgrade mikes-app    # later: update to the latest version
 ```
@@ -119,7 +119,7 @@ Your data stays on your machine, in `~/mikes-app-data/`.
 ## Development
 
 ```
-git clone git@github.com:mikegrudic/mikes-app && cd mikes-app
+git clone https://github.com/mikegrudic/mikes-app && cd mikes-app
 uv sync --extra test --extra finder --extra garmin
 uv run playwright install chromium    # for the browser tests
 uv run pytest

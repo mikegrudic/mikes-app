@@ -205,7 +205,7 @@ def client_installed() -> bool:
 
 NO_CLIENT = (
     "Garmin sync needs Garmin's client library: install the app again with the garmin extra, as in "
-    'uv tool install "mikes-app[finder,garmin] @ git+ssh://git@github.com/mikegrudic/mikes-app", then restart it.'
+    'uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mikes-app", then restart it.'
 )
 
 

@@ -4,10 +4,9 @@
 : `uv tool install` put the command in `~/.local/bin`, which is not on your `PATH`. Run `uv tool update-shell`
   and open a new terminal.
 
-The install fails to clone the repository
-: The repository is private. The `git+ssh` form needs an SSH key that GitHub accepts for your account (`ssh -T
-  git@github.com` checks it); the `git+https` form needs a GitHub credential in git, for example from `gh auth
-  setup-git`.
+The install fails to fetch from GitHub
+: uv fetches the app, hrmodel and vertmaxxer from GitHub with git: install git (`git --version` checks it), and
+  check that this computer can reach github.com.
 
 "pywebview is missing from this installation", or no window opens on Linux
 : The window needs the system's web view: on Linux, install with the `gtk` or `qt` extra (see
