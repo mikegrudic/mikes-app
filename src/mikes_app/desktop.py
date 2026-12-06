@@ -204,6 +204,7 @@ def show(url: str, root: Path, on_close=None) -> None:
 
     window.events.closing += closing
     if mac:
+        _cocoa_own_store()
         _cocoa_downloads()
         _cocoa_file_chooser()
         window.events.before_show += _cocoa_before_show
@@ -250,6 +251,44 @@ def _cocoa_app_name() -> None:
     info = NSBundle.mainBundle().infoDictionary()
     if info is not None:
         info["CFBundleName"] = TITLE
+
+
+# The window keeps the page's preferences in a web-view store of its own, under this fixed identifier: a pywebview
+# program in private mode (its default) clears the default store, which every program run by the same Python shares.
+# WebKit keeps the store in ~/Library/WebKit/<the Python's bundle id>/WebsiteDataStore/, outside the app's own
+# environment, so it outlasts upgrades. Needs macOS 14; before that the window uses the shared default store.
+STORE_ID = "6DA52F18-385F-49FF-AAEE-30D92EF8F732"
+_store_hooked = False
+
+
+def cocoa_store_dir() -> Path | None:
+    """Where WebKit keeps the window's store on macOS; None if this Python has no bundle identifier."""
+    from Foundation import NSBundle
+
+    bid = NSBundle.mainBundle().bundleIdentifier()
+    return Path.home() / "Library" / "WebKit" / bid / "WebsiteDataStore" / STORE_ID.lower() if bid else None
+
+
+def _cocoa_own_store() -> None:
+    """Start pywebview's web views on the window's own store. A WKWebView takes its store when it is created, so
+    this wraps the initializer of pywebview's WKWebView subclass."""
+    global _store_hooked
+    import objc
+    import WebKit
+    from Foundation import NSUUID
+    from webview.platforms.cocoa import BrowserView
+
+    if _store_hooked or not WebKit.WKWebsiteDataStore.respondsToSelector_("dataStoreForIdentifier:"):
+        return
+    host = BrowserView.WebKitHost
+
+    def initWithFrame_configuration_(self, frame, config):
+        uuid = NSUUID.alloc().initWithUUIDString_(STORE_ID)
+        config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.dataStoreForIdentifier_(uuid))
+        return objc.super(host, self).initWithFrame_configuration_(frame, config)
+
+    objc.classAddMethods(host, [initWithFrame_configuration_])
+    _store_hooked = True
 
 
 # 98.css draws text with `-webkit-font-smoothing: none`. WebKit obeys it and draws the pixel font aliased and thin;

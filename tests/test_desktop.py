@@ -299,3 +299,20 @@ def test_view_reload_loads_the_app_afresh():
     assert item.title == "Reload"
     item.function()
     assert w.loaded == ["http://127.0.0.1:1234/"]
+
+
+# ---- the window's web-view store (macOS) ---------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the store is the macOS web view's")
+def test_the_window_store_is_fixed_and_lives_outside_the_environment():
+    # a new identifier would be a new, empty store: everyone's window preferences gone
+    assert desktop.STORE_ID == "6DA52F18-385F-49FF-AAEE-30D92EF8F732"
+    pytest.importorskip("Foundation")
+    where = desktop.cocoa_store_dir()
+    if where is None:
+        pytest.skip("this Python has no bundle identifier")
+    assert where.parts[-2:] == ("WebsiteDataStore", desktop.STORE_ID.lower())
+    assert where.is_relative_to(Path.home() / "Library" / "WebKit")
+    # uv tool upgrade replaces the environment; the store is not in it
+    assert not where.is_relative_to(Path(sys.prefix).resolve()) and not where.is_relative_to(Path(sys.prefix))
