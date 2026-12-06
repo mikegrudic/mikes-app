@@ -91,3 +91,18 @@ def test_the_panel_folds_and_stays_folded(model):
     assert model.locator(".m-eqbox").count() == 0
     model.locator(".m-eqhead .m-fold").click()
     model.locator(".m-eqmath .katex").first.wait_for()
+
+
+def test_the_desktop_windows_smoothing_leaves_the_equations_their_own(model):
+    # the window smooths the pixel font (desktop.SMOOTHING_CSS); KaTeX keeps the panel's own antialiasing
+    from mikes_app.desktop import SMOOTHING_CSS
+
+    model.get_by_role("tab", name="Parameters").click()
+    model.locator(".m-eqmath .katex").first.wait_for()
+    smoothing = "sel => getComputedStyle(document.querySelector(sel)).webkitFontSmoothing"
+    assert model.evaluate(smoothing, ".m-tbl") == "none"  # 98.css, before
+    model.add_style_tag(content=SMOOTHING_CSS)
+    for sel in (".m-tbl", ".menubar .menu-title", "body"):
+        assert model.evaluate(smoothing, sel) == "auto", sel
+    for sel in (".m-eq .katex", ".m-eq .katex .mord"):
+        assert model.evaluate(smoothing, sel) == "antialiased", sel

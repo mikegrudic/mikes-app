@@ -252,15 +252,30 @@ def _cocoa_app_name() -> None:
         info["CFBundleName"] = TITLE
 
 
+# 98.css draws text with `-webkit-font-smoothing: none`. WebKit obeys it and draws the pixel font aliased and thin;
+# Firefox ignores it and smooths the text as macOS does. The window draws text as Firefox does; the equations keep
+# their own setting, which Firefox obeys too.
+SMOOTHING_CSS = ":not(.katex, .katex *) { -webkit-font-smoothing: auto !important; }"
+
+
 def _cocoa_before_show(window) -> None:
-    """WKWebView turns the Fullscreen API off unless told; the plots' fill-the-screen buttons need it."""
+    """WKWebView turns the Fullscreen API off unless told; the plots' fill-the-screen buttons need it. And text is
+    smoothed (SMOOTHING_CSS), from the start of every page."""
+    import WebKit
     from webview.platforms.cocoa import BrowserView
 
-    prefs = BrowserView.instances[window.uid].webview.configuration().preferences()
+    config = BrowserView.instances[window.uid].webview.configuration()
+    prefs = config.preferences()
     if prefs.respondsToSelector_("setElementFullscreenEnabled:"):
         prefs.setElementFullscreenEnabled_(True)
     else:  # before macOS 12.3
         prefs.setValue_forKey_(True, "fullScreenEnabled")
+    style = f"Object.assign(document.createElement('style'), {{textContent: {json.dumps(SMOOTHING_CSS)}}})"
+    source = f"document.documentElement.append({style})"
+    script = WebKit.WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(
+        source, WebKit.WKUserScriptInjectionTimeAtDocumentStart, True
+    )
+    config.userContentController().addUserScript_(script)
 
 
 def _cocoa_downloads() -> None:
