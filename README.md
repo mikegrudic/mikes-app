@@ -56,13 +56,18 @@ so heart rate creeps up through a long effort and lingers after it. Each session
 
 ```math
 \begin{aligned}
-\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,\tau \\
+\mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,\tau(\mathrm{HR}), \qquad
+\tau(\mathrm{HR}) = \tau\,\exp[\beta_\tau\,(\mathrm{HR} - 145\ \mathrm{bpm})\,/\,10\ \mathrm{bpm}] \\
 \mathrm{HR}_{\mathrm{eq}} &= h + k\,P + d\,W \\
 \mathrm{d}W/\mathrm{d}t &= \max(0,\ P - p_{\mathrm{d}}) - W/\tau_{\mathrm{w}}
 \end{aligned}
 ```
 
-On rides, heart rate falls with a time constant of its own: $\tau_{\downarrow}$ replaces $\tau$ while
+The fast time constant depends on heart rate, rising and falling alike: $\tau$ is its value at 145 bpm and
+$\beta_\tau$ its change per 10 bpm on a log scale. This is the default for new fits (**τ depends on HR**); it cut
+held-out error on 10 of 12 datasets tested (road runs, trail runs and rides of three people) and tied on the other
+two. Without it
+$\tau$ is a constant, and on rides heart rate then falls with a time constant of its own, $\tau_{\downarrow}$, while
 $\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$.
 
 For runs, the effort is speed times a grade factor fitted to your own data:
@@ -87,8 +92,9 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | $\mathrm{HR}$, $h$ | heart rate, and the session's baseline | bpm | bpm |
 | $P$ | effort | m/s | 100 W |
 | $k$ | heart rate per unit of effort | bpm per m/s | bpm per 100 W |
-| $\tau$, $\tau_{\mathrm{w}}$ | fast and slow time constants | s | s |
-| $\tau_{\downarrow}$ | fast time constant while heart rate falls | | s |
+| $\tau$, $\tau_{\mathrm{w}}$ | fast (at 145 bpm) and slow time constants | s | s |
+| $\beta_\tau$ | change of the fast time constant with heart rate, log scale | per 10 bpm | per 10 bpm |
+| $\tau_{\downarrow}$ | without τ(HR): fast time constant while heart rate falls | | s |
 | $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
@@ -97,9 +103,10 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | power, cad | recorded power and cadence | | W, rpm |
 | $c_{\mathrm{cad}}$ | cadence cost | | W per rpm |
 
-**Fitted**: $k$, $\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms (and
-$\tau_{\downarrow}$ for rides) are shared by the sessions in the window; $h$ is fitted per session. For rides
-$p_{\mathrm{d}}$ is 0 unless you fit it. The held-out error comes from cross-validation.
+**Fitted**: $k$, $\tau$, $\beta_\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms
+($\tau_{\downarrow}$ instead of $\beta_\tau$ for rides fitted without τ(HR)) are shared by the sessions in the
+window; $h$ is fitted per session. For rides $p_{\mathrm{d}}$ is 0 unless you fit it. The held-out error comes from
+cross-validation.
 
 **Uncertainty**: a bootstrap over sessions gives each parameter's interval; rolling windows use a
 delete-one-session jackknife instead.
