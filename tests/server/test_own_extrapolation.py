@@ -178,3 +178,39 @@ def test_no_curve_but_strava_reads_stravas_table(client, monkeypatch, tmp_path):
     with pytest.raises(AssertionError, match="Strava"):  # the spy works
         client.post(f"/api/p/me/routes/{rid}/plan", json={"curve": "strava"})
 
+
+def hiking_fit(n=4, hours=2.0, seed=1):
+    """A fit to synthetic trail runs whose grades sweep evenly over ±40 %, run at 3 m/s within ±10 % and hiked at
+    0.7 m/s up and 0.9 m/s down past that; and its sessions."""
+    rng = np.random.default_rng(seed)
+    sessions = []
+    for i in range(n):
+        t = np.arange(0.0, hours * 3600, 2.0)
+        g = 40 * (2 * np.abs((t / 1800 + i / n) % 2 - 1) - 1)
+        v = np.where(g > 10, 0.7, np.where(g < -10, 0.9, 3.0))
+        s = make_session(t, np.r_[110.0, np.full(len(t) - 1, np.nan)], {"v": v, "g": g}, id=f"h{i}",
+                         start=T0 + timedelta(days=2 * i))  # fmt: skip
+        s.hr = RUN.predict(TRUE, np.full(len(t), rng.normal(60, 2)), s) + rng.normal(0, 1, len(t))
+        sessions.append(s)
+    f = fit(RUN, sessions, fix={"d": 0.0, "p_d": 2.5, "tau_w": 700.0})
+    f.ensemble = jackknife(f, n_draws=50)
+    return f, sessions
+
+
+def test_slow_hiking_on_steep_grades_counts_toward_the_support(client):
+    from mikes_app.jobs.kinds import fit as fit_kind
+
+    f, sessions = hiking_fit()
+    d = F.fits_dir(client.root, "me") / FID
+    f.save(d)
+    w = np.ones(len(sessions))
+    fit_kind.Checks(None, None, [], f.ensemble, []).save(d, RUN, sessions, w)
+    with np.load(d / "curve.npz") as z:
+        g, minutes = z["grade_pct"], z["minutes"]
+    assert g[0] <= -37 and g[-1] >= 37 and np.all(minutes > 0)  # 20 min within ±2 % of each grade
+    old = grade_curve_table(RUN, f.ensemble, sessions, w)  # moving only above 1 m/s
+    assert old["grade_pct"][0] >= -11 and old["grade_pct"][-1] <= 11
+    meta = {"id": FID, "sport": "run", "name": "Hiking", "window": {"kind": "single"}, "surface": "trail"}
+    (d / "meta.json").write_text(json.dumps(meta))
+    c = curve_store.load_curve(client.root, "me", publish(client, surface="trail"))
+    assert c.support == (g[0], g[-1]) and np.array_equal(c.minutes[np.isin(c.grade, g)], minutes)

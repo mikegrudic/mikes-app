@@ -27,7 +27,8 @@ import numpy as np
 from hrmodel.fit import Ensemble, bootstrap, cross_validate, fit, grade_curve_table, jackknife, scored
 from hrmodel.models import RunGapModel
 
-from mikes_app.core.curves import GradeCurve
+from mikes_app.core.curves import TABLE_GRADES, GradeCurve
+from mikes_app.server.pace import STOPPED_M_PER_S
 from mikes_app.store import fits as F
 
 MIN_DRAWS = 10  # a stopped bootstrap with fewer replicates falls back to the jackknife
@@ -81,6 +82,12 @@ def cv_by_surface(sessions, preds, grp) -> dict | None:
     return out
 
 
+def grade_table(model, ens, sessions, w, surface=None) -> dict:
+    """hrmodel's grade table over TABLE_GRADES, counting every sample that is not stopped as moving, so that grades
+    hiked slowly reach the support."""
+    return grade_curve_table(model, ens, sessions, w, grades=TABLE_GRADES, min_speed=STOPPED_M_PER_S, surface=surface)
+
+
 def fixed_curve_model(name, tau_hr=False):
     if name == "flat":
         return RunGapModel(curve=lambda g: np.ones_like(g), tau_hr=tau_hr)
@@ -117,14 +124,14 @@ class Checks:
         if not hasattr(model, "grade_factor"):
             return
         if not F.is_joint(model):
-            np.savez(d / "curve.npz", **grade_curve_table(model, self.ensemble, sessions, w))
+            np.savez(d / "curve.npz", **grade_table(model, self.ensemble, sessions, w))
             return
         grp = groups(model, sessions)
         for g in F.SURFACES:
             on = np.array([x == g for x in grp])
             if on.any():
                 ss = [s for s, k in zip(sessions, on) if k]
-                np.savez(d / F.curve_file(g), **grade_curve_table(model, self.ensemble, ss, w[on], surface=g))
+                np.savez(d / F.curve_file(g), **grade_table(model, self.ensemble, ss, w[on], surface=g))
         F.save_h_typ_by(d, self.ensemble)
 
 

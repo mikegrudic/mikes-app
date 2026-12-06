@@ -666,7 +666,8 @@ def curve(pid: str, fid: str, request: Request):
     out = dict(next(iter(tabs.values())))
     g = np.unique(np.concatenate([t["grade"] for t in tabs.values()]))  # every grade a curve covers
     # the published curves for comparison, a few grades past the fitted range
-    gg = np.arange(max(-30.0, (g[0] if len(g) else 0) - 8), min(30.0, (g[-1] if len(g) else 0) + 8) + 1, 1.0)
+    lo, hi = TABLE_GRADES[0], TABLE_GRADES[-1]
+    gg = np.arange(max(lo, (g[0] if len(g) else 0) - 8), min(hi, (g[-1] if len(g) else 0) + 8) + 1, 1.0)
     out["comparators"] = {"grade": gg, **{c: GradeCurve.load(c)(gg) for c in ("strava", "garmin", "minetti")}}
     joint = F.is_joint(fit.model_name)
     if joint:

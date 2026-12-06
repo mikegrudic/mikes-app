@@ -133,7 +133,9 @@ them, and **All** or a double-click shows everything.
 
 For a model with a grade factor (the built-in running model): the fitted factor against grade with 68 % and 95 %
 bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover; and the minutes of moving data at
-each grade. A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each
+each grade. Your data cover a grade when at least 20 minutes of moving time (anything faster than standing still,
+hiking included) lie within ±2 % of it, at it and at every grade between it and flat. Older fits counted only
+time faster than 1 m/s and no grade past ±30 %; fit again for the support your steep hiking gives. A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each
 over the grades its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail
 curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
 
