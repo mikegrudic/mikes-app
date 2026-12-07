@@ -1,17 +1,16 @@
 """Fit an HR model to a profile's sessions, cross-validate it, bootstrap it, and store it.
 
-Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file
-in the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road |
-trail | both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve),
-trail_scale (with separate_curves: also the trail effort factor s_t), window {kind: single | boxcar | exp, days,
-until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible; default
-none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides: fit
-p_d, else it is 0), fit_p_d (runs: the same; fitted when the request leaves it out, as before the option), tau_hr
-(the fast time constant depends on HR; rides: in place of tau_dn), grade_form (runs: hrmodel's grade form,
-"quad" or "quad_linear"), n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava,
-Garmin and flat curves too, with the fit's dynamics; runs), workers, start_from (a fit id to warm-start from,
-single start), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it left out as
-``strap_left_out``).
+Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file in
+the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road | trail |
+both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve), window {kind:
+single | boxcar | exp, days, until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before
+it is eligible; default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form,
+threshold (rides: fit p_d, else it is 0), fit_p_d (runs: the same; fitted when the request leaves it out, as before
+the option), tau_hr (the fast time constant depends on HR; rides: in place of tau_dn), grade_form (runs: hrmodel's
+grade form, "quad" or "quad_linear"), n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the
+fixed Strava, Garmin and flat curves too, with the fit's dynamics; runs), workers, start_from (a fit id to
+warm-start from, single start), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it
+left out as ``strap_left_out``).
 
 Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
 finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.

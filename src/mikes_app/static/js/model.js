@@ -23,7 +23,7 @@ const RUN_PD_TIP = 'Fit p_d, the speed below which the slow stage does not build
   + 'Off: p_d = 0, so the slow stage builds from any effort.';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, trail_scale: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -244,12 +244,10 @@ export async function mount(el, ctx) {
   const runPdBox = check('fit_p_d', 'Threshold p_d');
   runPdBox.title = RUN_PD_TIP;
   const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel, runPdBox);
-  // Road + trail only; s_t only with a curve per surface
-  const separateBox = check('separate_curves', 'Separate grade curves', { onchange: () => syncForm() });
+  // Road + trail only
+  const separateBox = check('separate_curves', 'Separate grade curves');
   separateBox.title = 'A grade curve for road runs and one for trail runs, the rest of the model shared. Off: one grade curve for every run.';
-  const scaleBox = check('trail_scale', 'Trail effort factor s_t');
-  scaleBox.title = 'Also fit s_t, the effort of flat trail running relative to road: trail effort is s_t × speed × the trail grade factor.';
-  const bothOpts = h('div', { class: 'm-row' }, separateBox, scaleBox);
+  const bothOpts = h('div', { class: 'm-row' }, separateBox);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
   const TAU_HR_TIP = 'The fast time constant depends on heart rate, rising and falling alike: τ(HR) = τ · exp(β_τ (HR − 145) / 10), '
     + 'with τ its value at 145 bpm. Off: one τ.';
@@ -295,7 +293,6 @@ export async function mount(el, ctx) {
     rideOpts.hidden = st.sport !== 'ride';
     strapBox.hidden = st.sport !== 'run';
     bothOpts.hidden = st.sport !== 'run' || st.surface !== 'both';
-    scaleBox.hidden = !st.separate_curves;
     tauNote.hidden = st.sport !== 'ride';
     gradeBox.hidden = st.sport !== 'run';
     tauBox.title = TAU_HR_TIP + (st.sport === 'ride' ? TAU_DN_TIP : '');
@@ -318,7 +315,7 @@ export async function mount(el, ctx) {
       window: { kind: st.kind, days: num(st.days), until: st.until || null, from: st.from || null },
       robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
       cad_form: st.cad_form, threshold: st.threshold, fit_p_d: st.sport === 'run' ? st.fit_p_d : null,
-      separate_curves: st.separate_curves, trail_scale: st.separate_curves && st.trail_scale,
+      separate_curves: st.separate_curves,
       tau_hr: st.tau_hr,
       grade_form: st.sport === 'run' ? (st.steep_linear ? 'quad_linear' : 'quad') : null,
       n_boot: num(st.n_boot) ?? 200,
@@ -491,7 +488,6 @@ export async function mount(el, ctx) {
       h('h4', {}, 'Parameters'),
       simpleTable([{ key: 'name', title: 'Name' }, { key: 'label', title: 'Meaning' }, { key: 'value_str', title: 'Value', num: 1 },
         { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params.map((p) => ({ ...p, name: paramName(p) }))),
-      s.params_note ? h('p', { class: 'm-note' }, s.params_note) : null,
       s.derived.length ? [h('h4', {}, s.derived.some((d) => d.key.endsWith('_trail'))
         ? 'Derived quantities (road at its typical baseline, trail the trail offset above it)' : 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },

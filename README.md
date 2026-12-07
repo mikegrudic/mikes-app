@@ -83,9 +83,8 @@ A quadratic all the way overshoots on steep pitches, as the cost of running meas
 linearly there; the straight tails predicted held-out trail runs better and road runs as well. This is the default
 for new fits (**Linear on steep grades**); without it $q(g) = g^2$ at every grade.
 
-Fitted on road and trail together, all runs share one grade curve; as options, trail runs get a grade curve of their
-own, with everything else shared, and a factor $s_{\mathrm{t}}$ on their effort. Their higher baselines are reported
-as the trail offset.
+Fitted on road and trail together, all runs share one grade curve; as an option, trail runs get a grade curve of
+their own, with everything else shared. Their higher baselines are reported as the trail offset.
 
 For rides, it is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
 

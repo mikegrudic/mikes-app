@@ -87,7 +87,7 @@ def test_requests_carry_the_option():
     assert F.normalize({"grade_form": NEW, "model": "mine.py"})["grade_form"] is None
     with pytest.raises(ValueError, match="grade_form"):
         F.normalize({"grade_form": "cubic"})
-    for p in ({}, {"surface": "both", "separate_curves": True, "trail_scale": True}):
+    for p in ({}, {"surface": "both", "separate_curves": True}):
         on = F.build_model(None, F.normalize({**p, "grade_form": NEW, "tau_hr": True}))
         off = F.build_model(None, F.normalize(p))
         assert on.grade_form == NEW and on.options["grade_form"] == NEW and on.options["tau_hr"] is True

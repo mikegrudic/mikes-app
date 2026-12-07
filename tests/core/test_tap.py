@@ -39,16 +39,9 @@ def test_with_p_d_at_zero_delta_is_one_number():
     assert p.time_s == pytest.approx(g.time_s, rel=1e-12) and p.tap_delta == pytest.approx(0.25)
 
 
-def test_conversion_with_trail_effort_scale_and_draws():
-    t = Tap(
-        offset=6.0,
-        k=12.0,
-        slow=12.0,
-        p_d=2.5,
-        s_t=1.1,
-        draws=np.array([[6.0, 12.0, 12.0, 2.5, 1.0], [3.0, 12.0, 0.0, 2.5, 1.0]]),
-    )
-    assert t.trail_speed(U) == pytest.approx((U - 0.25) / 1.1)  # trail effort is s_t times its GAP speed
+def test_conversion_with_draws():
+    t = Tap(offset=6.0, k=12.0, slow=12.0, p_d=2.5, draws=np.array([[6.0, 12.0, 12.0, 2.5], [3.0, 12.0, 0.0, 2.5]]))
+    assert t.trail_speed(U) == pytest.approx(U - 0.25)
     assert t.delta(U, 0) == pytest.approx(0.25) and t.delta(U, 1) == pytest.approx(0.25)  # 3 / 12
     assert Tap(offset=40.0, k=12.0, slow=12.0, p_d=2.5).trail_speed(1.0) == 0.0  # the offset alone is more
 
@@ -130,8 +123,7 @@ def test_delta_interval_and_the_time_interval():
     track = rolling_route()
     rng = np.random.default_rng(0)
     K = 80
-    draws = np.column_stack([rng.normal(6, 1.5, K), rng.normal(12, 1, K), rng.normal(12, 2, K), np.full(K, 2.5),
-                             np.ones(K)])  # fmt: skip
+    draws = np.column_stack([rng.normal(6, 1.5, K), rng.normal(12, 1, K), rng.normal(12, 2, K), np.full(K, 2.5)])
     tap = Tap(offset=6.0, k=12.0, slow=12.0, p_d=2.5, draws=draws, surface="trail")
     p = plan(track, curve(), PlanSettings(target=("tap", 1 / U)), tap=tap)
     lo, hi = p.tap_delta_ci

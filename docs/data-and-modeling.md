@@ -116,10 +116,9 @@ rules**. **Clear ticks** clears them.
   problems in its tooltip.
 
 **Surface** (runs)
-: **Road**, **Trail** or **Road + trail**. Road + trail fits both together with one grade curve. Two options,
-  shown for Road + trail, change that (see [Road and trail together](models.md#road-and-trail-together)):
-  **Separate grade curves** gives each surface a grade curve of its own, and with it **Trail effort factor s_t**
-  also fits $s_{\mathrm{t}}$, the effort of flat trail running relative to road.
+: **Road**, **Trail** or **Road + trail**. Road + trail fits both together with one grade curve.
+  **Separate grade curves**, shown for Road + trail, gives each surface a grade curve of its own (see
+  [Road and trail together](models.md#road-and-trail-together)).
 
 **Cadence** (rides)
 : The cadence term: **linear**, **quadratic**, **cubic** or **none**.

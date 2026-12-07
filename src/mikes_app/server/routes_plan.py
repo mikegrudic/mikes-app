@@ -174,7 +174,7 @@ def _tap_of(d: str, mtime: float) -> tuple[pacing.Tap | None, str | None]:
 
     def params(th):
         k, _, dd, p_d, tau_w = th[:5]
-        return [k, dd * tau_w, p_d, model.scale(th, "trail")]
+        return [k, dd * tau_w, p_d]
 
     ens = fit.ensemble
     draws = None

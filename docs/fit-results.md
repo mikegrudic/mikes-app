@@ -28,8 +28,7 @@ Sessions, a menu offers it), and a double-click shows everything again.
 
 **Parameters**
 : Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
-  one means. With **Trail effort factor s_t**, a note under the table says how to read $s_{\mathrm{t}}$: 1 means
-  trail costs as much as road per unit of grade-adjusted speed, and the additive difference is the trail offset.
+  one means.
 
 **Derived quantities**
 : Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
@@ -38,13 +37,12 @@ Sessions, a menu offers it), and a double-click shows everything again.
   250 W and its fast share. A fit with separate grade curves gives the run quantities on road, at the road runs'
   typical baseline, and on trail, the **trail offset** above it, and the offset itself: each trail run's baseline
   minus the road runs' trend at its date, their weighted median, with a bootstrap interval (see
-  [the model](models.md#road-and-trail-together)). A note under the table says how it was found. With
-  $s_{\mathrm{t}}$, the steady heart rate on trail includes it.
+  [the model](models.md#road-and-trail-together)). A note under the table says how it was found.
 
 **Steady-state heart rate**
 : The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
   with 68 % and 95 % bands. For a fit with separate grade curves, on road at the road runs' typical baseline; on
-  trail it is the trail offset higher (and, with $s_{\mathrm{t}}$, at $s_{\mathrm{t}}$ times the effort).
+  trail it is the trail offset higher.
 
 The bands are approximate: with a few dozen sessions their width is itself uncertain by 15 to 20 %.
 
@@ -143,7 +141,7 @@ each grade. Your data cover a grade when at least 20 minutes of moving time (any
 hiking included) lie within ±2 % of it, at it and at every grade between it and flat. Older fits counted only
 time faster than 1 m/s and no grade past ±30 %; fit again for the support your steep hiking gives. A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each
 over the grades its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail
-curve…**). The curves are grade-only: $s_{\mathrm{t}}$ is not in them.
+curve…**).
 
 **Publish…**
 : Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or

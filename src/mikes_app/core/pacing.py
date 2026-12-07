@@ -188,15 +188,14 @@ def _speed_at(y, k, slow, p_d):
 
 @dataclass(eq=False)
 class Tap:
-    """What TAP needs from a joint road + trail fit: the trail offset (bpm) and the steady state's k, slow = d tau_w,
-    p_d and trail's effort scale s_t, at the estimate and under ``draws`` (K, 5) in that order; and ``surface``,
-    where the plan is trail: "road" (nowhere), "trail" (everywhere) or "segments" (a searched route's flags)."""
+    """What TAP needs from a joint road + trail fit: the trail offset (bpm) and the steady state's k, slow = d tau_w
+    and p_d, at the estimate and under ``draws`` (K, 4) in that order; and ``surface``, where the plan is trail:
+    "road" (nowhere), "trail" (everywhere) or "segments" (a searched route's flags)."""
 
     offset: float
     k: float
     slow: float
     p_d: float
-    s_t: float = 1.0
     draws: np.ndarray | None = None
     surface: str = "road"
 
@@ -205,14 +204,14 @@ class Tap:
         return 0 if self.draws is None else len(self.draws)
 
     def _params(self, j=None):
-        return (self.offset, self.k, self.slow, self.p_d, self.s_t) if j is None else tuple(self.draws[j])
+        return (self.offset, self.k, self.slow, self.p_d) if j is None else tuple(self.draws[j])
 
     def trail_speed(self, u, j=None) -> float:
         """Trail GAP speed with the steady heart rate of flat road at speed u (draw j); 0 when the offset alone is
         more heart rate than u's."""
-        off, k, slow, p_d, s_t = self._params(j)
+        off, k, slow, p_d = self._params(j)
         y = _rise(u, k, slow, p_d) - off
-        return _speed_at(y, k, slow, p_d) / s_t if y > 0 else 0.0
+        return _speed_at(y, k, slow, p_d) if y > 0 else 0.0
 
     def delta(self, u, j=None) -> float:
         """delta: TAP speed u less the trail GAP speed it matches."""

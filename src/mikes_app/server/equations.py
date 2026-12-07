@@ -16,8 +16,7 @@ from mikes_app.server import fmt
 # One colour per parameter name. Each reads as text on white (contrast 4.5:1 or more) and stands apart from black
 # text; the nine are spread as far as such colours go under protanopia and deuteranopia. Runs and rides never share
 # a view, so the rides' cadence terms and falling time constant take the grade terms' colours. The trail terms
-# are lighter or darker shades of the road ones'; s_t, which scales trail effort, a lighter one of k's; beta_tau,
-# which scales tau, a lighter one of tau's.
+# are lighter or darker shades of the road ones'; beta_tau, which scales tau, a lighter one of tau's.
 PARAM_COLORS = {
     "h": "#907326",
     "k": "#0f64bf",
@@ -31,7 +30,6 @@ PARAM_COLORS = {
     "a_t": "#cc3a52",
     "b_t": "#0b5b58",
     "c_t": "#5e51a7",
-    "s_t": "#1f6fd1",
     "c_cad": "#a82b40",
     "c_cad2": "#0f7f7b",
     "tau_dn": "#433a77",
@@ -52,7 +50,6 @@ SYMBOLS = {
     "a_t": r"a_{\mathrm{t}}",
     "b_t": r"b_{\mathrm{t}}",
     "c_t": r"c_{\mathrm{t}}",
-    "s_t": r"s_{\mathrm{t}}",
     "c_cad": r"c_{\mathrm{cad}}",
     "c_cad2": r"c_{\mathrm{cad2}}",
     "tau_dn": r"\tau_{\downarrow}",
@@ -62,8 +59,7 @@ UNITS = {
     "run_gap": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
                 "a": "", "b": "", "c": "", "beta_tau": "per 10 bpm"},
     "run_gap_surfaces": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
-                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "s_t": "×",
-                         "beta_tau": "per 10 bpm"},
+                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "beta_tau": "per 10 bpm"},
     "ride_power": {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
                    "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s", "beta_tau": "per 10 bpm"},
 }  # fmt: skip
@@ -175,9 +171,8 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
             lines += [r"P &= v\,f(g)", curve("f", "@a", "@b", "@c")]
         else:
             ft = r"f_{\mathrm{t}}"
-            trail = r"@s_t\,v\," if opts.get("trail_scale") else r"v\,"
             lines += [
-                rf"P &= \begin{{cases}} v\,f(g) & \text{{road}} \\ {trail}{ft}(g) & \text{{trail}} \end{{cases}}",
+                rf"P &= \begin{{cases}} v\,f(g) & \text{{road}} \\ v\,{ft}(g) & \text{{trail}} \end{{cases}}",
                 curve("f", "@a", "@b", "@c"),
                 curve(ft, "@a_t", "@b_t", "@c_t"),
             ]
@@ -282,9 +277,7 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
         form = fit.model_options.get("cad_form")
         notes.insert(
             0,
-            WHERE[fit.model_name]
-            + (" C is 0 while coasting." if form else "")
-            + (" Trail effort is also scaled by s_t." if fit.model_options.get("trail_scale") else ""),
+            WHERE[fit.model_name] + (" C is 0 while coasting." if form else ""),
         )
         if fit.model_options.get("grade_form", "quad") != "quad":
             notes.insert(1, STEEP_NOTE)

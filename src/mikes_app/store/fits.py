@@ -213,15 +213,15 @@ def list_models(root: Path) -> list[dict]:
 
 def build_model(root: Path, params: dict) -> HRModel:
     """The model a (normalized) fit request names: for runs, one grade curve, or with separate_curves the joint
-    road + trail model (with trail_scale, its trail effort factor s_t), its grade curves of grade_form; with
-    tau_hr, the fast time constant a function of HR (on rides in place of tau_dn)."""
+    road + trail model, its grade curves of grade_form; with tau_hr, the fast time constant a function of HR (on
+    rides in place of tau_dn)."""
     sport = params["sport"]
     tau_hr = params["tau_hr"]
     if params["model"] == "builtin":
         if sport == "run":
             form = params.get("grade_form") or "quad"
             if params["separate_curves"]:
-                return RunGapSurfacesModel(trail_scale=params["trail_scale"], tau_hr=tau_hr, grade_form=form)
+                return RunGapSurfacesModel(tau_hr=tau_hr, grade_form=form)
             return RunGapModel(tau_hr=tau_hr, grade_form=form)
         cad = params["cad_form"]
         return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"],
@@ -368,8 +368,8 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     "quad" when the request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name,
     grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the
     request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and
-    for runs of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only with
-    separate_curves), else false."""
+    separate_curves (runs of both surfaces: the joint model; else false). A stored request's trail_scale (the dropped
+    trail effort factor s_t) may be false and is left out; true is refused."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -408,6 +408,8 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     if strap_only is not True and strap_only is not False:
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     separate = sport == "run" and surface == "both" and bool(p.get("separate_curves", False))
+    if p.get("trail_scale"):
+        raise ValueError("the trail effort factor s_t (trail_scale) is no longer offered: send the request without it")
     model = p.get("model") or "builtin"
     builtin_run = sport == "run" and model == "builtin"
     form = (p.get("grade_form") or "quad") if builtin_run else None
@@ -427,7 +429,6 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
         "fit_p_d": fit_p_d,
         "separate_curves": separate,
-        "trail_scale": separate and bool(p.get("trail_scale", False)),
         "tau_hr": model == "builtin" and bool(p.get("tau_hr", False)),
         "grade_form": form,
         "n_boot": n_boot,

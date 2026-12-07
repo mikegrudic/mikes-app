@@ -81,7 +81,7 @@ def test_requests_carry_the_option():
     assert F.normalize({"tau_hr": True, "model": "mine.py"})["tau_hr"] is False
     for p, names in (
         ({}, RUN),
-        ({"surface": "both", "separate_curves": True, "trail_scale": True}, (*RUN, "a_t", "b_t", "c_t", "s_t")),
+        ({"surface": "both", "separate_curves": True}, (*RUN, "a_t", "b_t", "c_t")),
         ({"sport": "ride"}, RIDE),
     ):
         on = F.build_model(None, F.normalize({**p, "tau_hr": True}))
