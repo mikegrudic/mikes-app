@@ -51,10 +51,10 @@ def stored_track(client, rid):
     return read_gpx(client.get(f"/api/p/me/routes/{rid}/gpx").content)
 
 
-def metrics(client, rid, **body):
+def planned(client, rid, **body):
     r = client.post(f"/api/p/me/routes/{rid}/plan", json=body)
     assert r.status_code == 200, r.text
-    return {m["key"]: m for m in r.json()["metrics"]}
+    return r.json()
 
 
 def hill(n=400):
@@ -132,8 +132,9 @@ def test_course_round_trip(client, reverse):
     np.testing.assert_allclose(track.time - track.time[0], p.elapsed_s[near], atol=0.5)  # whole seconds
     assert track.time[-1] - track.time[0] == 21600
     # timed, as a GPX with times is: the default plan is the recorded time, and the plan is compared with it
-    m = metrics(client, out["id"], overlay=True)
-    assert m["time"]["value"] == m["actual_time"]["value"] == 21600
+    j = planned(client, out["id"])
+    elapsed = next(r for r in j["recorded"]["rows"] if r["key"] == "elapsed")
+    assert {m["key"]: m for m in j["metrics"]}["time"]["value"] == elapsed["time"]["value"] == 21600
 
 
 def test_course_points_become_waypoints(client):
@@ -164,7 +165,7 @@ def test_connect_course_without_timestamps(client):
     np.testing.assert_allclose(track.lon, lon, atol=1e-6)
     np.testing.assert_allclose(track.ele, ele, atol=0.11)  # the enhanced altitude, not the altitude 7 m off
     assert out["distance_m"] == pytest.approx(float(np.sum(pacing.haversine(lat[:-1], lon[:-1], lat[1:], lon[1:]))))
-    assert "actual_time" not in metrics(client, out["id"], overlay=True)  # nothing recorded to compare
+    assert planned(client, out["id"], overlay=True)["recorded"] is None  # nothing recorded to compare
     # a course without a name takes the file's
     assert upload(client, connect_course(lat, lon, ele, name=None), "Hill repeats.fit")["name"] == "Hill repeats"
 

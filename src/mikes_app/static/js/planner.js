@@ -39,7 +39,8 @@ const HOLDS = [
   { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch in proportion to its effort by the grade adjustment' },
   { value: 'tap', label: 'TAP', tip: 'Even terrain-adjusted pace: even GAP, with trail slower by δ so that its heart rate matches flat road' },
 ];
-const lower = (s) => s[0].toLowerCase() + s.slice(1);
+// A strip's lines in order: the plan, the recording, the recording's TAP
+const LINES = [VGA.navy, VGA.red, VGA.green];
 
 let uid = 0;
 const id = (s) => `plan-${s}-${++uid}`;
@@ -102,7 +103,7 @@ export function mount(el, ctx) {
     targetUnit[t.field] = h('span', { class: 'plan-unit' }, t.unit);
     return (targetRow[t.field] = h('div', {}, labelled(t.label, input, targetUnit[t.field]), h('div', { class: 'plan-ci-row' }, targetCi[t.field])));
   });
-  const defaultBtn = h('button', { type: 'button', title: 'Twice world-record pace over the flat-equivalent distance, or the GPX time' }, 'Default');
+  const defaultBtn = h('button', { type: 'button', title: "The GPX's elapsed time, for a route recorded with times; otherwise twice the world-record time for its flat-equivalent distance" }, 'Default');
   defaultBtn.addEventListener('click', () => {
     settings.target = null;
     run();
@@ -310,6 +311,7 @@ export function mount(el, ctx) {
 
   // Centre outputs live in their own children so other panels can share the containers.
   const metricsEl = h('div', { class: 'plan-metrics' });
+  const recordedEl = h('div', { class: 'plan-recorded' }); // the GPX's own figures, for a route recorded with times
   const stripsEl = h('div', { class: 'plan-strips' });
   const splitsEl = h('div', { class: 'plan-splits' });
   const splitsHead = h('div', { class: 'plan-splits-head' });
@@ -573,9 +575,7 @@ export function mount(el, ctx) {
     searchedBtn.textContent = as ? 'Plan ordinarily' : 'Plan as searched';
     searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and the grade adjustment below instead` : "Use the search's own elevation and its road and trail grade adjustments";
     el.classList.toggle('as-searched', !!as);
-    const t = res.targets;
-    const held = t.hold.value === 'pace' ? 'pace' : t.hold.value.toUpperCase();
-    driverNote.textContent = `Even ${held}, ${t.is_default ? 'default target' : `set from ${lower(TARGETS.find((x) => x.field === t.driver).label)}`}`;
+    driverNote.textContent = res.targets.note;
     techHint.textContent = `One per line: start-end % extra effort, in ${u} along the route as shown.`;
 
     for (const lv of [68, 95]) {
@@ -603,6 +603,20 @@ export function mount(el, ctx) {
     clear(metricsEl, res.metrics.map((m) =>
       h('div', { class: 'plan-metric', 'data-key': m.key, title: m.tip || null }, h('span', { class: 'plan-metric-label' }, m.label), h('span', { class: 'plan-metric-value' }, m.str))));
     if (!ctx.slots.metrics.contains(metricsEl)) ctx.slots.metrics.append(metricsEl);
+    renderRecorded(res.recorded);
+  }
+
+  // A row of headings, then one per time: elapsed and moving.
+  function renderRecorded(r) {
+    if (!r) return recordedEl.remove();
+    const head = h('tr', {}, h('th', { class: 'plan-recorded-title' }, r.title),
+      r.columns.map((c) => h('th', { 'data-key': c.key, title: c.tip || null }, c.title)));
+    const rows = r.rows.map((row) => h('tr', { 'data-key': row.key },
+      h('th', { title: row.tip }, row.label),
+      r.columns.map((c) => h('td', { 'data-key': c.key, title: row[c.key].tip || null }, row[c.key].str))));
+    clear(recordedEl, h('table', {}, h('tbody', {}, head, rows)), h('div', { class: 'plan-recorded-caption' }, r.caption));
+    recordedEl.title = r.tip;
+    if (!ctx.slots.metrics.contains(recordedEl)) ctx.slots.metrics.append(recordedEl);
   }
 
   function renderStrips(res) {
@@ -614,7 +628,7 @@ export function mount(el, ctx) {
       if (!shownStrips[s.key]) continue;
       // Every series has a value wherever it covers the route, so an empty point is a real gap (a stop, a pace past
       // the slowest drawn) and the line breaks there.
-      const series = s.series.map((ser, i) => ({ label: ser.label, color: i ? VGA.red : VGA.navy, step: ser.step ? 'after' : false }));
+      const series = s.series.map((ser, i) => ({ label: ser.label, color: LINES[i], step: ser.step ? 'after' : false }));
       const y = { ...s.y, format: s.y_format };
       const data = [s.x, ...s.series.map((ser) => ser.y)];
       const bands = [];
@@ -624,7 +638,7 @@ export function mount(el, ctx) {
         bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy, of: 1 });
       }
       const legend = [
-        s.series.length > 1 ? s.series.map((ser, i) => h('span', { class: 'plan-key' }, h('i', { style: { background: i ? VGA.red : VGA.navy } }), ser.label)) : null,
+        s.series.length > 1 ? s.series.map((ser, i) => h('span', { class: 'plan-key' }, h('i', { style: { background: LINES[i] } }), ser.label)) : null,
         s.band ? h('span', { class: 'plan-key band' }, h('i', { class: `stipple-${s.band.level}` }), s.band.label) : null,
       ];
       const plot = h('div', { class: 'plan-strip-plot' });
@@ -766,6 +780,7 @@ export function mount(el, ctx) {
     hr.chart?.destroy();
     hr.chart = hr.el = null;
     metricsEl.remove();
+    recordedEl.remove();
     stripsEl.remove();
     splitsEl.remove();
     overlay.el.hidden = true;

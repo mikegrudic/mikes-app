@@ -112,8 +112,9 @@ def test_the_plan_shows_the_recorded_times(client):
     j = client.post(f"/api/p/me/routes/{rid}/plan", json={"overlay": True}).json()
     assert j["has_times"]
     metrics = {m["key"]: m for m in j["metrics"]}
-    assert metrics["actual_time"]["value"] == pytest.approx(30 * 60 - 2)  # one record every 2 s
-    assert metrics["time"]["value"] == metrics["actual_time"]["value"]  # the default target: the recording's time
+    elapsed = j["recorded"]["rows"][0]
+    assert elapsed["key"] == "elapsed" and elapsed["time"]["value"] == pytest.approx(30 * 60 - 2)  # a record every 2 s
+    assert metrics["time"]["value"] == elapsed["time"]["value"]  # the default target: the recording's time
     pace = next(s for s in j["strips"] if s["key"] == "pace")
     assert [s["label"] for s in pace["series"]] == ["Plan", "Actual (GPX)"]
     assert j["splits"]["rows"][0]["actual"] is not None
@@ -126,6 +127,6 @@ def test_four_hours_at_one_second(client):
     assert len(detail["track"]["lat"]) == MAX_POINTS < 4 * 3600
     j = client.post(f"/api/p/me/routes/{rid}/plan", json={"overlay": True}).json()
     assert j["has_times"]
-    assert {m["key"]: m for m in j["metrics"]}["actual_time"]["value"] == 4 * 3600 - 1
+    assert j["recorded"]["rows"][0]["time"]["value"] == 4 * 3600 - 1
     assert all(len(s["x"]) <= MAX_POINTS for s in j["strips"])
     assert len(j["track"]["lat"]) == MAX_POINTS

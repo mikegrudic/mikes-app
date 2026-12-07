@@ -66,7 +66,7 @@ def test_average_tap_target(app, import_route, tmp_path):
     tap.press("Enter")
     expect(metric(app, "tap")).to_have_text("11:00 /mi")
     expect(tap).to_have_class("plan-target driver")
-    expect(app.locator(".plan-driver")).to_have_text("Even GAP, set from average TAP")
+    expect(app.locator(".plan-driver")).to_have_text("Even GAP · Typed: average TAP")
     # a road grade adjustment: no trail, so the TAP is the GAP
     expect(app.locator("input.plan-target[name=gap]")).to_have_value("11:00")
     expect(metric(app, "delta")).to_contain_text(" m/s (")

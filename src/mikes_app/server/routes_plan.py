@@ -13,6 +13,8 @@ trail curves, so the plan's time is the time the search budgeted.
 
 The plan's model (``fit``) is a run fit, the current one by default; it gives Average TAP, the heart-rate strip
 and, unless a curve is chosen, the grade adjustment (see ``Ctx``).
+
+A route recorded with timestamps also gets the recording's own figures (``recorded_out``), apart from the plan's.
 """
 
 import csv
@@ -70,6 +72,7 @@ class Target(BaseModel):
 
 
 HOLD_NAMES = {"pace": "pace", "gap": "GAP", "tap": "TAP"}
+TARGET_NAMES = {"time": "Total time", "gap": "Average GAP", "pace": "Average pace", "tap": "Average TAP"}
 
 
 class PlanSettingsIn(BaseModel):
@@ -119,9 +122,8 @@ def parse_target(t: Target, unit: str) -> tuple[str, float]:
         value = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
     else:
         m = re.fullmatch(r"\s*(\d+):([0-5]?\d)\s*", t.text)
-        what = {"gap": "Average GAP", "pace": "Average pace", "tap": "Average TAP"}[t.field]
         if not m:
-            raise ValueError(f"{what} must be m:ss per {unit}, e.g. 10:30, not {t.text!r}")
+            raise ValueError(f"{TARGET_NAMES[t.field]} must be m:ss per {unit}, e.g. 10:30, not {t.text!r}")
         value = (int(m[1]) * 60 + int(m[2])) / pacing.UNIT_M[unit]
     if value <= 0:
         raise ValueError("the target must be more than zero")
@@ -455,6 +457,19 @@ def _range_str(lo, hi, fmt_one) -> str | None:
     return None if a == b else f"{a}–{b}"
 
 
+def target_note(c: Ctx, s: PlanSettingsIn) -> str:
+    """What the plan holds even, and where its target came from."""
+    held = f"Even {HOLD_NAMES[s.hold]}"
+    if s.target is not None:
+        name = TARGET_NAMES[s.target.field]
+        source = f"Typed: {name[0].lower()}{name[1:]}"
+    elif c.plan.timed:
+        source = f"Default: the GPX's elapsed time ({hms(c.plan.default_time_s)})"
+    else:
+        source = "Default: twice the world-record time for the route's flat-equivalent distance"
+    return f"{held} · {source}"
+
+
 def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     p, u = c.plan, c.units
     driver = s.target.field if s.target else "time"
@@ -463,6 +478,7 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     out = {
         "driver": driver,
         "is_default": s.target is None,
+        "note": target_note(c, s),
         "hold": {"value": s.hold, "bias_why": BIAS_IGNORED if s.hold == "pace" else None,
                  "tap_why": None if c.tap else f"Even TAP needs a run fit with road and trail grade curves: {c.tap_why}."},
         "time": {"text": hms(p.time_s), "value": p.time_s},
@@ -499,7 +515,8 @@ METRIC_TIPS = {
 }
 
 
-def metrics(c: Ctx, actual: bool = False) -> list[dict]:
+def metrics(c: Ctx) -> list[dict]:
+    """The plan's numbers; the recording's are in ``recorded``."""
     p, u = c.plan, c.units
     rows = []
 
@@ -531,11 +548,58 @@ def metrics(c: Ctx, actual: bool = False) -> list[dict]:
         if held != "tap":
             add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
         add("delta", "Trail δ", p.tap_delta, tap_delta_str(c), tap_delta_tip(c))
-    if actual and p.overlay is not None:
-        recorded = float(p.overlay.time_s[-1] - p.overlay.time_s[0])
-        add("actual_time", "Recorded time", recorded, fmt.duration(recorded))
-        add("actual_gap", "Recorded GAP", recorded / p.flat_m, fmt.pace(recorded / p.flat_m, u))
     return rows
+
+
+def adjustment_name(c: Ctx) -> str:
+    """The plan's grade adjustment, by name."""
+    if c.searched is not None:
+        return "the search's road and trail grade adjustments"
+    if c.paired:
+        return f"{c.fit_meta.get('name') or c.fit_id}'s road and trail curves"
+    return c.curve_info["name"]
+
+
+def recorded_out(c: Ctx) -> dict | None:
+    """The As recorded group: the GPX's elapsed and moving time, each with its average pace, GAP and TAP (see
+    pacing.Recorded); None for a route without timestamps. Neither the target nor the hold changes it."""
+    ov = c.plan.overlay
+    if ov is None:
+        return None
+    r, u = ov.recorded, c.units
+    stopped = f"{pacing.STOPPED_M_PER_S:g} m/s ({fmt.pace(1 / pacing.STOPPED_M_PER_S, u)})"
+    no_tap = None if c.tap else f"TAP needs a run fit with road and trail grade curves: {c.tap_why}."
+    if c.tap is None:
+        tap_by = f"no TAP: {c.tap_why}"
+    else:
+        model = (c.fit_meta or {}).get("name") or c.fit_id
+        tap_by = f"TAP by the model, {model}" if model else "TAP by the model"
+
+    def cell(value, text, tip=None):
+        return {"value": value, "str": text, "tip": tip}
+
+    tips = {"elapsed": "From the first timestamp to the last, stops included",
+            "moving": f"Only the stretches covered at {stopped} or faster"}  # fmt: skip
+    rows = []
+    for key in ("elapsed", "moving"):
+        t = r.moving_s if key == "moving" else r.elapsed_s
+        pace, gap, tap = r.averages(key == "moving")
+        rows.append({"key": key, "label": key.capitalize(), "tip": tips[key], "time": cell(t, fmt.duration(t)),
+                     "pace": cell(pace, fmt.pace(pace, u)), "gap": cell(gap, fmt.pace(gap, u)),
+                     "tap": cell(tap, fmt.pace(tap, u), no_tap)})  # fmt: skip
+    columns = [{"key": "time", "title": "Time"}, {"key": "pace", "title": "Pace"}, {"key": "gap", "title": "GAP"},
+               {"key": "tap", "title": "TAP", "tip": no_tap}]  # fmt: skip
+    return {
+        "title": "As recorded",
+        "columns": columns,
+        "rows": rows,
+        "caption": f"From the GPX's timestamps. GAP by {adjustment_name(c)}; {tap_by}.",
+        "tip": f"The route as run, from its GPX's timestamps; the target and Hold constant do not change it. Moving "
+        f"counts only the stretches covered at {stopped} or faster. Pace is the time over the distance; GAP over "
+        "the flat-equivalent distance, by the plan's grade adjustment with its technical sections; TAP over the "
+        "TAP-equivalent distance, each moving stretch counted at the TAP whose GAP on its surface is the "
+        "stretch's own (on road its GAP, on trail faster by δ), stopped stretches not at all.",
+    }
 
 
 def tap_delta_str(c: Ctx) -> str:
@@ -561,9 +625,10 @@ def tap_delta_tip(c: Ctx) -> str:
 
 def split_rows(c: Ctx, actual: bool) -> list[dict]:
     """The split table as numbers (seconds, display units), None where a row has no value. With ``actual`` and a
-    recorded route, also the recorded time at each mark."""
+    recorded route, also the recorded time at each mark, and each split's recorded GAP and, with a Tap, TAP over its
+    recorded time."""
     ov = c.plan.overlay if actual else None
-    rows, prev = [], 0.0
+    rows, prev, prev_tap = [], 0.0, 0.0
     for sp in c.plan.splits:
         x = sp.distance_m / c.unit_m
         whole_unit = f"{round(x)}" if abs(x - round(x)) < 1e-6 else f"{x:.2f}"
@@ -571,7 +636,7 @@ def split_rows(c: Ctx, actual: bool) -> list[dict]:
         r = {"kind": sp.kind, "mark": mark, "x": x, "gain": None, "split": None, "split_lo": None, "split_hi": None,
              "pace": None, "gap": None, "tap": None, "cum": sp.elapsed_s, "cum_lo": sp.elapsed_lo,
              "cum_hi": sp.elapsed_hi,
-             "actual": None, "diff": None, "actual_gap": None, "actual_cum": None}  # fmt: skip
+             "actual": None, "diff": None, "actual_gap": None, "actual_tap": None, "actual_cum": None}  # fmt: skip
         if ov is not None:
             r["actual_cum"] = float(np.interp(sp.distance_m, ov.distance_m, ov.time_s))
         if sp.kind != "passing":
@@ -584,6 +649,10 @@ def split_rows(c: Ctx, actual: bool) -> list[dict]:
                 r["diff"] = r["actual"] - sp.duration_s
                 r["actual_gap"] = r["actual"] / flat if flat else None
                 prev = r["actual_cum"]
+                if ov.tap_m is not None:
+                    tap_at = float(np.interp(sp.distance_m, ov.distance_m, ov.tap_m))
+                    r["actual_tap"] = r["actual"] / (tap_at - prev_tap) if tap_at > prev_tap else None
+                    prev_tap = tap_at
         rows.append(r)
     return rows
 
@@ -603,6 +672,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
     data = split_rows(c, actual)
     compared = any(r["actual_cum"] is not None for r in data)
     with_tap = tap_column(c) and not compared  # beside the recorded columns it would crowd the table
+    actual_tap = compared and c.plan.overlay.tap_m is not None
 
     def timed(mid, lo, hi):
         return with_range(fmt.duration(mid), dur_range(lo, hi) if lo is not None else None)
@@ -630,6 +700,9 @@ def splits(c: Ctx, actual: bool = False) -> dict:
             row["actual_gap"] = mmss(r["actual_gap"], u) if r["actual_gap"] is not None else fmt.MISSING
             row["actual_cumulative"] = fmt.duration(r["actual_cum"])
             row["num"].update(actual=r["actual"], diff=d, actual_gap=r["actual_gap"], actual_cumulative=r["actual_cum"])
+            if actual_tap:
+                row["actual_tap"] = mmss(r["actual_tap"], u) if r["actual_tap"] is not None else fmt.MISSING
+                row["num"]["actual_tap"] = r["actual_tap"]
         rows.append(row)
     mode = c.settings.split_mode
     title = "Waypoint splits" if mode == "waypoints" else "Mile splits" if c.unit == "mi" else "Kilometer splits"
@@ -647,6 +720,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
             {"key": "actual", "title": "Actual split", "align": "right"},
             {"key": "diff", "title": "vs plan", "align": "right"},
             {"key": "actual_gap", "title": "Actual GAP", "align": "right"},
+            *([{"key": "actual_tap", "title": "Actual TAP", "align": "right"}] if actual_tap else []),
             {"key": "actual_cumulative", "title": "Actual cumulative", "align": "right"},
         ]
     return {"title": title, "columns": columns, "rows": rows}
@@ -671,7 +745,10 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
     with_tap = tap_column(c)
     head += [f"Pace (/{c.unit})", f"GAP (/{c.unit})", *([f"TAP (/{c.unit})"] if with_tap else []), "Cumulative",
              *bounds("Cumulative")]  # fmt: skip
-    head += ["Actual split", "Actual - plan", f"Actual GAP (/{c.unit})", "Actual cumulative"] if compared else []
+    actual_tap = compared and c.plan.overlay.tap_m is not None
+    if compared:
+        head += ["Actual split", "Actual - plan", f"Actual GAP (/{c.unit})",
+                 *([f"Actual TAP (/{c.unit})"] if actual_tap else []), "Actual cumulative"]  # fmt: skip
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     w.writerow(head)
@@ -680,7 +757,9 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
         row += [t(r["split_lo"]), t(r["split_hi"])] if banded else []
         row += [per_unit(r["pace"]), per_unit(r["gap"]), *([per_unit(r["tap"])] if with_tap else []), t(r["cum"])]
         row += [t(r["cum_lo"]), t(r["cum_hi"])] if banded else []
-        row += [t(r["actual"]), t(r["diff"]), per_unit(r["actual_gap"]), t(r["actual_cum"])] if compared else []
+        if compared:
+            row += [t(r["actual"]), t(r["diff"]), per_unit(r["actual_gap"]),
+                    *([per_unit(r["actual_tap"])] if actual_tap else []), t(r["actual_cum"])]  # fmt: skip
         w.writerow(row)
     return out.getvalue()
 
@@ -811,10 +890,14 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
 
     gap = per_unit(p.gap_pace_s_per_m)
     a_gap = (c.x(ov.grid_distance_m), recorded(ov.gap_pace_s_per_m)) if ov else None
+    # per unit, with a Tap, the recording's TAP beside its GAP
+    a_tap = recorded(ov.step_tap_pace_s_per_m, False) if step and ov and ov.tap_m is not None else None
     out.append(strip("gap", f"GAP (min/{c.unit})", gap, per_unit(p.steps.gap_pace_s_per_m), a_gap,
                      recorded(ov.step_gap_pace_s_per_m, False) if ov else None,
-                     y=_pace_y([gap] + ([a_gap[1]] if ov else []), c.unit),
+                     y=_pace_y([gap] + ([a_gap[1]] if ov else []) + ([a_tap] if a_tap is not None else []), c.unit),
                      fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
+    if a_tap is not None:
+        out[-1]["series"].append({"label": "Actual TAP (GPX)", "y": stepped(a_tap), "step": True})
     return out
 
 
@@ -1037,7 +1120,8 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "has_times": p.timed,
         "targets": targets(c, body),
         "default_target": {"field": "time", "text": hms(p.default_time_s)},
-        "metrics": metrics(c, body.overlay),
+        "metrics": metrics(c),
+        "recorded": recorded_out(c),
         "notes": notes(c, body),
         "surface": surface_out(c),
         "track": thin({

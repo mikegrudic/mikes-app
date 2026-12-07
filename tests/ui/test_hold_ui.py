@@ -33,7 +33,9 @@ def test_hold_constant(app, import_route, tmp_path):
     import_route(ESC)
     app.locator(".plan-metric").first.wait_for()
     note = app.locator(".plan-driver")
-    expect(note).to_have_text("Even GAP, default target")
+    expect(note).to_have_text(
+        "Even GAP · Default: twice the world-record time for the route's flat-equivalent distance"
+    )
     expect(hold(app, "GAP")).to_be_checked()
     expect(hold(app, "TAP")).to_be_disabled()
     expect(app.locator(".plan-hold label", has_text="TAP")).to_have_attribute(
@@ -43,13 +45,13 @@ def test_hold_constant(app, import_route, tmp_path):
     time_in = app.locator("input.plan-target[name=time]")
     time_in.fill("6:00:00")
     time_in.press("Enter")
-    expect(note).to_have_text("Even GAP, set from total time")
+    expect(note).to_have_text("Even GAP · Typed: total time")
     assert len(set(pace_column(app))) > 3  # slower on the climbs
 
     bias = app.locator(".plan-form input[name=bias]")
     expect(bias).to_be_enabled()
     choose(app, "Pace")
-    expect(note).to_have_text("Even pace, set from total time")
+    expect(note).to_have_text("Even pace · Typed: total time")
     expect(time_in).to_have_value("6:00:00")
     expect(time_in).to_have_class("plan-target driver")
     expect(app.locator(".plan-metric[data-key=initial_pace] .plan-metric-label")).to_have_text("Initial pace")
@@ -65,7 +67,7 @@ def test_hold_constant(app, import_route, tmp_path):
     gap_in = app.locator("input.plan-target[name=gap]")
     gap_in.fill("14:00")
     gap_in.press("Enter")
-    expect(note).to_have_text("Even pace, set from average GAP")
+    expect(note).to_have_text("Even pace · Typed: average GAP")
     expect(app.locator(".plan-metric[data-key=gap] .plan-metric-value")).to_have_text("14:00 /mi")
     assert len(set(pace_column(app))) == 1
 
@@ -75,15 +77,15 @@ def test_hold_constant(app, import_route, tmp_path):
     tap_ui.searched_route(app, root, fid)
     app.reload()
     app.locator("#route-list tbody tr", has_text="Escarpment, searched").click()
-    expect(note).to_have_text("Even TAP, set from average TAP")  # saved before holds existed: an even TAP
+    expect(note).to_have_text("Even TAP · Typed: average TAP")  # saved before holds existed: an even TAP
     expect(hold(app, "TAP")).to_be_enabled()
     expect(hold(app, "TAP")).to_be_checked()
     choose(app, "GAP")
-    expect(note).to_have_text("Even GAP, set from average TAP")
+    expect(note).to_have_text("Even GAP · Typed: average TAP")
     expect(app.locator("input.plan-target[name=tap]")).to_have_value("13:00")
     gap_even = app.locator("input.plan-target[name=gap]").input_value()
     choose(app, "TAP")
-    expect(note).to_have_text("Even TAP, set from average TAP")
+    expect(note).to_have_text("Even TAP · Typed: average TAP")
     expect(app.locator(".plan-metric[data-key=initial_tap] .plan-metric-label")).to_have_text("Initial TAP")
     # one TAP, one time, whichever is held: the GAP and its time follow
     expect(app.locator("input.plan-target[name=gap]")).to_have_value(gap_even)
@@ -93,6 +95,6 @@ def test_hold_constant(app, import_route, tmp_path):
         app.wait_for_timeout(300)
         app.screenshot(path=str(Path(SHOTS) / "hold_tap.png"))
         choose(app, "Pace")
-        expect(note).to_have_text("Even pace, set from average TAP")
+        expect(note).to_have_text("Even pace · Typed: average TAP")
         app.wait_for_timeout(300)
         app.screenshot(path=str(Path(SHOTS) / "hold_pace.png"))

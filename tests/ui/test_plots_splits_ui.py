@@ -162,12 +162,8 @@ def test_recorded_times_compare_with_the_plan(app):
     expect(actual).to_be_visible()
     keys = app.locator("[data-strip=pace] .plan-keys")
     expect(keys).not_to_contain_text("Actual")
-    expect(app.locator(".plan-metric[data-key=actual_gap]")).to_have_count(0)
     actual.click()
     expect(keys).to_contain_text("Actual (GPX)")
-    expect(app.locator(".plan-metric[data-key=actual_gap] .plan-metric-value")).to_have_text(
-        app.locator(".plan-metric[data-key=gap] .plan-metric-value").inner_text()  # the default target is its time
-    )
     app.get_by_role("tab", name="Splits", exact=True).click()
     head = app.locator(".plan-splits-table thead").inner_text().split("\t")
     assert [h.strip() for h in head][-4:] == ["Actual split", "vs plan", "Actual GAP", "Actual cumulative"]

@@ -647,10 +647,10 @@ def test_bias_moves_gap_not_flat(client):
     assert t1 == t0
 
 
-def test_recorded_times_join_the_splits_and_metrics(client):
+def test_recorded_times_join_the_splits(client):
     rid = add(client, TIMED)
     plain = plan_of(client, rid)
-    assert "actual" not in plain["splits"]["rows"][0] and "actual_gap" not in by_key(plain["metrics"])
+    assert "actual" not in plain["splits"]["rows"][0]
     j = plan_of(client, rid, overlay=True)
     p = core(TIMED)
     ov = p.overlay
@@ -664,14 +664,103 @@ def test_recorded_times_join_the_splits_and_metrics(client):
     np.testing.assert_allclose(
         [n["actual_gap"] for n in num], [n["actual"] / s.flat_m for n, s in zip(num, p.splits, strict=True)]
     )
-    # The default target is the recorded time, so the recording's average GAP is the plan's.
-    m = by_key(j["metrics"])
-    assert m["actual_time"]["str"] == m["time"]["str"] and m["actual_gap"]["str"] == m["gap"]["str"]
+    assert "actual_tap" not in [c["key"] for c in j["splits"]["columns"]]  # no Tap: no recorded TAP
     head = next(csv.reader(io.StringIO(client.post(f"/api/p/me/routes/{rid}/splits.csv", json={"overlay": True}).text)))
     assert head[-4:] == ["Actual split", "Actual - plan", "Actual GAP (/mi)", "Actual cumulative"]
     # A route without times has nothing to compare.
     untimed = plan_of(client, add(client), overlay=True)
-    assert "actual" not in untimed["splits"]["rows"][0] and "actual_gap" not in by_key(untimed["metrics"])
+    assert "actual" not in untimed["splits"]["rows"][0] and untimed["recorded"] is None
+
+
+def test_the_note_names_the_targets_source(client):
+    esc, timed = add(client), add(client, TIMED)
+    world = "Default: twice the world-record time for the route's flat-equivalent distance"
+    assert plan_of(client, esc)["targets"]["note"] == f"Even GAP · {world}"
+    assert plan_of(client, timed)["targets"]["note"] == "Even GAP · Default: the GPX's elapsed time (0:43:10)"
+    assert plan_of(client, timed, reverse=True)["targets"]["note"] == f"Even GAP · {world}"  # reversed: no times
+    for field, text, hold, note in (("time", "1:00:00", "gap", "Even GAP · Typed: total time"),
+                                    ("gap", "9:00", "pace", "Even pace · Typed: average GAP"),
+                                    ("pace", "12:00", "gap", "Even GAP · Typed: average pace")):  # fmt: skip
+        t = plan_of(client, timed, target={"field": field, "text": text}, hold=hold)["targets"]
+        assert t["note"] == note and not t["is_default"]
+
+
+def recorded_rows(j):
+    return {r["key"]: r for r in j["recorded"]["rows"]}
+
+
+def test_as_recorded(client):
+    """The GPX's own elapsed and moving figures, whatever the target and hold; without a Tap, no TAP, saying why."""
+    rid = add(client, TIMED)
+    j = plan_of(client, rid)
+    p = core(TIMED)
+    r = p.overlay.recorded
+    rows = recorded_rows(j)
+    assert [c["key"] for c in j["recorded"]["columns"]] == ["time", "pace", "gap", "tap"] and list(rows) == [
+        "elapsed", "moving"]  # fmt: skip
+    for key, t in (("elapsed", r.elapsed_s), ("moving", r.moving_s)):
+        pace, gap, _ = r.averages(key == "moving")
+        assert rows[key]["time"] == {"value": t, "str": fmt.duration(t), "tip": None}
+        assert rows[key]["pace"]["value"] == pace and rows[key]["gap"]["str"] == fmt.pace(gap, "imperial")
+        tap = rows[key]["tap"]
+        assert tap["value"] is None and tap["str"] == "—" and "there is no run fit yet" in tap["tip"]
+    assert rows["elapsed"]["time"]["value"] == p.overlay.time_s[-1] - p.overlay.time_s[0] == 2590
+    assert rows["moving"]["time"]["value"] < 2590 - 60  # the fixture's pause
+    # The default target is the recorded time, so the plan's averages are the recording's elapsed ones.
+    m = by_key(j["metrics"])
+    assert {k: rows["elapsed"][k]["value"] for k in ("time", "pace", "gap")} == {
+        k: m[k]["value"] for k in ("time", "pace", "gap")}  # fmt: skip
+    assert "actual_time" not in m and "actual_gap" not in m  # moved into the group
+    assert j["recorded"]["caption"] == "From the GPX's timestamps. GAP by Strava; no TAP: there is no run fit yet."
+    assert "0.2 m/s (134:07 /mi)" in rows["moving"]["tip"] and "technical sections" in j["recorded"]["tip"]
+    # nothing the plan sets changes it, nor does showing the recording on the plots
+    other = plan_of(client, rid, target={"field": "time", "text": "2:00:00"}, hold="pace", fatigue_pct=5, bias=0.02,
+                    overlay=True)  # fmt: skip
+    assert other["recorded"] == j["recorded"]
+    # but the terrain does: a technical section lengthens the flat-equivalent distance, so the same time is a faster GAP
+    tech = recorded_rows(plan_of(client, rid, technical="0.5-1 30"))
+    assert tech["moving"]["time"] == rows["moving"]["time"] and tech["moving"]["gap"]["value"] < rows["moving"]["gap"][
+        "value"]  # fmt: skip
+    assert plan_of(client, add(client))["recorded"] is None
+
+
+def test_recorded_tap(client, monkeypatch):
+    """With a Tap, the group's TAP and each split's recorded TAP, as core counts them; trail everywhere on a trail
+    grade adjustment."""
+    from mikes_app.server import routes_plan
+
+    tap = pacing.Tap(offset=6.0, k=12.0, slow=12.0, p_d=2.5)
+    monkeypatch.setattr(routes_plan, "tap_source", lambda root, pid, fid=None: (tap, None))
+    rid, cid = add(client, TIMED), stored(client, 60)
+    j = plan_of(client, rid, curve=cid, overlay=True, step_averages=True)
+    track, wps = read_gpx(TIMED)
+    p = pacing.plan(
+        track, wobbly(60), pacing.PlanSettings(), wps, tap=pacing.Tap(6.0, 12.0, 12.0, 2.5, surface="trail")
+    )
+    ov, r = p.overlay, p.overlay.recorded
+    rows = recorded_rows(j)
+    for key in ("elapsed", "moving"):
+        _, gap, tap_pace = r.averages(key == "moving")
+        assert rows[key]["tap"]["value"] == tap_pace < gap and rows[key]["tap"]["tip"] is None
+    assert j["recorded"]["caption"] == "From the GPX's timestamps. GAP by wobbly 60; TAP by the model."
+
+    cols = [c["key"] for c in j["splits"]["columns"]]
+    assert cols[-5:] == ["actual", "diff", "actual_gap", "actual_tap", "actual_cumulative"]
+    num = [row["num"] for row in j["splits"]["rows"]]
+    tap_len = np.diff(np.interp([s.distance_m for s in p.splits], ov.distance_m, ov.tap_m), prepend=0.0)
+    np.testing.assert_allclose([n["actual_tap"] for n in num], [n["actual"] for n in num] / tap_len, rtol=1e-12)
+    assert all(n["actual_tap"] < n["actual_gap"] for n in num)  # trail: faster in TAP than in GAP
+    assert j["splits"]["rows"][0]["actual_tap"] == fmt.pace(num[0]["actual_tap"], "imperial").split()[0]
+    gap = next(s for s in j["strips"] if s["key"] == "gap")
+    assert [s["label"] for s in gap["series"]] == ["Plan", "Actual (GPX)", "Actual TAP (GPX)"]
+    step_tap = np.r_[ov.step_tap_pace_s_per_m, ov.step_tap_pace_s_per_m[-1]]
+    np.testing.assert_array_equal(arr(gap["series"][2]["y"]), moving_pace(step_tap * (MI / 60), "mi"))
+    head = next(csv.reader(io.StringIO(client.post(f"/api/p/me/routes/{rid}/splits.csv",
+                                                   json={"overlay": True, "curve": cid}).text)))  # fmt: skip
+    assert head[-3:] == ["Actual GAP (/mi)", "Actual TAP (/mi)", "Actual cumulative"]
+    # per point, there is no recorded TAP to draw
+    gap = next(s for s in plan_of(client, rid, curve=cid, overlay=True)["strips"] if s["key"] == "gap")
+    assert len(gap["series"]) == 2
 
 
 # ---------------------------------------------------------------- what the plan holds even
