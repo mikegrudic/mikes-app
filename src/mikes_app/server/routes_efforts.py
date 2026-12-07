@@ -1,6 +1,6 @@
-"""The Model tab's Best efforts view: best grade-adjusted pace (runs) or power (rides) held for each duration, as
-observed and made monotone, for runs with a capability estimate, and a table from the monotone curve (race
-distances for runs, with the estimate's times; standard durations for rides), also as CSV."""
+"""The Model tab's Best efforts view: best grade-adjusted or terrain-adjusted pace (runs) or power (rides) held for
+each duration, as observed and made monotone, for runs with a capability estimate, and a table from the monotone curve
+(race distances for runs, with the estimate's times; standard durations for rides), also as CSV."""
 
 import csv
 import io
@@ -13,11 +13,13 @@ from fastapi import APIRouter, Query, Request, Response
 
 from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
+from mikes_app.core.pacing import STOPPED_M_PER_S
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import pace_from_speed
 from mikes_app.server.routes_activities import date_str
 from mikes_app.server.routes_meta import SPEED_STR
+from mikes_app.server.routes_plan import tap_or_why
 from mikes_app.server.routes_workouts import pace_ticks, pace_unit
 from mikes_app.store import activities as A
 from mikes_app.store import efforts as SE
@@ -40,6 +42,10 @@ MONO_STR = ("The monotone curve takes, at each duration, the best effort held fo
 SESSIONS = ("", "all", "range", "fit", "custom")  # all dates, the fit's dates, the fit's sessions, typed dates
 SURFACE_STR = {"road": "road runs", "trail": "trail runs", "all": "all runs"}
 BEYOND_STR = "population shape only"
+MODES = ("gap", "tap")  # runs' effort: grade-adjusted or terrain-adjusted pace
+ADJUSTED = {"gap": "grade-adjusted", "tap": "terrain-adjusted"}
+TAP_CAVEAT = ("TAP is a steady heart-rate equivalence, so for short all-out efforts it can overstate trail "
+              "ability.")  # fmt: skip
 CAP_STR = ("The capability estimate is the fastest pace you could hold for each duration: the median of curve "
            "shapes from a population of runners, each lowered until it touches your best efforts from 1 min, with "
            "bands from resampling the runs. It is solid where an effort comes within 5 % of it and dashed where "
@@ -205,18 +211,19 @@ def table_curve(line: SE.Line, lo: float) -> tuple[np.ndarray, E.Envelope, np.nd
     )
 
 
-def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: str, ens) -> dict:
-    """For each race distance, the first duration at which the monotone grade-adjusted speed covers it (see
-    ``E.cover_times`` and ``table_curve``), with the pace, a 68 % interval from the draws and the session that set
-    it; and with the main line's capability estimate, its time and 68 % interval."""
+def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: str, ens, mode: str = "gap") -> dict:
+    """For each race distance, the first duration at which the monotone GAP (or TAP, by ``mode``) speed covers it
+    (see ``E.cover_times`` and ``table_curve``), with the pace, a 68 % interval from the draws and the session that
+    set it; and with the main line's capability estimate, its time and 68 % interval."""
     unit = pace_unit(units)
+    pace_title = f"Record pace (/{unit})" if mode == "gap" else f"Record TAP (/{unit})"
     main = lines[0]
     d, mono, mono_draws = table_curve(main, E.DURATIONS[cols[0]])
     banded = main.mono_draws is not None and ens is not None and _band(ens, main.mono_draws[:, :1], 68)[0] is not None
     cmp_label = labels[1].split(" (")[0] if len(lines) > 1 else None
     cap = main.cap
     columns = [{"key": "name", "title": "Distance"}, {"key": "time", "title": "Record", "num": True},
-               {"key": "pace", "title": f"Record pace (/{unit})", "num": True}]  # fmt: skip
+               {"key": "pace", "title": pace_title, "num": True}]  # fmt: skip
     if banded:
         columns.append({"key": "interval", "title": "Record, 68 %", "num": True})
     columns.append({"key": "set", "title": "Set by"})
@@ -260,7 +267,7 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
             r["cmp_pace"] = pace_cell(ct / dist, units) if ok else ""
         rows.append(r)
     note = (
-        "Flat-equivalent, not race results. The record is where the monotone curve's grade-adjusted pace first "
+        f"Flat-equivalent, not race results. The record is where the monotone curve's {ADJUSTED[mode]} pace first "
         "covers each distance, interpolated between its durations; a session's longest stretch counts whole "
         "where it ends between them. It is not extrapolated past the longest effort. "
         f"{MONO_STR}"
@@ -268,9 +275,10 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
     if cap:
         note += (" The estimate is where the capability estimate covers the distance, from 1 min to 12 h; it is as "
                  "fast as the effort that sets its level was hard.")  # fmt: skip
-    title = "Grade-adjusted distance covered: records from the monotone curve" + (", and estimates" if cap else "")
+    title = (f"{ADJUSTED[mode].capitalize()} distance covered: records from the monotone curve"
+             + (", and estimates" if cap else ""))  # fmt: skip
     return {"title": title, "columns": columns, "rows": rows, "note": note, "unit": unit, "banded": banded,
-            "cmp_label": cmp_label, "estimate": bool(cap)}  # fmt: skip
+            "cmp_label": cmp_label, "estimate": bool(cap), "pace_title": pace_title}  # fmt: skip
 
 
 def outside(cap: C.Capability, v: np.ndarray, dist: float) -> str:
@@ -319,7 +327,7 @@ def table_csv(sport: str, table: dict) -> str:
     w = csv.writer(out, lineterminator="\n")
     cmp = table["cmp_label"]
     if sport == "run":
-        head = ["Distance", "Distance (m)", "Record", f"Record pace (/{table['unit']})"]
+        head = ["Distance", "Distance (m)", "Record", table["pace_title"]]
         head += ["Record 68 % low", "Record 68 % high"] if table["banded"] else []
         head += ["Set on", "From", "To", "Held for"]
         head += ["Estimate", "Estimate 68 % low", "Estimate 68 % high"] if table["estimate"] else []
@@ -359,10 +367,19 @@ def plural(n: int, what: str) -> str:
 
 def compute(request: Request, pid: str, fid: str, from_: str, through: str, compare: str, cmp_from: str,
             cmp_through: str, surface: str, monotone: bool = True, sessions: str = "",
-            capability: bool = True) -> dict:  # fmt: skip
+            capability: bool = True, mode: str = "gap") -> dict:  # fmt: skip
     root = request.app.state.root
     units = get_profile(root, pid)["units"]
     meta = F.read_meta(root, pid, fid)
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
+    tap = tap_why = None
+    if meta.get("sport") == "run":
+        tap, tap_why = tap_or_why(root, pid, fid)
+        mode = "tap" if mode == "tap" and tap is not None else "gap"  # without a Tap, GAP
+        tap = tap if mode == "tap" else None
+    else:
+        mode = None
     fit_lo, fit_hi = SE.fit_range(meta)
     fit_ids = set(F.load_fit(root, pid, fid).session_ids)
     # each range: (from, through) or (from, through, ids), with how its label starts ("fit" for the fit's set)
@@ -395,7 +412,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         today = datetime.now().astimezone().date()
         ranges.append((today - timedelta(days=int(compare) - 1), today))
         labels.append(range_label(None, None, int(compare)))
-    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges, surface or None, capability)
+    src, lines, skipped = SE.best_efforts(root, pid, fid, ranges, surface or None, capability, tap=tap)
     run = src.sport == "run"
     ens = src.fit.ensemble
     what = "rides" if not run else "runs" if src.surface == "all" else f"{src.surface} runs"
@@ -452,8 +469,10 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     values = _finite(arrays + [ln["observed"]["y"] for ln in out_lines if "observed" in ln])
     out = {
         "sport": src.sport,
-        "title": f"Best {'grade-adjusted pace' if run else 'power'} by duration"
+        "title": f"Best {ADJUSTED[mode] + ' pace' if run else 'power'} by duration"
         + ("" if main_set == "rides" else f", {main_set}"),
+        "mode": mode,
+        "tap_why": tap_why,
         "set": main_set,
         "sessions": sessions or "custom",
         "in_force": in_force,
@@ -469,9 +488,10 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     }
     if run:
         lo, hi = (float(values.min()) * 0.98, float(values.max()) * 1.02) if len(values) else (None, None)
-        out.update(y_label=f"GAP, min/{unit}", y_format=fmt.hint("pace", f"/{unit}"), y_invert=True,
+        tag = " TAP" if tap else ""  # the cursor's readout says which
+        out.update(y_label=f"{mode.upper()}, min/{unit}", y_format=fmt.hint("pace", f"/{unit}{tag}"), y_invert=True,
                    y_range=[lo, hi] if lo else None, y_ticks=pace_ticks(lo, hi) if lo else None)  # fmt: skip
-        out["table"] = race_rows(lines, labels, cols, units, ens) if len(d) else None
+        out["table"] = race_rows(lines, labels, cols, units, ens, mode) if len(d) else None
     else:
         out.update(y_label="W", y_format=fmt.hint("num", "W", 0), y_invert=False,
                    y_range=[0.0, 1.05 * float(values.max())] if len(values) else None, y_ticks=None)  # fmt: skip
@@ -497,8 +517,15 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
                 f"(±{gw:g} m) and {SPEED_STR[sp]}. Past the grades its data cover, the factor is as its published "
                 "curve and the heart-rate model have it. It comes from heart rate at training paces, so on a hill "
                 f"the shortest durations extrapolate it in intensity. {mono}{rules}")  # fmt: skip
+        if tap:
+            how = "its fitted trail offset" if tap.fitted else "the time-matched offset of its trail runs' baselines"
+            stop = f"{STOPPED_M_PER_S:g} m/s ({fmt.pace(1 / STOPPED_M_PER_S, units)})"
+            note = (f"Terrain-adjusted pace (TAP): on trail, each sample's GAP is raised to the flat-road pace with "
+                    f"the same steady heart rate, by the fit's trail offset of {tap.offset:.1f} bpm ({how}); road "
+                    f"keeps its GAP, and a trail sample slower than {stop} GAP counts zero. {TAP_CAVEAT} {note}")
         if ens is not None and any(ln["bands"] for ln in out_lines):
-            note += (f"Bands from the fit's {len(ens.draws)} parameter draws, each evaluated on the windows that are "
+            each = "each with its own trail offset and" if tap and tap.n_draws else "each"
+            note += (f"Bands from the fit's {len(ens.draws)} parameter draws, {each} evaluated on the windows that are "
                      f"best under the fitted parameters (the best window of each of the {SE.CONTENDERS} best "
                      "sessions at each duration), so a draw's own best elsewhere is missed. ")  # fmt: skip
         else:
@@ -528,6 +555,7 @@ def efforts(
     monotone: bool = True,
     sessions: str = "",
     capability: bool = True,
+    mode: str = "gap",
 ):
     """Best efforts of every non-excluded session of the fit's sport from ``from`` through ``through`` (local
     dates, empty for open), and with ``compare`` ("dates" for cmp_from..cmp_through, or a number of days ending
@@ -537,9 +565,10 @@ def efforts(
     grade-adjusted pace under the fit's grade factor and the race-distance table, and with ``capability`` (the
     default) the main line's capability estimate, from 1 min to 12 h, with its times in the table; rides: power
     and the standard-duration table. The tables' records
-    are always from the monotone curve."""
+    are always from the monotone curve. Runs' ``mode`` is "gap" or "tap"; a fit without a Tap gives GAP, with
+    ``tap_why`` saying why (as it does whatever the mode), and ``mode`` says which was used."""
     out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, monotone, sessions,
-                  capability)  # fmt: skip
+                  capability, mode)  # fmt: skip
     if out["table"]:
         for r in out["table"]["rows"]:
             del r["csv"]
@@ -559,12 +588,13 @@ def efforts_csv(
     surface: str = "",
     sessions: str = "",
     capability: bool = True,
+    mode: str = "gap",
 ):
     """The Best efforts table as CSV, for the same query as the view (records always from the monotone curve)."""
     out = compute(request, pid, fid, from_, through, compare, cmp_from, cmp_through, surface, sessions=sessions,
-                  capability=capability)  # fmt: skip
+                  capability=capability, mode=mode)  # fmt: skip
     if not out["table"]:
         raise ValueError("no sessions in this range")
-    name = f"best efforts {out['set']}.csv"
+    name = f"best efforts {out['set']}{' TAP' if out['mode'] == 'tap' else ''}.csv"
     return Response(table_csv(out["sport"], out["table"]).encode(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(name)}"})  # fmt: skip

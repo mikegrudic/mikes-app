@@ -1,5 +1,5 @@
-"""Records a planned run would break: the athlete's best grade-adjusted pace held for a duration (the monotone Best
-efforts curve), and the men's world record for a distance.
+"""Records a planned run would break: the athlete's best grade-adjusted (or terrain-adjusted) pace held for a duration
+(the monotone Best efforts curve), and the men's world record for a distance.
 
 The run is laid out at 1 Hz as Predict forecasts it, its GAP being speed times the grade factor. For each window
 length, the fastest window of that length (the run's own mean-maximal curve) is compared with both records. The
@@ -27,8 +27,8 @@ from mikes_app.core.pacing import M_TO_MI, world_record_pace_min_per_mi
 
 @dataclass
 class Best:
-    """A monotone best-effort curve: GAP speed ``v`` (m/s) held for durations ``d`` (s, increasing), and the date
-    of the effort each point takes."""
+    """A monotone best-effort curve: GAP (or TAP) speed ``v`` (m/s) held for durations ``d`` (s, increasing), and
+    the date of the effort each point takes."""
 
     d: np.ndarray
     v: np.ndarray
@@ -50,8 +50,9 @@ class Best:
 
 @dataclass(frozen=True)
 class Flag:
-    """Windows of the run that beat a record. kind "personal": the best effort for the window's length, of GAP speed
-    ``speed`` set on ``on``; "world": the men's world record, ``wr_s`` seconds, for the window's GAP distance.
+    """Windows of the run that beat a record. kind "personal": the best effort for the window's length, of speed
+    ``speed`` on the personal curve, set on ``on``; "world": the men's world record, ``wr_s`` seconds, for the
+    window's GAP distance.
 
     The window given lasts ``duration_s`` from ``start_s`` (s into the run) at GAP speed ``gap``, covering
     ``distance_m`` at its GAP; ``graded`` when it has an incline. ``steps`` are the executed steps (``wk.executed``)

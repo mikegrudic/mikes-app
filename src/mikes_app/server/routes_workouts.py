@@ -14,6 +14,7 @@ from mikes_app.core import workouts as wk
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import pace_from_speed
+from mikes_app.server.routes_plan import tap_or_why
 from mikes_app.store import efforts as SE
 from mikes_app.store import fits as F
 from mikes_app.store import workouts as store
@@ -35,6 +36,7 @@ class ParseIn(BaseModel):
     sport: Literal["run", "ride"]
     text: str
     fit: str | None = None  # the run fit whose Best efforts the workout is checked against; None: the current one
+    records_in: Literal["gap", "tap"] = "gap"  # the Best efforts curve it is checked against
 
 
 def units_of(request: Request, pid: str) -> str:
@@ -142,14 +144,15 @@ def _lines_str(written: list[int], lines: list[int]) -> str:
     return ("line " if one else "lines ") + ", ".join(parts)
 
 
-def _warning(f: R.Flag, of: list[int], lines: list[int], units: str) -> dict:
+def _warning(f: R.Flag, of: list[int], lines: list[int], units: str, curve: str = "GAP") -> dict:
     """A flag as the UI shows it: ``text`` in full, ``name`` without the times and lines for a chart's tooltip, the
-    ``lines`` and executed ``steps`` its spans touch, its ``window`` and ``spans`` in minutes."""
+    ``lines`` and executed ``steps`` its spans touch, its ``window`` and ``spans`` in minutes. A personal record
+    names its ``curve``, GAP or TAP."""
     dur, gap = fmt.duration(f.duration_s), f"{fmt.pace(1.0 / f.gap, units)} GAP"
     where = _lines_str(sorted({of[j] for j in f.steps}), lines)
     at = f"from {fmt.duration(f.start_s)} to {fmt.duration(f.start_s + f.duration_s)} ({where})"
     if f.kind == "personal":
-        what, rec = f"faster than your best {dur}", fmt.pace(1.0 / f.speed, units)
+        what, rec = f"faster than your best {dur} {curve}", fmt.pace(1.0 / f.speed, units)
         text = f"{dur} {at} at {gap}: {what} ({rec}, {f.on.isoformat()})"
     else:
         what = f"faster than the world record for {fmt.distance(f.distance_m, units)}" + " on the flat" * f.graded
@@ -166,20 +169,25 @@ def _warning(f: R.Flag, of: list[int], lines: list[int], units: str) -> dict:
     }
 
 
-def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = None) -> tuple[list[dict], str | None]:
+def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = None,
+            mode: str = "gap") -> tuple[list[dict], str | None, str | None, str | None]:  # fmt: skip
     """(the records workout ``w``, typed as ``text`` and laid out as ``flat``, would break, as ``_warning``s and, when
-    a window is longer than every effort on record, a note of kind "longer"; what they were checked against, None for
-    a ride). The personal check is against the all-time Best efforts of run fit ``fid`` (default the current one),
-    with GAP under its grade factor; without a fit or an effort it is left out, and grades are adjusted by Strava's
-    GAP."""
+    a window is longer than every effort on record, a note of kind "longer"; what they were checked against; the
+    curve used, "gap" or "tap"; why TAP is not available, or None. The last three are None for a ride.) The personal
+    check is against the all-time Best efforts of run fit ``fid`` (default the current one), in ``mode`` (GAP
+    without the fit's Tap), the workout's windows at GAP under its grade factor; without a fit or an effort it is
+    left out, and grades are adjusted by Strava's GAP."""
     if w.sport != "run":
-        return [], None
+        return [], None, None, None
     best = src = None
     why = "there is no run fit"
     fid = fid or F.get_current(root, pid, "run")
+    tap, tap_why = tap_or_why(root, pid, fid)
+    tap = tap if mode == "tap" else None
+    mode = "tap" if tap else "gap"
     if fid:
         try:
-            best, src = SE.all_time_best(root, pid, fid)
+            best, src = SE.all_time_best(root, pid, fid, tap)
             why = None if best else "the fit's runs have no best efforts"
         except ValueError as e:  # not a run fit, or no grade factor
             why = str(e)
@@ -188,7 +196,7 @@ def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = No
     factor = (lambda g: F.grade_factor(src.model, src.fit.theta, g)) if src else curves.builtin("strava")
     chk = R.check(w, flat, factor, best, wk.UNIT_M[pace_unit(units)])
     of, lines = wk.written_index(w), wk.step_lines(text)
-    out = [_warning(f, of, lines, units) for f in chk.flags]
+    out = [_warning(f, of, lines, units, mode.upper()) for f in chk.flags]
     if chk.longest is not None:
         msg = (f"Longer than any effort on record ({fmt.duration(chk.longest)}): windows past that are checked "
                "against the men's world records only")  # fmt: skip
@@ -197,8 +205,9 @@ def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = No
     note = f"Checked against the men's world records only: {why}."
     if best:
         name = src.meta.get("name") or fid
-        note = f"Checked against the men's world records and your all-time Best efforts under fit {name!r}."
-    return out, note
+        note = (f"Checked against the men's world records and your all-time Best efforts under fit {name!r}, in "
+                f"{mode.upper()}.")  # fmt: skip
+    return out, note, mode, tap_why
 
 
 def with_records(rows: list[dict], warnings: list[dict]) -> None:
@@ -229,12 +238,13 @@ def add_workout(pid: str, body: WorkoutIn, request: Request):
 def parse(pid: str, body: ParseIn, request: Request):
     """Text -> normalized text, errors by line, and a preview of the steps (empty while there are errors); the records
     the workout would break (``warnings``, see ``records``), each step with those whose windows touch it
-    (``records``), and ``records_note``."""
+    (``records``), ``records_note``, ``records_in`` (the curve used) and ``records_tap_why``."""
     root = request.app.state.root
     units = units_of(request, pid)
     w, errors = wk.parse_workout(body.text, body.sport)
     out = {"ok": not errors, "text": None, "errors": [{"line": n, "message": m} for n, m in errors], "steps": [],
-           "totals": None, "intensity": None, "warnings": [], "records_note": None}  # fmt: skip
+           "totals": None, "intensity": None, "warnings": [], "records_note": None, "records_in": None,
+           "records_tap_why": None}  # fmt: skip
     if w is None:
         return NumpyJSONResponse(out)
     settings = store.resolved_settings(root, pid)
@@ -244,7 +254,8 @@ def parse(pid: str, body: ParseIn, request: Request):
     except ValueError as e:  # a workout that reads but cannot be laid out, e.g. far too long
         out.update(ok=False, errors=[{"line": 0, "message": str(e)}])
         return NumpyJSONResponse(out)
-    out["warnings"], out["records_note"] = records(root, pid, w, flat, body.text, units, body.fit)
+    out["warnings"], out["records_note"], out["records_in"], out["records_tap_why"] = records(
+        root, pid, w, flat, body.text, units, body.fit, body.records_in)
     with_records(out["steps"], out["warnings"])
     return NumpyJSONResponse(out)
 

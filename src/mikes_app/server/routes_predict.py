@@ -65,6 +65,7 @@ class PredictIn(BaseModel):
     baseline: BaselineIn = BaselineIn()
     threshold_bpm: float | None = Field(None, gt=20, lt=250)
     outer: bool = False  # add the fit's held-out scatter as an outer band
+    records_in: Literal["gap", "tap"] = "gap"  # a workout's personal records: the GAP or TAP Best efforts curve
 
 
 # ---------------------------------------------------------------- settings
@@ -364,7 +365,7 @@ def predict(pid: str, body: PredictIn, request: Request):
         settings = store.resolved_settings(root, pid)
         session, flat = pr.plan_from_workout(w, settings)
         bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
-        warnings = records(root, pid, w, flat, src.text or "", units, body.fit)[0]
+        warnings = records(root, pid, w, flat, src.text or "", units, body.fit, body.records_in)[0]
         with_records(rows, warnings)
     else:
         if not src.rid:

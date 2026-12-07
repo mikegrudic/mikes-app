@@ -282,6 +282,15 @@ def tap_source(root, pid, fid=None) -> tuple[pacing.Tap | None, str | None]:
         return None, f"the run fit cannot be read ({e})"
 
 
+def tap_or_why(root, pid, fid=None) -> tuple[pacing.Tap | None, str | None]:
+    """(the Tap of run fit ``fid``, None) or (None, why TAP is not available, as a sentence)."""
+    try:
+        tap, why = tap_source(root, pid, fid)
+    except (LookupError, OSError):
+        tap, why = None, "the run fit cannot be read"
+    return tap, None if tap else f"TAP needs a run fit with road and trail grade curves: {why}."
+
+
 @functools.lru_cache(maxsize=8)
 def _model_curves(d: str, mtime: float) -> dict:
     """{"road": GradeCurve, and a joint fit's "trail" one} of the run fit in d, as Publish builds them; empty when

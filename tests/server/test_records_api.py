@@ -87,9 +87,9 @@ def test_a_step_faster_than_the_best_for_its_duration_is_flagged(seeded):
     fast, slow = math.floor(pace) - 10, math.ceil(pace) + 10
     # a rest around each repetition: no longer window, which the synthetic runs' steep curve would favour, beats a best
     r = parse(seeded, f"3x\n  5min @ {mmss(fast)}/mi\n  5min rest\n5min @ {mmss(slow)}/mi\n")
-    best = f"faster than your best 5:00 ({fmt.pace(pace / MI, 'imperial')}, {on})"
+    best = f"faster than your best 5:00 GAP ({fmt.pace(pace / MI, 'imperial')}, {on})"
     text = f"5:00 from 0:00 to 5:00 (line 2) at {mmss(fast)} /mi GAP: {best}"
-    name = f"5:00 at {mmss(fast)} /mi GAP: faster than your best 5:00, {fmt.pace(pace / MI, 'imperial')}"
+    name = f"5:00 at {mmss(fast)} /mi GAP: faster than your best 5:00 GAP, {fmt.pace(pace / MI, 'imperial')}"
     (w,) = personal(r)
     assert w == {"kind": "personal", "text": text, "name": name, "lines": [2],
                  "steps": [0, 2, 4], "window": [0.0, 5.0], "spans": [[0.0, 5.0], [10.0, 15.0], [20.0, 25.0]]}  # fmt: skip
@@ -114,7 +114,7 @@ def test_windows_across_steps_are_flagged_by_their_lines(seeded):
     r = parse(seeded, f"10min easy\n1min @ {mmss(rep)}/mi\n30s @ {mmss(flt)}/mi\n1min @ {mmss(rep)}/mi\n5min easy\n")
     (w,) = r["warnings"]
     m = re.fullmatch(r"(2:\d\d) from 10:00 to (12:\d\d) \(lines 2–4\) at (\d:\d\d) /mi GAP: faster than your "
-                     r"best \1 \((\d:\d\d) /mi, (\d{4}-\d\d-\d\d)\)", w["text"])  # fmt: skip
+                     r"best \1 GAP \((\d:\d\d) /mi, (\d{4}-\d\d-\d\d)\)", w["text"])  # fmt: skip
     assert m and m[1] == "2:29" and m[3] < m[4] and m[5] == on, w["text"]  # the grid's length just inside 2:30
     assert w["lines"] == [2, 3, 4] and w["steps"] == [1, 2, 3] and w["spans"] == [[10.0, 12.5]]
     assert [bool(s["records"]) for s in r["steps"]] == [False, True, True, True, False]
