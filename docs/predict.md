@@ -14,15 +14,15 @@ baseline for the day.
 
 **Route + plan**
 : A route from the route list, paced with the plan settings last saved for it on the
-  [Pacing Plan](pacing-plan.md) (the defaults when it has none). Runs only. Under a fit with separate grade
-  curves, **Surface** chooses road (the default) or trail: that surface's grade curve and the trend of that
-  surface's baselines. Workouts are run on road.
+  [Pacing Plan](pacing-plan.md), or with the defaults when it has none. Runs only. Under a fit with separate road
+  and trail grade curves, **Surface** chooses road (the default) or trail. The forecast then uses that surface's
+  grade curve and the trend of that surface's baselines. Workouts are run on road.
 
 ## Workout
 
-Type one step per line; the margin numbers the lines and marks a line it cannot read with **!**, with the reason
-in its tooltip and under the editor. A preview of the workout's pace or power, with its total time, distance and
-number of steps, follows as you type. Tab indents.
+Type one step per line. The margin numbers the lines and marks a line it cannot read with **!**; the reason is in
+its tooltip and under the editor. A preview of the workout's pace or power follows as you type, with its total
+time, distance and number of steps. Tab indents.
 
 | Line | Means |
 | --- | --- |
@@ -40,16 +40,18 @@ number of steps, follows as you type. Tab indents.
 since a bare m:ss is a duration only at the start of a step. `5km` is a distance and `5k` an effort, so
 `5km @ 5k` is 5 km at 5k pace. Saving rewrites a step in a standard form: `1:30 @ 5k` is saved as `90s 5k`.
 
-**Records.** As you type, each run step with a pace target (a pace, a percentage, or an effort other than rest;
-a ramp at its average speed) is checked against two records, at its GAP: its pace, adjusted on a treadmill grade by
-the grade factor of the fit chosen under **Prediction**. A step faster than your best GAP for its duration, on the
-all-time monotone curve of that fit's [Best efforts](fit-results.md#best-efforts), is flagged with that best and the
-day it was set, and one longer than any effort on record says so. A step faster than the men's world record for
-the distance it covers is flagged too; that record is a rough curve through the 5 km to 100 mile records, and
-slower than the real ones under about a mile. A flagged step's line is marked **\*** in olive, with the reasons in
-its tooltip and under the editor, and its rows in the result's table are olive. Without a run fit or any efforts,
-only world records are checked, with Strava's GAP on a grade. The first check under a new fit reads every run, as
-Best efforts does.
+**Records.** As you type, each run step with a pace target is checked against two records. A pace target is a
+pace, a percentage, or an effort other than rest; a ramp is checked at its average speed. The check is at the
+step's GAP: its pace, adjusted on a treadmill grade by the grade factor of the fit chosen under **Prediction**.
+
+A step faster than your best GAP for its duration is flagged with that best and the day it was set. The best is
+read from the all-time monotone curve of that fit's [Best efforts](fit-results.md#best-efforts). A step longer than
+any effort on record says so. A step faster than the men's world record for the distance it covers is flagged too.
+That record is a rough curve through the 5 km to 100 mile records, slower than the real ones under about a mile.
+
+A flagged step's line is marked **\*** in olive, with the reasons in its tooltip and under the editor, and its rows
+in the result's table are olive. Without a run fit or any efforts, only world records are checked, with Strava's
+grade adjustment on a treadmill grade. The first check under a new fit reads every run, as Best efforts does.
 
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
@@ -64,31 +66,32 @@ Best efforts does.
 
 **Use on a route…**
 : Paces a route by the workout: the route's [Pacing Plan](pacing-plan.md#holding-to-a-workout) holds each step's
-  pace in turn. Choose the route, and whether its paces are held as **Pace**, **GAP** or **TAP**; TAP is greyed,
-  saying why, when the model of the route's plan has no road and trail grade curves. A step that has no pace (no
-  target, `rest`) is listed by line and the workout is not sent; nor is a ride. **OK** writes the workout into the
-  route's saved plan settings in place of its target, then shows the route's Pacing Plan on the Routes and Planning
-  tab. The plan keeps a copy, so later edits here do not change it.
+  pace in turn. Choose the route, and whether the workout's paces are held as **Pace**, **GAP** or **TAP**. TAP is
+  greyed, with the reason in its tooltip, when the plan's model has no road and trail grade curves. A step without
+  a pace (no target, or `rest`) is listed by line, and the workout is not sent; nor is a ride workout. **OK** writes
+  the workout into the route's saved plan settings in place of its target, then shows the route's Pacing Plan on
+  the Routes and Planning tab. The plan keeps a copy, so later edits here do not change it.
 
 ## Efforts
 
 **Easy pace**, **Threshold pace**, **3k pace**, **5k pace**, **10k pace**, **FTP** and **Cadence** are what
-named efforts and percentages mean, for this profile; `jog` is the same as `easy`, and easy riding is 55 % of FTP.
+named efforts and percentages mean for this profile. `jog` is the same as `easy`, and easy riding is 55 % of FTP.
 Paces are m:ss per mile or per km, the profile's unit.
 
-A race pace left empty takes a default, shown in grey in the field, with where it comes from in its tooltip. A
-pace you type replaces it; clear the field to go back. `3k`, `5k` and `10k` are for runs; a ride that names them is
-an error.
+A race pace left empty takes a default, shown in grey in the field; its tooltip says where the default comes from.
+A pace you type replaces it; clear the field to go back. `3k`, `5k` and `10k` are for runs; a ride that names them
+is an error.
 
-- Under a current run fit, the default is the capability estimate's time for the distance (the **Estimate** column
-  of [Best efforts](fit-results.md#best-efforts) with the **Fit's date range** and the fit's own surface, all runs
-  for a road + trail fit) divided by the distance. It is worked out again each time the tab loads its settings and
-  when a fit finishes; the first time for a fit it reads every run in the fit's dates, as Best efforts does.
-- Without a current run fit, or when the fit gives no estimate, the default follows from threshold pace, taken as
-  the pace of a one-hour race, by Riegel's rule that race time grows as distance to the power 1.06. Over a
-  distance $D$ the pace is $p_{\mathrm{T}} (D / D_1)^{0.06}$, where $p_{\mathrm{T}}$ is threshold pace and
-  $D_1 = 3600\,\mathrm{s} / p_{\mathrm{T}}$ is the distance covered in an hour at it: from 7:30/mi, 7:23/mi for 10k,
-  7:05/mi for 5k and 6:52/mi for 3k.
+- With a current run fit, the default is the capability estimate's time for the distance, divided by the distance.
+  That time is the **Estimate** column of [Best efforts](fit-results.md#best-efforts) with the **Fit's date range**
+  and the fit's own surface (all runs for a road + trail fit). It is worked out again each time the tab loads its
+  settings and when a fit finishes. The first time for a fit, it reads every run in the fit's dates, as Best efforts
+  does.
+- Without a current run fit, or when the fit gives no estimate, the default follows from threshold pace by Riegel's
+  rule: race time grows as distance to the power 1.06. Threshold pace is taken as the pace of a one-hour race, so
+  over a distance $D$ the pace is $p_{\mathrm{T}} (D / D_1)^{0.06}$, where $p_{\mathrm{T}}$ is threshold pace and
+  $D_1 = 3600\,\mathrm{s} / p_{\mathrm{T}}$ is the distance covered in an hour at it. A threshold pace of 7:30/mi
+  gives 7:23/mi for 10k, 7:05/mi for 5k and 6:52/mi for 3k.
 
 ## Prediction
 
@@ -99,8 +102,8 @@ an error.
 : The day of the workout, today by default.
 
 **Baseline**
-: **Trend forecast**: the fit's baseline trend forecast for that date (see
-  [Trends](fit-results.md#trends)), with its uncertainty. **Manual**: a baseline you type, in bpm.
+: **Trend forecast**: the forecast of the fit's baseline trend for that date, with its uncertainty (see
+  [Trends](fit-results.md#trends)). **Manual**: a baseline you type, in bpm.
 
 **Outer band: add the fit's held-out scatter**
 : A wider band that adds the held-out scatter of single readings about the model, so it covers a real day rather
@@ -111,17 +114,19 @@ an error.
 ## Result
 
 The heading gives the workout's or route's time and distance, the fit (with its number of draws and held-out
-error) and the baseline used. For a run it also gives the **grade-adjusted** distance, $\sum v\,f(g)\,\Delta t$
-with $f$ the fit's grade factor at its fitted parameters (on the chosen surface, for a route under a fit with
-separate grade curves): the distance on the flat at the same effort. It equals the distance on the flat and
-exceeds it on a treadmill incline (`2mi @ 7:00/mi +4%` covers $2 f(4\,\%)$ miles). The **average GAP** is the time
-over that distance. Under it, the workout's pace or power, then the forecast heart rate: the model is
-run under each of the fit's parameter draws, each with its own baseline drawn from the trend forecast (or all
-with the one you typed), and the chart shows the median with a 68 % band, a 95 % band when the fit has at least
-200 draws, and the outer band when asked for. Heat, altitude and how you actually run the session are not
-modeled.
+error) and the baseline used.
 
-**Time above** a heart rate you type gives the time the forecast spends above it; the line beside it gives the
-whole session's mean and peak. The table gives each step (or each split of a route) with its time, target, and
-mean and peak heart rate, each with its 68 % interval from the same draws; a click on a row moves the cursor
+For a run it also gives the **grade-adjusted** distance: the distance on the flat at the same effort,
+$\sum v\,f(g)\,\Delta t$, with $f$ the fit's grade factor at its fitted parameters. For a route under a fit with
+separate grade curves, $f$ is the chosen surface's. On the flat it equals the distance, and on a treadmill incline
+it exceeds it (`2mi @ 7:00/mi +4%` covers $2 f(4\,\%)$ miles). The **average GAP** is the time over that distance.
+
+Under the heading come the pace or power, then the forecast heart rate. The model is run under each of the fit's
+parameter draws, each with its own baseline drawn from the trend forecast (or all with the one you typed). The
+chart shows the median with a 68 % band, a 95 % band when the fit has at least 200 draws, and the outer band when
+asked for. Heat, altitude and how you actually run the session are not modeled.
+
+**Time above** a heart rate you type gives the time the forecast spends above it. The line beside it gives the
+whole session's mean and peak. The table gives each step, or each split of a route, with its time, target, and
+mean and peak heart rate, each with its 68 % interval from the same draws. A click on a row moves the cursor
 there.
