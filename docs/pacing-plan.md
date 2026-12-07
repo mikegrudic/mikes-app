@@ -279,9 +279,9 @@ grade adjustment shows its range.
 
 ### As recorded
 
-For a route recorded with times, a row of its own under the plan's numbers gives the run as its GPX's timestamps
-have it. Nothing in the plan changes it: not the target, Hold constant, fatigue or bias. It has two times, and over
-each the average pace, GAP and TAP:
+For a route recorded with times, a small table among the plan's numbers gives the run as its GPX's timestamps
+have it; its tooltip names the grade adjustment and model behind it. Nothing in the plan changes it: not the target,
+Hold constant, fatigue or bias. It has two times, and over each the average pace, GAP and TAP:
 
 Elapsed
 : From the first timestamp to the last, stops included.

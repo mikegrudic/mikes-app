@@ -63,7 +63,10 @@ def test_as_recorded_and_the_targets_source(app, tmp_path):
     expect(cell(app, "elapsed", "gap")).to_have_text(metric(app, "gap").inner_text())  # the default is its time
     expect(cell(app, "elapsed", "tap")).to_have_text("—")
     assert "there is no run fit yet" in cell(app, "moving", "tap").get_attribute("title")
-    expect(group).to_contain_text("From the GPX's timestamps. GAP by Strava; no TAP: there is no run fit yet.")
+    # its source in the tooltip, out of the way of the map
+    expect(group).to_have_attribute(
+        "title", re.compile(r"^From the GPX's timestamps\. GAP by Strava; no TAP: there is no run fit yet\.\n\n")
+    )
     assert "0.2 m/s" in group.locator("tr[data-key=moving] th").get_attribute("title")
     gap = cell(app, "moving", "gap").inner_text()
 
@@ -91,7 +94,7 @@ def test_as_recorded_and_the_targets_source(app, tmp_path):
     settings = {"curve": trail, "overlay": True}
     assert httpx.put(f"{app.base}/api/p/me/routes/{rid}/plan/settings", json=settings).status_code == 200
     app.reload()  # back on the route it showed, so not clicked again: a second selection would race the first
-    expect(group).to_contain_text("GAP by Mine, trail; TAP by the model")
+    expect(group).to_have_attribute("title", re.compile("GAP by Mine, trail; TAP by the model"))
     for row in ("elapsed", "moving"):
         expect(cell(app, row, "tap")).to_have_text(re.compile(r"^\d+:\d\d /mi$"))
         tap, gap = (seconds(cell(app, row, k).inner_text()) for k in ("tap", "gap"))

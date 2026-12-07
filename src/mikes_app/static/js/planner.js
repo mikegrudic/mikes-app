@@ -621,9 +621,9 @@ export function mount(el, ctx) {
     const rows = r.rows.map((row) => h('tr', { 'data-key': row.key },
       h('th', { title: row.tip }, row.label),
       r.columns.map((c) => h('td', { 'data-key': c.key, title: row[c.key].tip || null }, row[c.key].str))));
-    clear(recordedEl, h('table', {}, h('tbody', {}, head, rows)), h('div', { class: 'plan-recorded-caption' }, r.caption));
-    recordedEl.title = r.tip;
-    if (!ctx.slots.metrics.contains(recordedEl)) ctx.slots.metrics.append(recordedEl);
+    clear(recordedEl, h('table', {}, h('tbody', {}, head, rows)));
+    recordedEl.title = `${r.caption}\n\n${r.tip}`;
+    metricsEl.append(recordedEl); // among the tiles, so it takes no row of its own
   }
 
   function renderStrips(res) {

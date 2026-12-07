@@ -72,9 +72,9 @@
 }
 .plan-metric-label { color: #000; font-size: 11px; white-space: nowrap; }
 .plan-metric-value { font-weight: bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* the recording's own figures: a row of their own under the plan's, never changed by its settings */
+/* the recording's own figures, among the plan's and never changed by its settings */
 .plan-recorded {
-  flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 2px 5px 3px; box-sizing: border-box;
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 2px 5px 3px; box-sizing: border-box;
   background: var(--face); box-shadow: inset -1px -1px var(--hi), inset 1px 1px var(--shadow);
 }
 .plan-recorded table { flex: none; background: transparent; font-variant-numeric: tabular-nums; }
@@ -82,7 +82,6 @@
 .plan-recorded tbody > tr > :first-child { padding-left: 0; text-align: left; }
 .plan-recorded td { font-weight: bold; }
 .plan-recorded .plan-recorded-title { font-weight: bold; padding-right: 4px; }
-.plan-recorded-caption { flex: 1 1 160px; min-width: 0; color: #404040; }
 .plan-strips { display: flex; flex-direction: column; gap: 3px; }
 .plan-strip-plot { min-width: 0; height: 90px; }
 body.phone .plan-strip-plot { height: 72px; }
