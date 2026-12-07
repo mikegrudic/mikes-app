@@ -99,7 +99,8 @@ def remainder_row(params: list[dict], derived: list[dict]) -> None:
     if j is None or k is None:
         return
     d = derived.pop(k)
-    params.insert(j + 1, {"name": "", "label": REMAINDER_LABEL + " (bpm)", "value": None, "value_str": d["value_str"],
+    value = d["value_str"].removesuffix(" bpm")  # the unit is in the label, as for the parameters
+    params.insert(j + 1, {"name": "", "label": REMAINDER_LABEL + " (bpm)", "value": None, "value_str": value,
                           "sd_str": d["sd_str"], "interval_str": d["interval_str"], "free": True, "color": None,
                           "secondary": True})  # fmt: skip
 
