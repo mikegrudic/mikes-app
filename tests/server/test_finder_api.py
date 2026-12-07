@@ -265,3 +265,40 @@ def test_network_file_is_served(client):
     assert r.status_code == 200 and r.json()["edges"][0]["kind"] == "road"
     assert client.get("/api/p/me/finder/jobs/20260101-000000-000001/network/2").status_code == 404
     assert client.get("/api/p/me/finder/jobs/..%2F..%2Fx/network/1").status_code in (400, 404)
+
+
+# ---- the model and a time-at-TAP budget ----
+
+
+def test_time_at_tap_needs_a_model_and_a_time(client):
+    for body, message in (
+        ({"start": [START], "time": "5:00", "tap": "12:00", "gap": "12:00"}, "With a time, give either a pace or"),
+        ({"start": [START], "distance": 5, "tap": "12:00"}, "A TAP goes with a time budget"),
+        ({"start": [START], "time": "5:00", "tap": "12:7x"}, "TAP: '12:7x' isn't a pace (M:SS)"),
+    ):
+        r = client.post("/api/p/me/finder/search", json=body)
+        assert r.status_code == 422 and r.json()["error"].startswith(message), r.text
+    r = client.post("/api/p/me/finder/search", json={"start": [START], "time": "5:00", "tap": "12:00"})
+    assert r.status_code == 400 and r.json()["error"] == (
+        "Time at TAP needs a run fit with road and trail grade curves: there is no run fit yet."
+    )
+    r = client.post("/api/p/me/finder/search", json={"start": [START], "distance": 5, "fit": "20260101-000000-000000"})
+    assert r.status_code == 404
+    assert client.get("/api/p/me/finder/model").json() == {
+        "fit": None, "name": None, "tap": False, "curves": {},
+        "why": "Time at TAP needs a run fit with road and trail grade curves: there is no run fit yet.",
+    }  # fmt: skip
+    s = client.get("/api/finder/schema?units=metric").json()
+    assert s["schema"]["properties"]["tap"]["title"] == "TAP (/km)" and {"tap", "fit"} <= set(s["common"])
+    assert "Empty: the current run fit." in s["schema"]["properties"]["fit"]["description"]
+
+
+def test_a_tap_budget_runs_as_a_gap_budget_at_the_tap():
+    o = rf.SearchOptions.model_validate({"start": [START], "time": "3:00", "tap": "6:00"})
+    assert o.to_kwargs("metric")["gap"] == pytest.approx(6 * 1.609344) and o.hold == "tap"
+    assert rf.plan_target(o) == {"field": "tap", "text": "6:00"}
+    strava = {"road": {"id": "strava", "name": "Strava"}, "trail": {"id": "strava", "name": "Strava"}}
+    rows = {r["label"]: r["value"] for r in o.settings("metric", strava, "Mine", {"delta": 0.25, "s": 1.09})}
+    assert rows["Budget"] == "3:00 at 6:00 /km TAP" and rows["Model"] == "Mine"
+    assert rows["Trail at TAP"] == "δ 0.25 m/s: trail takes 1.090 × its GAP time"
+    assert rows["Grade adjustments"] == "road Strava, trail Strava"

@@ -2,6 +2,7 @@
 no solver runs; the rest of the app is the real server."""
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -332,3 +333,50 @@ def test_repeat_minimum_is_on_the_panel_for_the_repeat_shape(app):
     app.wait_for_function("document.querySelector('#route-find .finder-progress').hidden === false")
     body = fake.posted("/finder/search")[0]
     assert body["topology"] == "repeat" and body["repeat_min"] == 0.25
+
+
+def test_time_at_tap_and_the_model(app, tmp_path):
+    """Time at TAP is greyed, saying why, until there is a joint run fit; the model's curves are the default."""
+    import importlib.util
+
+    from playwright.sync_api import expect
+
+    find = open_find(app)
+    budget = find.get_by_label("Budget")
+    tap_opt = budget.locator("option[value=time_tap]")
+    expect(tap_opt).to_be_disabled()
+    expect(tap_opt).to_have_attribute(
+        "title", "Time at TAP needs a run fit with road and trail grade curves: there is no run fit yet."
+    )
+    expect(find.get_by_label("Model")).to_be_disabled()
+    expect(find.get_by_label("Road grade adjustment").locator("option").first).to_have_text("Current (Strava)")
+
+    spec = importlib.util.spec_from_file_location("tap_ui", Path(__file__).parent / "test_tap_ui.py")
+    tap_ui = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tap_ui)
+    fid = tap_ui.joint_fit(tmp_path / "data")
+    name = httpx.get(f"{app.base}/api/p/me/predict/fits?sport=run").json()["fits"][0]["name"]
+    app.reload()
+    fake = FakeSearch(app)
+    find = open_find(app)
+    expect(tap_opt).to_be_enabled()
+    expect(find.get_by_label("Model").locator("option").first).to_have_text(f"Current: {name} ★")
+    for surface in ("road", "trail"):
+        first = find.get_by_label(f"{surface.capitalize()} grade adjustment").locator("option").first
+        expect(first).to_have_text("The model's")
+        expect(first).to_have_attribute("title", f"{name}, {surface}")
+    find.locator("input[name=start]").first.fill(f"{START[0]}, {START[1]}")
+    budget.select_option("time_tap")
+    find.get_by_label("Time", exact=True).fill("3:00")
+    find.get_by_label("Pace", exact=True).fill("12:30")
+    expect(find.locator(".finder-budget")).to_contain_text("/mi TAP")
+    find.get_by_label("Model").select_option(fid)
+    if shots := os.environ.get("MIKES_APP_SHOTS"):  # a folder to save a screenshot in, when set
+        app.set_viewport_size({"width": 1100, "height": 900})
+        find.get_by_label("Model").scroll_into_view_if_needed()
+        app.screenshot(path=str(Path(shots) / "finder_tap.png"))
+    find.get_by_role("button", name="Search").click()
+    app.wait_for_function("document.querySelector('#route-find .finder-progress').hidden === false")
+    body = fake.posted("/finder/search")[0]
+    assert (body["time"], body["tap"], body["fit"]) == ("3:00", "12:30", fid)
+    assert "gap" not in body and "pace" not in body and body["road_curve"] is None

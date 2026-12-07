@@ -136,7 +136,15 @@ def delete_curve(root: Path, pid: str, cid: str) -> None:
 
 def write_table(root: Path, pid: str, cid: str, path) -> None:
     """Any curve as a table file whose first two columns are (grade %, factor), for vertmaxxer (``for_search``)."""
-    _save_atomic(for_search(load_curve(root, pid, cid)), Path(path))
+    write_search_table(load_curve(root, pid, cid), path)
+
+
+def write_search_table(curve: GradeCurve, path, scale: float = 1.0) -> None:
+    """``curve`` as vertmaxxer reads it (``for_search``) in a table file, its factors times ``scale``."""
+    table = for_search(curve)
+    if scale != 1.0:
+        table = GradeCurve(grade=table.grade, f=table.f * scale, meta=table.meta, name=table.name)
+    _save_atomic(table, Path(path))
 
 
 def get_current(root: Path, pid: str) -> dict:

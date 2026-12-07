@@ -262,6 +262,17 @@ def model_curves(root, pid, fid) -> dict:
     return {k: dataclasses.replace(c, name=f"{name}, {k}" if joint else name) for k, c in curves.items()}
 
 
+def search_curve(root, pid, spec):
+    """The grade curve a search names for a surface: a stored or built-in curve's id, or {"fit": id, "curve":
+    "road" | "trail"} for one of a run fit's own curves (``model_curves``)."""
+    if isinstance(spec, str):
+        return curve_store.load_curve(root, pid, spec)
+    curve = model_curves(root, pid, spec["fit"]).get(spec["curve"])
+    if curve is None:
+        raise ValueError(f"The run fit {spec['fit']} no longer gives the {spec['curve']} curve the search used.")
+    return curve
+
+
 def plan_surface(c, root, pid) -> str:
     """The surface a plan is for, as a joint fit reads it: trail when its grade adjustment is a trail one (stored
     for trail, a joint fit's trail curve, or the current trail adjustment and not also the current road one) or,
@@ -331,8 +342,9 @@ class Ctx:
         self.paired = "trail" in model and (lab is not None or flags is not None)
         if self.searched is not None:
             # As table files, which is how the search read them (a built-in's formula can differ slightly).
-            ids = {k: used[k] for k in ("road", "trail")}
-            n, what = self._use({k: for_search(curve_store.load_curve(root, pid, c)) for k, c in ids.items()}, ids)
+            specs = {k: used[k] for k in ("road", "trail")}
+            ids = {k: c if isinstance(c, str) else None for k, c in specs.items()}  # None: a model's own
+            n, what = self._use({k: for_search(search_curve(root, pid, c)) for k, c in specs.items()}, ids)
         elif model:
             pair = ("road", "trail") if self.paired else ("road",)
             n, what = self._use({k: model[k] for k in pair}, dict.fromkeys(pair))

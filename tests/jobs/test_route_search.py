@@ -15,6 +15,7 @@ from vertmaxxer import core
 
 from mikes_app.jobs import worker
 from mikes_app.jobs.kinds import route_search, spurify
+from mikes_app.server import fmt
 from mikes_app.server.routes_finder import SearchOptions, SpurifyOptions
 from mikes_app.store import routes as route_store
 from mikes_app.store.fs import read_json, write_json
@@ -74,7 +75,8 @@ def network(offset=0.0):
 
 
 def search_params(root, units="imperial", **opts):
-    """Job params exactly as the search endpoint builds them."""
+    """Job params as the search endpoint built them before searches had a model (no fit, hold or tap), which still
+    run as they did."""
     from mikes_app.server.routes_finder import _curves, plan_target
 
     o = SearchOptions.model_validate({"start": [list(START)], "topology": "loop", **({"distance": 5} | opts)})
@@ -355,6 +357,99 @@ def test_distance_search_seeds_no_target(root, rough_find):
     assert c.curve_ids == {"road": "strava", "trail": "strava"}
     stored = route_store.load_searched(root, "me", rid)
     assert np.array_equal(stored["ele_m"], rough_find[-1].z) and np.array_equal(stored["road"], rough_find[-1].street)
+
+
+@pytest.fixture
+def joint_fit(root):
+    """A joint road + trail run fit of synthetic runs, current, and a one-curve fit; their ids."""
+    import importlib.util
+
+    from mikes_app.jobs.kinds import fit as fit_kind
+    from mikes_app.store import fits
+
+    spec = importlib.util.spec_from_file_location("joint_jobs", Path(__file__).parent / "test_joint_surfaces.py")
+    jj = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jj)
+    jj.seed_joint(root)
+    win = {"kind": "single", "until": jj.UNTIL}
+    one = fit_kind.run(jj.Ctx(root, {**jj.FAST, "n_boot": 0, "surface": "both", "window": win}))["fit_id"]
+    fid = fit_kind.run(jj.Ctx(root, {**jj.FAST, **jj.SEPARATE, "window": win}))["fit_id"]
+    fits.set_current(root, "me", "run", fid)
+    return fid, one
+
+
+def finder_params(root, **opts):
+    """Job params from the search endpoint's own function."""
+    from mikes_app.server.routes_finder import search_params as endpoint_params
+
+    o = SearchOptions.model_validate({"start": [list(START)], "topology": "loop", **opts})
+    return endpoint_params(root, "me", o)
+
+
+def test_time_and_tap_search_plans_at_that_tap_with_the_models_curves(root, rough_find, joint_fit):
+    """The search scores trail at s = u / w(u) times its GAP: its time at the TAP. The route's first plan holds the
+    TAP under the search's model, pinned, so its time is the search's for the route whatever fit is current."""
+    from mikes_app.core.curves import for_search
+    from mikes_app.server.routes_plan import model_curves, tap_source
+    from mikes_app.store import fits
+
+    fid, one = joint_fit
+    params = finder_params(root, time="3:00", tap="12:30")
+    tap = tap_source(root, "me", fid)[0]
+    u = fmt.M_PER_MI / 750.0
+    assert params["kwargs"]["gap"] == 12.5 and params["fit"] == fid and params["hold"] == "tap"
+    assert params["tap"] == {"pace": 12.5, "s": u / tap.trail_speed(u), "delta": tap.delta(u)} and tap.delta(u) > 0
+    assert params["curves"] == {"road": {"fit": fid, "curve": "road"}, "trail": {"fit": fid, "curve": "trail"}}
+    ctx = FakeCtx(root, params)
+    rid = route_search.run(ctx)["route_id"]
+    r = rough_find[-1]
+
+    # the tables: the model's own curves, the trail one's factors times s
+    own = model_curves(root, "me", fid)
+    for surface, scale in (("road", 1.0), ("trail", params["tap"]["s"])):
+        got = np.loadtxt(ctx.job_dir / f"{surface}_gap_table.dat", ndmin=2)[:, :2]
+        want = for_search(own[surface])
+        assert np.array_equal(got[:, 0], want.grade) and np.allclose(got[:, 1], want.f * scale, rtol=1e-15)
+
+    meta = route_store.get_route(root, "me", rid)["metadata"]
+    assert meta["search"]["fit"] == fid and meta["search"]["hold"] == "tap" and meta["search"]["tap"] == params["tap"]
+    assert meta["search"]["curves"] == params["curves"]
+    info = {x["label"]: x["value"] for x in meta["info"]}
+    assert info["Budget"] == "3:00 at 12:30 /mi TAP" and info["Model"] == fits.read_meta(root, "me", fid)["name"]
+    assert info["Grade adjustments"] == "the model's road and trail curves" and info["Trail at TAP"].startswith("δ ")
+
+    s, c = saved_plan(root, rid)
+    assert s.as_searched and s.hold == "tap" and s.fit == fid and (s.target.field, s.target.text) == ("tap", "12:30")
+    assert c.curve_ids == {"road": None, "trail": None} and c.infos["trail"]["name"].endswith(", trail")
+    want_s = r.flat_mi() * 12.5 * 60  # the time the search scored the route at
+    assert abs(c.plan.time_s / want_s - 1) < 1e-9
+    assert info["Time at TAP"] == route_search.fmt.duration(c.plan.time_s, seconds=False)
+    # the flat-equivalent distance is the curves', without the trail scaling (which r's tables have)
+    assert info["Flat-equivalent distance"].startswith(fmt.distance(c.plan.flat_m, "imperial") + " (")
+    assert c.plan.flat_m < r.flat_mi() * fmt.M_PER_MI
+
+    fits.set_current(root, "me", "run", one)  # another model made current: the plan keeps the search's
+    s2, c2 = saved_plan(root, rid)
+    assert s2.fit == fid and c2.plan.time_s == c.plan.time_s
+
+
+def test_time_and_gap_search_with_the_models_curves(root, rough_find, joint_fit):
+    fid, one = joint_fit
+    rid = route_search.run(FakeCtx(root, finder_params(root, time="2:00", gap="11:00")))["route_id"]
+    s, c = saved_plan(root, rid)
+    assert (s.hold, s.fit, s.target.field) == ("gap", fid, "gap") and c.curve_ids == {"road": None, "trail": None}
+    assert abs(c.plan.time_s / (rough_find[-1].flat_mi() * 11 * 60) - 1) < 1e-9
+    # a one-curve model's curve on roads and trails alike, and a chosen curve as before
+    p = finder_params(root, time="2:00", gap="11:00", fit=one, trail_curve="minetti")
+    assert p["curves"] == {"road": {"fit": one, "curve": "road"}, "trail": "minetti"} and p["fit"] == one
+    assert finder_params(root, distance=5, fit=one)["curves"]["trail"] == {"fit": one, "curve": "road"}
+    assert finder_params(root, time="2:00", pace="10:00")["hold"] == "pace"
+
+
+def test_time_and_tap_needs_a_joint_model(root, joint_fit):
+    _, one = joint_fit
+    with pytest.raises(ValueError, match="^Time at TAP needs a run fit with road and trail grade curves: the run fit"):
+        finder_params(root, time="3:00", tap="12:30", fit=one)
 
 
 # ---- spurify ----

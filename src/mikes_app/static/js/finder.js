@@ -7,13 +7,15 @@ import { chart, VGA } from './chart.js';
 
 const LIVE = new Set(['queued', 'running']);
 const KINDS = new Set(['route_search', 'spurify']);
-const BUDGETS = [['distance', 'Distance'], ['time_gap', 'Time at GAP pace'], ['time_pace', 'Time at pace'], ['climb', 'Climb target']];
+const BUDGETS = [['distance', 'Distance'], ['time_gap', 'Time at GAP pace'], ['time_tap', 'Time at TAP'], ['time_pace', 'Time at pace'], ['climb', 'Climb target']];
+const PACE_KEY = { time_gap: 'gap', time_tap: 'tap', time_pace: 'pace' };
+const TAP_TIP = "Terrain-adjusted pace: GAP on roads; trail slower by the model's δ, so that its heart rate matches flat road";
 const SURFACES = [['trails', 'Trails'], ['roads', 'Trails + roads'], ['roads_only', 'Roads only']];
 const ENDS = [['point', 'At a point'], ['trailhead', 'At the best trailhead'], ['none', 'Back at the start']];
 const LATLON = /^\s*(-?\d+(?:\.\d*)?)\s*[,\s]\s*(-?\d+(?:\.\d*)?)\s*$/;
 
 const DEFAULTS = {
-  starts: [''], budget: 'distance', distance: '', time: '', gap: '', pace: '', climb: '',
+  starts: [''], budget: 'distance', distance: '', time: '', gap: '', tap: '', pace: '', climb: '', fit: '',
   topology: 'lollipop', repeatMin: '', endMode: 'point', end: '', surface: 'trails', maxRoad: '', minimize: false, sicko: false,
   timeLimit: '', roadCurve: '', trailCurve: '', advanced: {}, more: false, spurMode: 'extra', spurAmount: '',
 };
@@ -100,9 +102,11 @@ export async function mount(el, ctx) {
       button('Add start', () => { st.starts.push(''); current = st.starts.length - 1; keep(); renderStarts(); }, { title: 'Several starts: the search uses the best' })));
 
   // ---- budget ----
-  const paceKey = () => (st.budget === 'time_gap' ? 'gap' : 'pace');
+  const paceKey = () => PACE_KEY[st.budget] || 'pace';
   const budgetSel = h('select', { 'aria-label': 'Budget' }, BUDGETS.map(([id, label]) => h('option', { value: id }, label)));
   budgetSel.value = st.budget;
+  const tapOpt = budgetSel.querySelector('option[value=time_tap]');
+  const tapNote = h('p', { class: 'finder-desc finder-tap-note' });
   const paceInput = field(paceKey, { placeholder: 'M:SS', class: 'finder-clock', 'aria-label': 'Pace' });
   const paceUnit = h('span');
   const budgetRows = {
@@ -114,11 +118,12 @@ export async function mount(el, ctx) {
     const kind = st.budget.startsWith('time') ? 'time' : st.budget;
     for (const [k, row] of Object.entries(budgetRows)) row.hidden = k !== kind;
     paceInput.refresh();
-    paceUnit.textContent = st.budget === 'time_gap' ? `${u.pace} GAP` : u.pace;
+    paceUnit.textContent = st.budget === 'time_gap' ? `${u.pace} GAP` : st.budget === 'time_tap' ? `${u.pace} TAP` : u.pace;
+    tapNote.textContent = st.budget === 'time_tap' && model && !model.tap ? model.why : '';
   }
   budgetSel.addEventListener('change', () => { st.budget = budgetSel.value; keep(); showBudget(); });
   const budgetBox = h('fieldset', { class: 'finder-budget' }, h('legend', {}, 'Budget'),
-    h('div', { class: 'field-row' }, budgetSel), Object.values(budgetRows));
+    h('div', { class: 'field-row' }, budgetSel), Object.values(budgetRows), tapNote);
 
   // ---- shape and end ----
   const topoSel = h('select', { 'aria-label': 'Shape' }, schema.topologies.map((t) => h('option', { value: t.id }, t.id)));
@@ -182,6 +187,10 @@ export async function mount(el, ctx) {
       h('label', { for: id }, label));
   };
   const timeLimit = numField('timeLimit', { class: 'finder-num', 'aria-label': 'Time limit' });
+  // The search's model, a run fit (by default the current one, ★): its own curves are the default grade
+  // adjustments, and its TAP gives the time-at-TAP budget.
+  const modelSel = h('select', { 'aria-label': 'Model' });
+  modelSel.addEventListener('change', () => { st.fit = modelSel.value; keep(); loadModel(); });
   const roadCurve = h('select', { 'aria-label': 'Road grade adjustment' });
   const trailCurve = h('select', { 'aria-label': 'Trail grade adjustment' });
   const advBtn = button('Advanced…', advancedDialog);
@@ -195,26 +204,62 @@ export async function mount(el, ctx) {
       }
     }),
     h('div', { class: 'field-row' }, h('label', {}, 'Time limit'), timeLimit, h('span', {}, 's')),
+    h('div', { class: 'field-row' }, h('label', {}, 'Model'), modelSel),
     h('div', { class: 'field-row' }, h('label', {}, 'Road grade adjustment'), roadCurve),
     h('div', { class: 'field-row' }, h('label', {}, 'Trail grade adjustment'), trailCurve),
     h('div', { class: 'button-row' }, advBtn));
 
+  let model = null; // GET /finder/model: the model's name, its own curves' names, and whether it gives a TAP
+  let curveList = [], currentCurves = null;
   async function loadCurves() {
-    let list = [], cur = null;
     try {
       const r = await ctx.api.get(ctx.p('/curves'), { quiet: true });
-      list = r.curves;
-      cur = r.current;
+      curveList = r.curves;
+      currentCurves = r.current;
     } catch {
-      /* no curve library: the server uses the profile's current curves */
+      /* no curve library: the server uses the model's or the profile's current curves */
     }
+    showCurves();
+  }
+  // The first option is the default: the model's own curves, or without a run fit the profile's current ones.
+  function showCurves() {
     for (const [sel, surface, k] of [[roadCurve, 'road', 'roadCurve'], [trailCurve, 'trail', 'trailCurve']]) {
-      const curName = list.find((c) => c.id === cur?.[surface])?.name;
-      clear(sel, h('option', { value: '' }, curName ? `Current (${curName})` : 'Current'),
-        list.map((c) => h('option', { value: c.id }, c.name)));
-      sel.value = list.some((c) => c.id === st[k]) ? st[k] : '';
+      const own = model?.curves?.[surface] || model?.curves?.road;
+      const curName = curveList.find((c) => c.id === currentCurves?.[surface])?.name;
+      const first = own ? "The model's" : curName ? `Current (${curName})` : 'Current';
+      clear(sel, h('option', { value: '', title: own || null }, first), curveList.map((c) => h('option', { value: c.id }, c.name)));
+      sel.value = curveList.some((c) => c.id === st[k]) ? st[k] : '';
       sel.onchange = () => { st[k] = sel.value; keep(); };
     }
+  }
+
+  async function loadFits() {
+    let fits = [];
+    try {
+      fits = (await ctx.api.get(ctx.p('/predict/fits?sport=run'), { quiet: true })).fits;
+    } catch {
+      /* the search then takes the current run fit, if any */
+    }
+    const cur = fits.find((f) => f.current);
+    clear(modelSel, fits.length
+      ? [h('option', { value: '' }, cur ? `Current: ${cur.name} ★` : 'Current: none'), ...fits.map((f) => h('option', { value: f.id }, f.name))]
+      : h('option', { value: '' }, 'No run fit'));
+    modelSel.disabled = !fits.length;
+    if (st.fit && !fits.some((f) => f.id === st.fit)) { st.fit = ''; keep(); } // a deleted fit: the current one
+    modelSel.value = st.fit;
+    await loadModel();
+  }
+
+  async function loadModel() {
+    try {
+      model = await ctx.api.get(ctx.p(`/finder/model${st.fit ? `?fit=${encodeURIComponent(st.fit)}` : ''}`), { quiet: true });
+    } catch {
+      model = null;
+    }
+    tapOpt.disabled = !!model && !model.tap;
+    tapOpt.title = model && !model.tap ? model.why : TAP_TIP;
+    showCurves();
+    showBudget();
   }
 
   // The smoothing field is the profile's search setting (also under Settings…), so it is never a search option here.
@@ -296,6 +341,7 @@ export async function mount(el, ctx) {
     b.minimize = st.minimize;
     b.sicko = st.sicko;
     b.time_limit_s = num(st.timeLimit);
+    b.fit = st.fit || null;
     b.road_curve = st.roadCurve || null;
     b.trail_curve = st.trailCurve || null;
     return b;
@@ -444,6 +490,8 @@ export async function mount(el, ctx) {
   };
   ctx.bus.on('route-selected', showRoute);
   ctx.bus.on('curves-changed', () => loadCurves());
+  ctx.bus.on('fits-changed', () => loadFits());
+  ctx.bus.on('job-finished', (j) => /fit/.test(j.kind) && loadFits());
 
   function spurifyDialog() {
     const r = ctx.route;
@@ -534,7 +582,7 @@ export async function mount(el, ctx) {
   showMore();
   advLabel();
   showRoute(ctx.route);
-  await loadCurves();
+  await Promise.all([loadCurves(), loadFits()]);
 
   // A search still running (after a reload, or from another device) is picked up where it is.
   try {

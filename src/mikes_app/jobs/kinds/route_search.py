@@ -2,11 +2,14 @@
 route, then storing the result in the route library.
 
 Params (written by ``server/routes_finder.py``): ``kwargs`` for find_route in vertmaxxer's units, ``curves``
-{"road": cid, "trail": cid}, ``units``, ``settings`` (Info rows describing the request) and ``plan_target`` (the
-planner's target for the route: the GAP or pace of a time budget, or null).
+{"road": spec, "trail": spec} (a curve id, or {"fit": id, "curve": "road" | "trail"} for a run fit's own curve),
+``units``, ``settings`` (Info rows describing the request), ``plan_target`` (the planner's target for the route: the
+GAP, pace or TAP of a time budget, or null), ``fit`` (the search's model, a run fit's id or null), ``hold`` (what the
+route's first plan holds even) and ``tap`` (a time-at-TAP budget's {"pace", "s", "delta"}: the trail table's factors
+are multiplied by s, so that vertmaxxer's time at a GAP pace of the TAP is the time at the TAP).
 
 The stored route keeps the search's own elevation and road flags (``searched.npz``), and its saved plan settings
-start as the search scored it, so the pacing plan's time is the time the search budgeted.
+start as the search scored it, pinned to its model, so the pacing plan's time is the time the search budgeted.
 
 Events besides ``progress``:
 
@@ -20,6 +23,7 @@ Events besides ``progress``:
   search has none (a climb target's bound is a distance, shown in ``status``).
 """
 
+import dataclasses
 import threading
 import time
 
@@ -33,15 +37,17 @@ from mikes_app.store.routes import LAST_PLAN, add_route, save_plan, save_searche
 EVERY = 0.5  # s between route events; improvements in between still reach the chart through ``trace``
 
 
-def _write_tables(ctx, curves: dict) -> tuple[str, str]:
+def _write_tables(ctx, curves: dict, trail_scale: float = 1.0) -> tuple[str, str]:
     """The road and trail curves as table files in the job directory, so vertmaxxer never falls back to tables of
-    its own."""
+    its own; the trail one's factors times ``trail_scale``."""
+    from mikes_app.server.routes_plan import search_curve
     from mikes_app.store import curves as curve_store
 
     paths = []
     for surface in ("road", "trail"):
         p = ctx.job_dir / f"{surface}_gap_table.dat"
-        curve_store.write_table(ctx.data_root, ctx.pid, curves[surface], p)
+        curve = search_curve(ctx.data_root, ctx.pid, curves[surface])
+        curve_store.write_search_table(curve, p, trail_scale if surface == "trail" else 1.0)
         paths.append(str(p))
     return paths[0], paths[1]
 
@@ -151,9 +157,13 @@ def _legs(legs, min_m=50.0):
     return out
 
 
-def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: float, stopped: bool) -> list[dict]:
+def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: float, stopped: bool,
+              plain=None) -> list[dict]:  # fmt: skip
+    """``plain``: for a time-at-TAP search, the route under its tables without the trail scaling, which give its
+    flat-equivalent distance."""
     from vertmaxxer.core import MI_TO_M
 
+    tap, plain = plain is not None, r if plain is None else plain
     rows = []
     add = lambda label, value: rows.append({"label": label, "value": value})
     add("Shape", f"{r.shape} ({r.details})")
@@ -168,12 +178,14 @@ def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: f
         add("Gain", f"{gain}, not proven the best")
     add("Unsmoothed gain", fmt.elevation(r.gain_raw_ft * fmt.M_PER_FT, units))
     add("Distance", fmt.distance(float(r.dist[-1]), units))
-    flat = r.flat_mi() * MI_TO_M
+    flat = plain.flat_mi() * MI_TO_M
     flat_str = fmt.distance(flat, units)
     if r.closed:
-        flat_str += f" ({fmt.distance(r.flat_mi(True) * MI_TO_M, units)} reversed)"
+        flat_str += f" ({fmt.distance(plain.flat_mi(True) * MI_TO_M, units)} reversed)"
     add("Flat-equivalent distance", flat_str)
-    if kwargs.get("gap"):
+    if tap:
+        add("Time at TAP", fmt.duration(r.flat_mi() * kwargs["gap"] * 60, seconds=False))
+    elif kwargs.get("gap"):
         add("Grade-adjusted time", fmt.duration(r.flat_mi() * kwargs["gap"] * 60, seconds=False))
     elif kwargs.get("pace"):
         add("Time at pace", fmt.duration(r.distance_mi * kwargs["pace"] * 60, seconds=False))
@@ -191,7 +203,8 @@ def run(ctx):
     units = p.get("units", "imperial")
     kwargs = dict(p["kwargs"])
     core.METRIC = units == "metric"  # vertmaxxer's own messages in the profile's units; this process only
-    gap_model = _write_tables(ctx, p["curves"])
+    tap = p.get("tap")
+    gap_model = _write_tables(ctx, p["curves"], tap["s"] if tap else 1.0)
     ctx.emit({"type": "progress", "message": "downloading trails and elevation"})
     live = Live(ctx, units)
     try:
@@ -210,7 +223,11 @@ def run(ctx):
     gpx = ctx.job_dir / "route.gpx"
     name = f"{r.shape.capitalize()} {fmt.distance(float(r.dist[-1]), units)}, {fmt.elevation(r.gain_m, units)}"
     r.write_gpx(gpx, name)
-    rows = info_rows(r, live.bound_m, units, p.get("settings", []), kwargs, elapsed, stopped)
+    plain = None
+    if tap:
+        road_t, (g, f) = (core.gap_table(path) for path in gap_model)
+        plain = dataclasses.replace(r, gap_tables=(road_t, (g, f / tap["s"])))
+    rows = info_rows(r, live.bound_m, units, p.get("settings", []), kwargs, elapsed, stopped, plain)
     meta = add_route(
         ctx.data_root,
         ctx.pid,
@@ -226,12 +243,13 @@ def run(ctx):
             "bound_m": live.bound_m,
             "proven": bool(r.proven),
             "stopped": stopped,
-            "search": {"kwargs": kwargs, "curves": p["curves"]},
+            "search": {"kwargs": kwargs, "curves": p["curves"], **{k: p.get(k) for k in ("fit", "hold", "tap")}},
         },
     )
     save_searched(ctx.data_root, ctx.pid, meta["id"], r.lat, r.lon, r.z,
                   np.ones(len(r.lat), bool) if r.street is None else r.street)  # fmt: skip
-    save_plan(ctx.data_root, ctx.pid, meta["id"], LAST_PLAN,
-              {"as_searched": True, "target": p.get("plan_target"), "units": units})  # fmt: skip
+    first = {"as_searched": True, "target": p.get("plan_target"), "units": units}
+    first.update({k: p[k] for k in ("hold", "fit") if p.get(k)})  # params from before these keep the defaults
+    save_plan(ctx.data_root, ctx.pid, meta["id"], LAST_PLAN, first)
     ctx.log(f"stored route {meta['id']}: {name}")
     return {"route_id": meta["id"], "name": name, "stopped": stopped}

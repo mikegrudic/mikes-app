@@ -1,6 +1,11 @@
 """Route finder: vertmaxxer's options as a validated model, its schema for the panel, and the search and spurify
 jobs. Options arrive in the profile's units (mi/ft or km/m) and leave for the job in vertmaxxer's (mi, ft, minutes
-per mile, hours; m for the short technical lengths)."""
+per mile, hours; m for the short technical lengths).
+
+The search's model is a run fit, the current one unless the options pin one, as in the Pacing Plan: its own grade
+curves are the default road and trail curves, and its TAP (``routes_plan.tap_source``) gives a time-at-TAP budget.
+vertmaxxer itself knows only GAP: at TAP speed u a trail stretch takes f L / w(u), so the search runs a time at a GAP
+pace of the TAP, its trail table's factors times s = u / w(u)."""
 
 import importlib.util
 import re
@@ -130,6 +135,10 @@ class SearchOptions(BaseModel):
     time: str | None = Field(None, title="Time", description="Time budget, H:MM; with a pace or a GAP pace")
     pace: str | None = Field(None, title="Pace", description="Plain pace, M:SS; sets the distance from the time")
     gap: str | None = Field(None, title="GAP pace", description="Grade-adjusted pace, M:SS; climbs cost more")
+    tap: str | None = Field(
+        None, title="TAP", description="Terrain-adjusted pace, M:SS: GAP on roads, trail slower by the model's δ"
+    )
+    fit: str | None = Field(None, title="Model", description="The run fit for the model's curves and TAP")
     gain_target: float | None = Field(
         None, gt=0, title="Climb target", description="Least grade-adjusted distance climbing at least this"
     )
@@ -215,7 +224,7 @@ class SearchOptions(BaseModel):
             _clock(v, "time (H:MM)", max_plain=24)
         return v
 
-    @field_validator("pace", "gap")
+    @field_validator("pace", "gap", "tap")
     @classmethod
     def _pace(cls, v):
         if v is not None:
@@ -236,10 +245,12 @@ class SearchOptions(BaseModel):
     def _combinations(self):
         if (self.distance is not None) + (self.time is not None) + (self.gain_target is not None) != 1:
             raise ValueError("give one budget: a distance, a time with a pace or a GAP pace, or a climb target")
-        if self.time is not None and (self.pace is None) == (self.gap is None):
-            raise ValueError("with a time, give either a pace or a GAP pace")
+        if self.time is not None and sum(x is not None for x in (self.pace, self.gap, self.tap)) != 1:
+            raise ValueError("with a time, give either a pace or a GAP pace, or a TAP")
         if self.time is None and (self.pace is not None or self.gap is not None):
             raise ValueError("a pace or a GAP pace goes with a time budget")
+        if self.time is None and self.tap is not None:
+            raise ValueError("a TAP goes with a time budget")
         if self.minimize and self.gain_target is not None:
             raise ValueError("a climb target already finds the least distance; it can't be combined with minimize")
         shape = self.shape
@@ -274,6 +285,8 @@ class SearchOptions(BaseModel):
             kw["pace"] = _clock(self.pace, "pace") * per_mi
         if self.gap is not None:
             kw["gap"] = _clock(self.gap, "pace") * per_mi
+        if self.tap is not None:  # trail slowed in its table instead (search_params)
+            kw["gap"] = _clock(self.tap, "pace") * per_mi
         if self.gain_target is not None:
             kw["gain_target_ft"] = u.to_ft(self.gain_target)
         if self.end:
@@ -312,8 +325,14 @@ class SearchOptions(BaseModel):
             kw["both_sides"] = True
         return kw
 
-    def settings(self, units: str, curves: dict) -> list[dict]:
-        """The search settings as Info rows, in the profile's units."""
+    @property
+    def hold(self) -> str:
+        """What a plan of the route the search finds holds even: what the time budget was at."""
+        return "pace" if self.pace is not None else "tap" if self.tap is not None else "gap"
+
+    def settings(self, units: str, curves: dict, model: str | None = None, tap: dict | None = None) -> list[dict]:
+        """The search settings as Info rows, in the profile's units. ``model``: the run fit's name; ``tap``: the
+        TAP budget's ``delta`` (m/s) and ``s``."""
         u = Units(units)
         rows = []
         add = lambda label, value: rows.append({"label": label, "value": value})
@@ -321,7 +340,8 @@ class SearchOptions(BaseModel):
         if self.distance is not None:
             add("Budget", fmt.distance(self.distance * u.dist_m, units))
         elif self.time is not None:
-            how = f"at {self.pace} /{u.dist}" if self.pace else f"at {self.gap} /{u.dist} GAP"
+            how = f"at {self.pace} /{u.dist}" if self.pace else f"at {self.tap} /{u.dist} TAP" if self.tap else (
+                f"at {self.gap} /{u.dist} GAP")  # fmt: skip
             add("Budget", f"{self.time} {how}")
         else:
             add("Budget", f"climb {fmt.elevation(u.to_m(self.gain_target), units)}")
@@ -341,10 +361,19 @@ class SearchOptions(BaseModel):
             add("Sicko", "yes")
         limit = self.time_limit_s or TIME_LIMITS.get(self.shape, DEFAULT_TIME_LIMIT)
         add("Time limit", f"{limit:g} s")
-        add("Grade adjustments", f"road {curves['road']['name']}, trail {curves['trail']['name']}")
-        common = {"start", "distance", "time", "pace", "gap", "gain_target", "topology", "end", "end_trailheads",
-                  "roads", "roads_only", "max_road_fraction", "minimize", "sicko", "time_limit_s", "road_curve",
-                  "trail_curve"}  # fmt: skip
+        road, trail = curves["road"], curves["trail"]
+        if isinstance(road["id"], dict) and isinstance(trail["id"], dict):
+            own = "the model's road and trail curves" if road["id"] != trail["id"] else "the model's"
+            add("Grade adjustments", own)
+        else:
+            add("Grade adjustments", f"road {road['name']}, trail {trail['name']}")
+        if model:
+            add("Model", model)
+        if tap:
+            add("Trail at TAP", f"δ {tap['delta']:.2f} m/s: trail takes {tap['s']:.3f} × its GAP time")
+        common = {"start", "distance", "time", "pace", "gap", "tap", "fit", "gain_target", "topology", "end",
+                  "end_trailheads", "roads", "roads_only", "max_road_fraction", "minimize", "sicko", "time_limit_s",
+                  "road_curve", "trail_curve"}  # fmt: skip
         for name, f in type(self).model_fields.items():
             v = getattr(self, name)
             if name in common or v is None or v is False or v == "" or v == f.default:
@@ -380,6 +409,8 @@ PARAMS = {
     "time": ("time_h",),
     "pace": ("pace",),
     "gap": ("gap",),
+    "tap": ("gap",),
+    "fit": ("gap_model",),
     "gain_target": ("gain_target_ft",),
     "topology": ("topology",),
     "end": ("end",),
@@ -418,9 +449,9 @@ PARAMS = {
 NOT_OPTIONS = {"on_route", "stop", "quiet", "verbose", "closures", "_target_gain_m"}
 
 # On the panel itself; everything else goes in the Advanced dialog.
-COMMON = ["start", "distance", "time", "pace", "gap", "gain_target", "topology", "end", "end_trailheads", "roads",
-          "roads_only", "max_road_fraction", "minimize", "time_limit_s", "road_curve", "trail_curve", "sicko",
-          "repeat_min"]  # fmt: skip
+COMMON = ["start", "distance", "time", "pace", "gap", "tap", "gain_target", "topology", "end", "end_trailheads",
+          "roads", "roads_only", "max_road_fraction", "minimize", "time_limit_s", "fit", "road_curve", "trail_curve",
+          "sicko", "repeat_min"]  # fmt: skip
 ADVANCED = [f for f in SearchOptions.model_fields if f not in COMMON]
 
 
@@ -440,8 +471,10 @@ def _default_text(name: str, u: Units) -> str | None:
         f"{u.show('short', 50)} for repeat or sicko",
         "time_limit_s": f"{DEFAULT_TIME_LIMIT:g}; {max(TIME_LIMITS.values()):g} for {', '.join(TIME_LIMITS)}",
         "workers": str(d["workers"]),
-        "road_curve": "the profile's current road grade adjustment",
-        "trail_curve": "the profile's current trail grade adjustment",
+        "road_curve": "the model's own (a joint fit's road curve); without a run fit, the profile's current road one",
+        "trail_curve": "the model's own (a joint fit's trail curve); without a run fit, the profile's current trail "
+        "one",
+        "fit": "the current run fit",
     }.get(name)
 
 
@@ -452,7 +485,7 @@ def schema(units: str) -> dict:
         kind = UNIT_KIND.get(name)
         if kind:
             prop["title"] = f"{prop['title']} ({u.label(kind)})"
-        if name in ("pace", "gap"):
+        if name in ("pace", "gap", "tap"):
             prop["title"] = f"{prop['title']} (/{u.dist})"
         text = _default_text(name, u)
         if text:
@@ -531,19 +564,59 @@ def _validate(model: type[BaseModel], body: dict):
         raise HTTPException(422, readable(e, model)) from None
 
 
-def _curves(root, pid: str, opts: SearchOptions) -> dict:
-    """{"road": {id, name}, "trail": {id, name}}: the chosen curves, else the profile's current ones."""
+def _model(root, pid: str, fid: str | None) -> tuple[str | None, str | None]:
+    """(id, name) of the run fit ``fid``, by default the current one; (None, None) without a run fit."""
+    from mikes_app.store import fits
+
+    fid = fid or fits.get_current(root, pid, "run")
+    if fid is None:
+        return None, None
+    meta = fits.read_meta(root, pid, fid)  # NotFound for a pinned fit since deleted
+    if meta.get("sport") != "run":
+        raise ValueError(f"fit {fid} is a {meta.get('sport')} fit, not a run fit")
+    return fid, meta.get("name") or fid
+
+
+def _curves(root, pid: str, opts: SearchOptions, fid: str | None = None) -> dict:
+    """{"road": {id, name}, "trail": {id, name}}: the chosen curves, else run fit ``fid``'s own, else the profile's
+    current ones. A fit's own curve has the id {"fit": fid, "curve": "road" | "trail"}; a fit with one curve gives
+    it for both."""
+    from mikes_app.server.routes_plan import model_curves
     from mikes_app.store import curves as curve_store
 
     known = {c["id"]: c for c in curve_store.list_curves(root, pid)}
     current = curve_store.get_current(root, pid)
+    own = model_curves(root, pid, fid) if fid else {}
     out = {}
     for surface, cid in (("road", opts.road_curve), ("trail", opts.trail_curve)):
+        if cid is None and own:
+            k = surface if surface in own else "road"
+            out[surface] = {"id": {"fit": fid, "curve": k}, "name": own[k].name}
+            continue
         cid = cid or current[surface]
         if cid not in known:
             raise ValueError(f"no grade adjustment {cid!r}")
         out[surface] = {"id": cid, "name": known[cid]["name"]}
     return out
+
+
+def _tap_budget(root, pid: str, fid: str | None, pace_min_per_mi: float) -> dict:
+    """The trail scaling of a time-at-TAP budget: {"pace" (min/mi), "s" = u / w(u), "delta" = u - w(u) (m/s)} at
+    the TAP of run fit ``fid``; ValueError saying why it has none."""
+    from mikes_app.server.routes_plan import tap_source
+
+    tap, why = tap_source(root, pid, fid) if fid else (None, "there is no run fit yet")
+    if tap is None:
+        raise ValueError(f"{TAP_NEEDS}: {why}.")
+    u = MI / (pace_min_per_mi * 60.0)
+    w = tap.trail_speed(u)
+    if w <= 0:
+        raise ValueError("This TAP is too slow to match on trail: there the trail offset alone is more heart rate "
+                         "than flat road at this pace.")  # fmt: skip
+    return {"pace": pace_min_per_mi, "s": u / w, "delta": u - w}
+
+
+TAP_NEEDS = "Time at TAP needs a run fit with road and trail grade curves"
 
 
 def _submit(request: Request, pid: str, kind: str, params: dict) -> dict:
@@ -590,9 +663,9 @@ def finder_schema(units: Literal["imperial", "metric"] = "imperial"):
 
 
 def plan_target(opts: SearchOptions) -> dict | None:
-    """The pacing planner's target for a route the search finds: the GAP or the pace the time budget used, as
+    """The pacing planner's target for a route the search finds: the GAP, pace or TAP the time budget used, as
     M:SS in the profile's units."""
-    for field in ("gap", "pace"):
+    for field in ("gap", "pace", "tap"):
         text = getattr(opts, field)
         if opts.time is not None and text is not None:
             if not re.fullmatch(r"\s*\d+:[0-5]\d\s*", text):
@@ -603,18 +676,41 @@ def plan_target(opts: SearchOptions) -> dict | None:
 
 
 def search_params(root, pid: str, opts: SearchOptions) -> dict:
-    """The route_search job's params. Without a smoothing of its own (or sicko's), a search uses the profile's."""
+    """The route_search job's params. Without a smoothing of its own (or sicko's), a search uses the profile's.
+    ``fit`` is the model's id, ``hold`` what the route's first plan holds even, and ``tap`` a TAP budget's trail
+    scaling (``_tap_budget``)."""
     units = get_profile(root, pid)["units"]
     if opts.smooth is None and not opts.sicko:
         opts = opts.model_copy(update={"smooth": get_settings(root, pid)["search_smooth_m"]})
-    curves = _curves(root, pid, opts)
+    fid, name = _model(root, pid, opts.fit)
+    curves = _curves(root, pid, opts, fid)
+    kwargs = opts.to_kwargs(units)
+    tap = _tap_budget(root, pid, fid, kwargs["gap"]) if opts.tap is not None else None
     return {
-        "kwargs": opts.to_kwargs(units),
+        "kwargs": kwargs,
         "curves": {k: c["id"] for k, c in curves.items()},
         "units": units,
-        "settings": opts.settings(units, curves),
+        "settings": opts.settings(units, curves, name, tap),
         "plan_target": plan_target(opts),
+        "fit": fid,
+        "hold": opts.hold,
+        "tap": tap,
     }
+
+
+@router.get("/api/p/{pid}/finder/model")
+def finder_model(pid: str, request: Request, fit: str | None = None):
+    """The search's model, run fit ``fit`` or the current one: its name, its own curves' names, and whether it
+    gives a time-at-TAP budget (``why`` not)."""
+    from mikes_app.server.routes_plan import model_curves, tap_source
+
+    root = request.app.state.root
+    get_profile(root, pid)
+    fid, name = _model(root, pid, fit)
+    tap, why = tap_source(root, pid, fid) if fid else (None, "there is no run fit yet")
+    curves = model_curves(root, pid, fid) if fid else {}
+    return {"fit": fid, "name": name, "tap": tap is not None, "why": None if tap else f"{TAP_NEEDS}: {why}.",
+            "curves": {k: c.name for k, c in curves.items()}}  # fmt: skip
 
 
 @router.post("/api/p/{pid}/finder/search", status_code=202)
