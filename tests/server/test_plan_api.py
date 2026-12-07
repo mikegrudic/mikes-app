@@ -672,3 +672,53 @@ def test_recorded_times_join_the_splits_and_metrics(client):
     # A route without times has nothing to compare.
     untimed = plan_of(client, add(client), overlay=True)
     assert "actual" not in untimed["splits"]["rows"][0] and "actual_gap" not in by_key(untimed["metrics"])
+
+
+# ---------------------------------------------------------------- what the plan holds even
+
+
+@pytest.mark.parametrize("field,text", [("time", "5:10:20"), ("gap", "15:30"), ("pace", "19:45")])
+def test_holding_pace(client, field, text):
+    rid = add(client)
+    j = plan_of(client, rid, target={"field": field, "text": text}, hold="pace", fatigue_pct=3, bias=0.02,
+                technical="3-4 20")  # fmt: skip
+    value = 5 * 3600 + 10 * 60 + 20 if field == "time" else (int(text[:2]) * 60 + int(text[3:])) / MI
+    p = core(target=(field, value), hold="pace", fatigue_per_h=0.03, bias=0.02, technical=((3 * MI, 4 * MI, 0.2),))
+    unbiased = core(target=(field, value), hold="pace", fatigue_per_h=0.03, technical=p.technical_m)
+    assert np.array_equal(p.elapsed_s, unbiased.elapsed_s)  # the bias has nothing to act on
+    m = by_key(j["metrics"])
+    assert m["time"]["value"] == p.time_s and m["gap"]["value"] == p.avg_gap_s_per_m
+    assert m["initial_pace"]["value"] == p.initial_held_s_per_m and m["final_pace"]["label"] == "Final pace"
+    assert "initial_gap" not in m and "average pace" in m["initial_pace"]["tip"]
+    np.testing.assert_array_equal(arr(j["strips"][3]["series"][0]["y"]), p.elapsed_s / 3600)
+    t = j["targets"]
+    assert t["driver"] == field and t["hold"]["value"] == "pace"
+    assert "nothing to act on" in t["hold"]["bias_why"] and "there is no run fit yet" in t["hold"]["tap_why"]
+    assert j["notes"]["bias"] == "The up/down bias (+0.020) is not used: an even pace shares time by distance alone."
+    assert j["settings"]["hold"] == "pace" and j["settings"]["bias"] == 0.02  # kept, for when the hold changes back
+    assert plan_of(client, rid, hold="pace")["notes"]["bias"] is None
+    assert plan_of(client, rid, bias=0.02)["targets"]["hold"]["bias_why"] is None
+
+
+def test_holding_tap_without_a_fit_says_why(client):
+    rid = add(client)
+    r = client.post(f"/api/p/me/routes/{rid}/plan", json={"hold": "tap"})
+    assert r.status_code == 400 and r.json()["error"] == "Even TAP is not available: there is no run fit yet."
+    assert client.post(f"/api/p/me/routes/{rid}/plan", json={"hold": "hr"}).status_code == 422
+
+
+def test_settings_from_before_hold_keep_an_even_tap(client):
+    """Saved settings without a hold: a TAP target held the TAP even, every other target the GAP."""
+    from mikes_app.server.routes_plan import PlanSettingsIn, Target
+
+    rid = add(client)
+    url = f"/api/p/me/routes/{rid}/plan/settings"
+    for target, hold in (({"field": "tap", "text": "10:00"}, "tap"), ({"field": "gap", "text": "10:00"}, "gap"),
+                         (None, "gap")):  # fmt: skip
+        route_store.save_plan(client.root, "me", rid, route_store.LAST_PLAN, {"target": target, "fatigue_pct": 1})
+        assert client.get(url).json()["settings"]["hold"] == hold
+    route_store.save_plan(client.root, "me", rid, route_store.LAST_PLAN,
+                          {"target": {"field": "tap", "text": "10:00"}, "hold": "pace"})  # fmt: skip
+    assert client.get(url).json()["settings"]["hold"] == "pace"  # an explicit hold stays
+    assert PlanSettingsIn(target=Target(field="tap", text="10:00")).hold == "tap"
+    assert PlanSettingsIn(target=Target(field="tap", text="10:00"), hold="gap").hold == "gap"

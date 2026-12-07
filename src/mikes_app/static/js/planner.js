@@ -5,7 +5,7 @@ import { h, clear, load, save, saveBlob, dialog, messageBox, confirmBox, promptB
 import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
-  target: null, fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
+  target: null, hold: 'gap', fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
   technical_unit: null, technical_reversed: null, as_searched: false, reverse: false, split_mode: 'distance',
   level: 68, step_averages: false, overlay: false, colour: 'none',
 };
@@ -31,8 +31,15 @@ const TARGETS = [
   { field: 'pace', label: 'Average pace', unit: '/mi' },
   { field: 'tap', label: 'Average TAP', unit: '/mi' },
 ];
-const TAP_TIP = 'Terrain-adjusted pace, flat-road-equivalent: trail is planned slower by δ, so that its steady heart rate, '
-  + 'the trail offset included, is that of flat road at this pace. The other targets plan even GAP.';
+const TAP_TIP = 'Terrain-adjusted pace, flat-road-equivalent: trail counts as slower by δ, so that its steady heart rate, '
+  + 'the trail offset included, is that of flat road at this pace. As a target, the time an even TAP at it takes.';
+// What the plan keeps even; the target sets only the level.
+const HOLDS = [
+  { value: 'pace', label: 'Pace', tip: 'Even pace: time in proportion to distance, technical sections included; climbs and descents at the same pace' },
+  { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch in proportion to its effort by the grade adjustment' },
+  { value: 'tap', label: 'TAP', tip: 'Even terrain-adjusted pace: even GAP, with trail slower by δ so that its heart rate matches flat road' },
+];
+const lower = (s) => s[0].toLowerCase() + s.slice(1);
 
 let uid = 0;
 const id = (s) => `plan-${s}-${++uid}`;
@@ -101,6 +108,19 @@ export function mount(el, ctx) {
     run();
   });
   const driverNote = h('span', { class: 'muted plan-driver' });
+  const holdName = id('hold');
+  const holdIn = {}, holdLabel = {};
+  const holdRow = h('div', { class: 'field-row plan-hold' }, h('span', { class: 'plan-label' }, 'Hold constant'),
+    HOLDS.map((o) => {
+      const r = h('input', { type: 'radio', name: holdName, id: id('hold'), value: o.value });
+      r.addEventListener('change', () => {
+        settings.hold = o.value; // the target field and its text stay: they now set this hold's level
+        run();
+      });
+      holdIn[o.value] = r;
+      holdLabel[o.value] = h('label', { for: r.id, title: o.tip }, o.label);
+      return [r, holdLabel[o.value]];
+    }));
 
   const num = (name, attrs) => {
     const input = h('input', { type: 'number', name, ...attrs });
@@ -128,9 +148,11 @@ export function mount(el, ctx) {
   };
   const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
   const biasRow = labelled('Up/down bias', bias.input, bias.val);
-  biasRow.title = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse '
+  const BIAS_TIP = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse '
     + '(added to the grade factor per % grade when allocating time). GAP figures stay in the unbiased grade adjustment, '
     + 'so the GAP strip and split GAPs show the shift.';
+  biasRow.title = BIAS_TIP;
+  const biasNote = h('p', { class: 'plan-note plan-bias-note' });
 
   // Smoothing is the profile's route setting (also under Settings…), not this plan's; moving it here also
   // plans this route ordinarily.
@@ -263,11 +285,11 @@ export function mount(el, ctx) {
   const form = h('div', { class: 'plan-form' },
     error,
     searchedBox,
-    h('fieldset', {}, h('legend', {}, 'Target'), targetRows, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
+    h('fieldset', {}, h('legend', {}, 'Target'), targetRows, holdRow, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
     h('fieldset', {}, h('legend', {}, 'Effort'),
       labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
       labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
-      biasRow),
+      biasRow, biasNote),
     h('fieldset', {}, h('legend', {}, 'Model and grade adjustment'),
       labelled('Model', modelSel),
       h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
@@ -515,6 +537,13 @@ export function mount(el, ctx) {
     const tap = last?.targets?.tap;
     targetIn.tap.disabled = !!tap && !tap.available;
     targetRow.tap.title = tap && !tap.available ? tap.why : TAP_TIP;
+    // Holding TAP needs the same; holding pace leaves the bias nothing to act on.
+    const hold = last?.targets?.hold;
+    for (const o of HOLDS) holdIn[o.value].checked = s.hold === o.value;
+    holdIn.tap.disabled = !!hold?.tap_why;
+    holdLabel.tap.title = hold?.tap_why || HOLDS[2].tip;
+    bias.input.disabled = s.hold === 'pace';
+    biasRow.title = s.hold === 'pace' && hold?.bias_why ? hold.bias_why : BIAS_TIP;
     fatigue.value = String(s.fatigue_pct);
     splitPct.value = String(s.split_pct);
     bias.input.value = String(s.bias);
@@ -545,7 +574,8 @@ export function mount(el, ctx) {
     searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and the grade adjustment below instead` : "Use the search's own elevation and its road and trail grade adjustments";
     el.classList.toggle('as-searched', !!as);
     const t = res.targets;
-    driverNote.textContent = t.is_default ? 'default target' : `set from ${TARGETS.find((x) => x.field === t.driver).label.toLowerCase()}`;
+    const held = t.hold.value === 'pace' ? 'pace' : t.hold.value.toUpperCase();
+    driverNote.textContent = `Even ${held}, ${t.is_default ? 'default target' : `set from ${lower(TARGETS.find((x) => x.field === t.driver).label)}`}`;
     techHint.textContent = `One per line: start-end % extra effort, in ${u} along the route as shown.`;
 
     for (const lv of [68, 95]) {
@@ -554,6 +584,7 @@ export function mount(el, ctx) {
     }
     levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 grade-adjustment draws' : 'This grade adjustment has no draws';
     modelNote.textContent = res.notes.model || '';
+    biasNote.textContent = res.notes.bias || '';
     supportNote.textContent = res.notes.support;
     uncNote.textContent = res.notes.uncertainty;
     overlay.el.hidden = !res.has_times;

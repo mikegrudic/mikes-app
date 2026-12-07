@@ -1,9 +1,9 @@
 """Pacing plans for a stored route: the plan with every display string, saved settings, and the plan as a Garmin
 course or a timed GPX.
 
-The browser sends the target as typed plus which of the linked fields was edited; that field drives the plan and
-the others are derived from it. Average TAP (``pacing.Tap``) is one of them when the plan's model has road and
-trail grade curves and a trail offset. Technical sections are text in the display unit, along the direction of
+The browser sends the target as typed plus which of the linked fields was edited; that field sets the plan's total
+time and the others are derived from it. ``hold`` says what the plan keeps even: pace, GAP or TAP. Average TAP
+(``pacing.Tap``), as a target or held, needs a plan's model with road and trail grade curves and a trail offset. Technical sections are text in the display unit, along the direction of
 travel; ``technical_unit`` and ``technical_reversed`` say what the text was written for, so a change of units or
 direction rewrites it (``settings.technical`` in the response) instead of silently moving the sections.
 
@@ -29,7 +29,7 @@ import numpy as np
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from hrmodel.sessions import GAP_S
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from mikes_app.core import pacing
 from mikes_app.core import surface as surface_core
@@ -69,10 +69,14 @@ class Target(BaseModel):
     text: str
 
 
+HOLD_NAMES = {"pace": "pace", "gap": "GAP", "tap": "TAP"}
+
+
 class PlanSettingsIn(BaseModel):
     target: Target | None = None  # None: the route's default time
-    fatigue_pct: float = Field(0.0, gt=-100.0, description="GAP-pace increase per hour, %")
-    split_pct: float = Field(0.0, gt=-100.0, description="final over initial GAP pace - 1, %; overrides fatigue")
+    hold: Literal["pace", "gap", "tap"] = "gap"  # what the plan keeps even; the target sets only the level
+    fatigue_pct: float = Field(0.0, gt=-100.0, description="increase per hour of the held pace, %")
+    split_pct: float = Field(0.0, gt=-100.0, description="final over initial held pace - 1, %; overrides fatigue")
     units: Literal["imperial", "metric"] | None = None  # None: the profile's
     curve: str | None = None  # curve id; None: the model's own, or without a run fit the current road curve
     fit: str | None = None  # the model: a run fit's id; None: the current run fit
@@ -87,6 +91,16 @@ class PlanSettingsIn(BaseModel):
     step_averages: bool = False
     overlay: bool = False
     colour: Literal["none", "grade", "pace"] = "none"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _tap_target_holds_tap(cls, data):
+        """Settings from before ``hold`` existed: a TAP target held the TAP even."""
+        if isinstance(data, dict) and "hold" not in data:
+            t = data.get("target")
+            if (t.get("field") if isinstance(t, dict) else getattr(t, "field", None)) == "tap":
+                data = {**data, "hold": "tap"}
+        return data
 
 
 class PlanRequest(PlanSettingsIn):
@@ -344,12 +358,13 @@ class Ctx:
             tap = dataclasses.replace(tap, surface="segments" if self.road_from else curve_surface(self, root, pid))
         self.tap = tap
         self.interval_label = INTERVAL_LABEL
-        if target and target[0] == "tap":
-            if self.tap is None:
-                raise ValueError(f"Average TAP is not available: {self.tap_why}.")
-            if self.tap.n_draws:
-                n = min(n, self.tap.n_draws) if n else self.tap.n_draws
-                what, self.interval_label = "the plan", TAP_INTERVAL_LABEL
+        if target and target[0] == "tap" and self.tap is None:
+            raise ValueError(f"Average TAP is not available: {self.tap_why}.")
+        if s.hold == "tap" and self.tap is None:
+            raise ValueError(f"Even TAP is not available: {self.tap_why}.")
+        if ((target and target[0] == "tap") or s.hold == "tap") and self.tap.n_draws:  # the Tap's draws join
+            n = min(n, self.tap.n_draws) if n else self.tap.n_draws
+            what, self.interval_label = "the plan", TAP_INTERVAL_LABEL
         self.n_draws = n
         self.levels = levels_for(n)
         if n and s.level not in self.levels:
@@ -368,6 +383,7 @@ class Ctx:
 
         self.settings = pacing.PlanSettings(
             target=target,
+            hold=s.hold,
             fatigue_per_h=s.fatigue_pct / 100.0,
             split_pct=s.split_pct,
             split_unit=self.unit,
@@ -435,6 +451,8 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     out = {
         "driver": driver,
         "is_default": s.target is None,
+        "hold": {"value": s.hold, "bias_why": BIAS_IGNORED if s.hold == "pace" else None,
+                 "tap_why": None if c.tap else f"Even TAP needs a run fit with road and trail grade curves: {c.tap_why}."},
         "time": {"text": hms(p.time_s), "value": p.time_s},
         "gap": {"text": mmss(p.avg_gap_s_per_m, u), "value": p.avg_gap_s_per_m},
         "pace": {"text": mmss(p.avg_pace_s_per_m, u), "value": p.avg_pace_s_per_m},
@@ -450,12 +468,20 @@ def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     return out
 
 
+BIAS_IGNORED = "An even pace shares the time out by distance alone, so the up/down bias has nothing to act on."
+
 METRIC_TIPS = {
     "flat": "Distance weighted by the grade adjustment and technical sections; the up/down bias does not change it",
     "gap": "Time over the flat-equivalent distance",
     "initial_gap": "Where the fatigue trend starts. The trend covers the flat-equivalent distance in the planned time, "
     "so without fatigue it is the average GAP",
     "final_gap": "Where the fatigue trend ends: the initial GAP grown by the fatigue rate for the planned time",
+    "initial_pace": "Where the fatigue trend starts. The trend covers the distance, technical sections counted at "
+    "their extra effort, in the planned time, so without fatigue it is the average pace",
+    "final_pace": "Where the fatigue trend ends: the initial pace grown by the fatigue rate for the planned time",
+    "initial_tap": "Where the fatigue trend starts. The trend covers the TAP-equivalent distance (trail counted slower "
+    "by δ) in the planned time, so without fatigue it is the average TAP",
+    "final_tap": "Where the fatigue trend ends: the initial TAP grown by the fatigue rate for the planned time",
     "tap": "Terrain-adjusted pace: flat-road-equivalent, with trail counted at the GAP whose steady heart rate, the "
     "trail offset included, is that of flat road at this pace",
 }
@@ -484,10 +510,14 @@ def metrics(c: Ctx, actual: bool = False) -> list[dict]:
     add("speed", "Average speed", p.avg_speed_m_per_s,
         f"{speed / fmt.M_PER_MI:.2f} mph" if u == "imperial" else f"{speed / 1000:.2f} km/h")  # fmt: skip
     add("gap", "Average GAP", p.avg_gap_s_per_m, with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))
-    add("initial_gap", "Initial GAP", p.initial_gap_s_per_m, fmt.pace(p.initial_gap_s_per_m, u))
-    add("final_gap", "Final GAP", p.final_gap_s_per_m, fmt.pace(p.final_gap_s_per_m, u))
-    if p.avg_tap_s_per_m is not None:
+    held, name = c.settings.hold, HOLD_NAMES[c.settings.hold]
+    if held == "tap":  # its trend follows Average TAP
         add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
+    add(f"initial_{held}", f"Initial {name}", p.initial_held_s_per_m, fmt.pace(p.initial_held_s_per_m, u))
+    add(f"final_{held}", f"Final {name}", p.final_held_s_per_m, fmt.pace(p.final_held_s_per_m, u))
+    if p.avg_tap_s_per_m is not None:
+        if held != "tap":
+            add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
         add("delta", "Trail δ", p.tap_delta, tap_delta_str(c), tap_delta_tip(c))
     if actual and p.overlay is not None:
         recorded = float(p.overlay.time_s[-1] - p.overlay.time_s[0])
@@ -677,6 +707,12 @@ def _finite_range(arrays, cap_lo=-np.inf, cap_hi=np.inf):
     return [float(max(vals.min(), cap_lo)), float(min(vals.max(), cap_hi))]
 
 
+def _pace_y(arrays, unit: str) -> dict:
+    """pace_axis, snapped to finer round paces when the values span too few of its round ones (an even pace)."""
+    axis = pace_axis(arrays, unit)
+    return axis if axis.get("ticks") or "range" not in axis else pace_axis(arrays, unit, least=3)
+
+
 def paused(ov) -> np.ndarray:
     """Per overlay grid point: inside a pause, a recording gap longer than the session loader's GAP_S."""
     t = ov.time_s
@@ -743,7 +779,7 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
     shown = [pace] + ([a_pace[1]] if ov else []) + list((p_steps if step else p_band) or ())
     out.append(strip("pace", f"Pace (min/{c.unit})", pace, per_unit(p.steps.pace_s_per_m), a_pace,
                      recorded(ov.step_pace_s_per_m, False) if ov else None, band=p_band, step_band=p_steps,
-                     y=pace_axis(shown, c.unit), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
+                     y=_pace_y(shown, c.unit), fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
 
     band = (p.elapsed_lo / 3600.0, p.elapsed_hi / 3600.0) if p.elapsed_lo is not None else None
     a_el = (c.x(ov.distance_m), ov.time_s / 3600.0) if ov else None
@@ -765,7 +801,7 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
     a_gap = (c.x(ov.grid_distance_m), recorded(ov.gap_pace_s_per_m)) if ov else None
     out.append(strip("gap", f"GAP (min/{c.unit})", gap, per_unit(p.steps.gap_pace_s_per_m), a_gap,
                      recorded(ov.step_gap_pace_s_per_m, False) if ov else None,
-                     y=pace_axis([gap] + ([a_gap[1]] if ov else []), c.unit),
+                     y=_pace_y([gap] + ([a_gap[1]] if ov else []), c.unit),
                      fmt_y=fmt.hint("pace", f"/{c.unit}")))  # fmt: skip
     return out
 
@@ -844,7 +880,9 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
 
 
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
-    out = {**_notes(c, s), "model": model_note(c)}
+    out = {**_notes(c, s), "model": model_note(c), "bias": None}
+    if s.hold == "pace" and s.bias:
+        out["bias"] = f"The up/down bias ({s.bias:+.3f}) is not used: an even pace shares time by distance alone."
     if c.interval_label == TAP_INTERVAL_LABEL:
         out["uncertainty"] = (f"Intervals: {s.level} % over {c.n_draws} draws, each pairing a grade-adjustment draw "
                               "(its estimate, when it has none) with a draw of the model and a bootstrap "

@@ -20,6 +20,8 @@
 .plan-driver { margin-left: 6px; }
 .plan-levels label { margin-right: 6px; }
 .plan-levels .plan-label { width: 70px; }
+.plan-hold label { margin-right: 6px; }
+.plan-row:has(input[type=range]:disabled) { color: #808080; } /* the bias, while holding pace */
 .plan-note { margin: 4px 0 0; color: #000; }
 .plan-note:empty { display: none; }
 .plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }

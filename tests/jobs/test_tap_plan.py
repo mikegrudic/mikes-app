@@ -130,3 +130,30 @@ def test_heart_rate_strip_of_a_mixed_route(joint, client, target, flat):
     else:
         assert step == pytest.approx(off, abs=0.5)
     assert tap_source(root, "me")[0].offset == pytest.approx(off)
+
+
+@pytest.mark.parametrize(
+    "target, hold, flat", [({"field": "time", "text": "1:40:00"}, "tap", True), (TAP, "gap", False)]
+)
+def test_the_hold_not_the_target_shapes_the_heart_rate(joint, client, target, hold, flat):
+    """The mixed route of the last test: held even, the TAP levels the heart rate across road and trail whatever
+    sets the time; a TAP target held at an even GAP does not."""
+    root, fid, _ = joint
+    t = straight()
+    meta = route_store.add_route(root, "me", write_gpx(t), source="finder",
+                                 metadata={"search": {"curves": {"road": "strava", "trail": "strava"}}})  # fmt: skip
+    rid = meta["id"]
+    route_store.save_searched(root, "me", rid, t.lat, t.lon, t.ele, np.arange(len(t.lat)) < len(t.lat) // 2)
+    body = {"as_searched": True, "target": target, "hold": hold}
+    p = plan_of(client, rid, **body)
+    assert p["settings"]["hold"] == hold and p["targets"]["hold"]["value"] == hold
+    assert p["interval_label"] == "grade-model and trail-offset uncertainty"  # the Tap's draws join either way
+    s = client.post(f"/api/p/me/routes/{rid}/plan/hr", json=body).json()
+    x, hr = np.array(s["x"]) * MI, np.array(s["median"])
+    D = p["track"]["dist_disp"][-1] * MI
+    step = hr[(x > 0.8 * D) & (x < 0.98 * D)].mean() - hr[(x > 0.3 * D) & (x < 0.48 * D)].mean()
+    off = O.of_fit(F.load_fit(root, "me", fid), F.read_meta(root, "me", fid)["surfaces"]).value
+    assert abs(step) < 0.5 if flat else step == pytest.approx(off, abs=0.5)
+    if hold == "tap":  # the Average TAP is the TAP that takes the time, whatever the hold
+        even_gap = plan_of(client, rid, **{**body, "hold": "gap"})
+        assert by_key(even_gap["metrics"])["tap"]["value"] == by_key(p["metrics"])["tap"]["value"]
