@@ -8,8 +8,10 @@ One directory per fit, ``fits/<fid>/``:
                       with), n_sessions, estimator, comparison, bad ({aid: [[from, to], ...]}, the stretches
                       flagged as bad data or detected (``A.detect``) that the fit left out; absent in fits made
                       before flags existed), strap_left_out (ids of the runs the strap-only rule left out; absent
-                      in older fits), surfaces ({aid: "road" | "trail"} of every session a joint fit loaded) and
-                      heldout_by_surface (joint fits); written last, so a directory without it is incomplete
+                      in older fits), surfaces ({aid: "road" | "trail"} of every session a joint fit loaded, the
+                      run's own surface), labels ({aid: digest} of the map labels of the trail runs a fit with
+                      trail_delta loaded with them, see ``store.surface_labels``) and heldout_by_surface (joint
+                      fits); written last, so a directory without it is incomplete
 - ``baselines.json``  {"ids", "dates", "h"}: one baseline per session (mean over its segments) under the fit's
                       parameters; for a rolling fit, every session in the grid's span
 - ``heldout.npz``     cross-validated modeled HR per fit session (``pred``, ``offsets``), when CV ran
@@ -49,6 +51,7 @@ from hrmodel.sessions import GRADE_HALF_M, SPEEDS, split_segments
 
 from mikes_app.core.curves import FLOOR
 from mikes_app.store import activities as A
+from mikes_app.store import surface_labels as L
 from mikes_app.store.fs import NotFound, check_id, make_unique_dir, now_iso, profile_dir, read_json, write_json
 from mikes_app.store.profiles import SETTINGS, get_settings
 
@@ -213,15 +216,15 @@ def list_models(root: Path) -> list[dict]:
 
 def build_model(root: Path, params: dict) -> HRModel:
     """The model a (normalized) fit request names: for runs, one grade curve, or with separate_curves the joint
-    road + trail model, its grade curves of grade_form; with tau_hr, the fast time constant a function of HR (on
-    rides in place of tau_dn)."""
+    road + trail model (with trail_delta, trail's offset delta_t), its grade curves of grade_form; with tau_hr, the
+    fast time constant a function of HR (on rides in place of tau_dn)."""
     sport = params["sport"]
     tau_hr = params["tau_hr"]
     if params["model"] == "builtin":
         if sport == "run":
             form = params.get("grade_form") or "quad"
             if params["separate_curves"]:
-                return RunGapSurfacesModel(tau_hr=tau_hr, grade_form=form)
+                return RunGapSurfacesModel(tau_hr=tau_hr, grade_form=form, trail_delta=bool(params.get("trail_delta")))
             return RunGapModel(tau_hr=tau_hr, grade_form=form)
         cad = params["cad_form"]
         return RidePowerModel(cad_form=None if cad in (None, "none") else cad, threshold=params["threshold"],
@@ -260,17 +263,33 @@ def is_joint(model) -> bool:
     return (model if isinstance(model, str) else getattr(model, "name", None)) == JOINT
 
 
-def mark_surface(session, surface: str | None):
-    """Set a run's ``trail`` channel, which the joint model reads: 1 on trail, 0 on road. A run of unknown surface
-    counts as road."""
-    session.channels["trail"] = np.full(len(session.t), 1.0 if surface == "trail" else 0.0)
+def mark_surface(session, surface: str | None, labels: dict | None = None):
+    """Mark a run with its own surface (``surface_of``) and set the ``trail`` channel the joint model reads: 1 on
+    trail, 0 on road, throughout; for a trail run with map ``labels`` (a ``surface_labels`` record), per sample. A
+    run of unknown surface counts as road. ``labels_digest`` names the labels used, None without."""
+    surface = "trail" if surface == "trail" else "road"
+    session.surface = surface
+    use = labels if surface == "trail" and labels else None
+    session.labels_digest = L.digest(use)
+    if use:
+        session.channels["trail"] = L.trail_channel(use, session.t)
+    else:
+        session.channels["trail"] = np.full(len(session.t), 1.0 if surface == "trail" else 0.0)
     return session
 
 
 def surface_of(session) -> str:
-    """The surface a loaded run was marked with (``mark_surface``); road when unmarked."""
+    """A loaded run's own surface (``mark_surface``), whatever its samples' labels; else trail when any sample is,
+    and road when unmarked."""
+    if getattr(session, "surface", None) in SURFACES:
+        return session.surface
     tr = session.channels.get("trail")
-    return "trail" if tr is not None and len(tr) and tr[0] > 0.5 else "road"
+    return "trail" if tr is not None and np.any(np.asarray(tr) > 0.5) else "road"
+
+
+def labels_for(root: Path, pid: str, aid: str, params: dict, surface: str | None) -> dict | None:
+    """The map labels a fit with these params reads for a run: a trail run's, under trail_delta; else None."""
+    return L.run_labels(root, pid, aid) if params.get("trail_delta") and surface == "trail" else None
 
 
 def grade_factor(model, theta, grade_pct, surface: str = "road"):
@@ -367,9 +386,11 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     models; false when the request leaves it out, as before the option), grade_form (built-in run models, else None;
     "quad" when the request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name,
     grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the
-    request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and
-    separate_curves (runs of both surfaces: the joint model; else false). A stored request's trail_scale (the dropped
-    trail effort factor s_t) may be false and is left out; true is refused."""
+    request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false),
+    separate_curves (runs of both surfaces: the joint model; else false) and trail_delta (with separate_curves: trail
+    runs' map labels per sample and trail's fitted offset delta_t; false when the request leaves it out, as joint
+    fits had run-level surfaces and no delta_t before the option). A stored request's trail_scale (the dropped trail
+    effort factor s_t) may be false and is left out; true is refused."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -429,6 +450,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
         "fit_p_d": fit_p_d,
         "separate_curves": separate,
+        "trail_delta": separate and model == "builtin" and bool(p.get("trail_delta", False)),
         "tau_hr": model == "builtin" and bool(p.get("tau_hr", False)),
         "grade_form": form,
         "n_boot": n_boot,
@@ -531,13 +553,16 @@ def run_speed(params: dict) -> str | None:
 def load_for(root: Path, pid: str, aid: str, params: dict, bad=None, surface=None):
     """A session as a fit with these params sees it: its grade window and speed source, the stretches ``bad``
     ([[from, to], ...]; by default those flagged now and those detected, see ``A.detect``) dropped, prepared, and
-    a run marked with its ``surface`` (``mark_surface``). ``flagged`` on the result holds the stretches dropped."""
+    a run marked with its ``surface`` and, under trail_delta, a trail run's map labels (``mark_surface``).
+    ``flagged`` on the result holds the stretches dropped."""
     full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
     if bad is None:
         bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), A.detect(full))
     s = prepare(A.drop_bad(full, bad), params)
     s.flagged = [list(x) for x in bad]
-    return mark_surface(s, surface) if "v" in s.channels else s
+    if "v" not in s.channels:
+        return s
+    return mark_surface(s, surface, labels_for(root, pid, aid, params, surface))
 
 
 def flagged_now(root: Path, pid: str, aid: str, params: dict, manual=None) -> tuple[list, list[dict]]:
@@ -593,6 +618,11 @@ def read_heldout(d: Path) -> list[np.ndarray] | None:
         return [z["pred"][o[i] : o[i + 1]] for i in range(len(o) - 1)]
 
 
+def labels_used(sessions) -> dict:
+    """The meta.json record of the map labels a fit's trail runs were loaded with: {aid: digest}."""
+    return {s.id: s.labels_digest for s in sessions if getattr(s, "labels_digest", None)}
+
+
 def bad_used(sessions) -> dict:
     """The meta.json record of the stretches (flagged and detected) a fit's sessions were loaded without."""
     return {s.id: s.flagged for s in sessions if getattr(s, "flagged", None)}
@@ -635,21 +665,25 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     other without those flagged or detected now. ``full`` is the session with every sample, ``keep`` marks the
     samples modeled (``session``), ``bad`` the stretches flagged or detected now, ``auto`` the detected ones (see
     ``A.detect``) and ``bad_used`` those left out here. Under a joint fit, ``surface`` is the session's as the fit
-    had it, else its own now; None under any other fit."""
+    had it, else its own now, and ``labels`` the map labels (a ``surface_labels`` record) its samples are modeled
+    with, when the fit reads them; None under any other fit."""
     d = fit_dir(root, pid, fid)
     fit, meta = Fit.load(d), read_json(d / "meta.json")
     model = model_for(fit)
     params = meta["params"]
     i = _status(fit, aid)
     full = A.load_session(root, pid, aid, grade_window(params), run_speed(params))
-    surface = None
+    surface = labels = None
     if is_joint(model):  # as the fit had it, else as it is now
         surface = fit_surfaces(meta).get(aid) or A.get_activity(root, pid, aid)["surface"] or "road"
-        mark_surface(full, surface)
+        labels = labels_for(root, pid, aid, params, surface)
+        mark_surface(full, surface, labels)
     auto = A.detect(full)
     bad = A.all_spans(A.bad_spans(root, pid).get(aid, []), auto)
     used = fit_bad(meta, aid) if i is not None else bad
     s = prepare(A.drop_bad(full, used), params)
+    if surface is not None:
+        mark_surface(s, surface, labels)
     o = fit.options
     if i is not None:
         h = fit.h[i]
@@ -662,6 +696,7 @@ def session_under_fit(root: Path, pid: str, fid: str, aid: str) -> dict:
     held = held[i] if held is not None and i is not None else None
     return {"session": s, "full": full, "keep": ~A.bad_mask(full.t, used), "bad": bad, "bad_used": used, "auto": auto,
             "model": model, "fit": fit, "meta": meta, "h": h, "weight": w, "in_fit": i is not None, "surface": surface,
+            "labels": labels,
             "pred": pred, "heldout": held, "errors": errors(s, pred),
             "heldout_errors": errors(s, held) if held is not None else None}  # fmt: skip
 
@@ -695,6 +730,8 @@ def performance(root: Path, pid: str, fid: str) -> list[dict]:
     if is_joint(fit.model_name):  # as the fit had them, else as they are now
         surfaces = {a: fit_surfaces(meta).get(a) or rows[a]["surface"] or "road" for a in want}
         fps = {a: fp + [surfaces[a]] for a, fp in fps.items()}
+        if params.get("trail_delta"):  # and the map labels a trail run is modeled with now
+            fps = {a: fp + [L.digest(labels_for(root, pid, a, params, surfaces[a]))] for a, fp in fps.items()}
     todo = [a for a in want if cache.get(a, {}).get("fp") != fps[a]]
     if todo:
         model = model_for(fit)
@@ -864,6 +901,7 @@ def refit_request(meta: dict) -> dict:
     p.setdefault("strap_only", False)  # fits from before the rule existed used every run
     # joint fits made before the choice existed: Road + trail meant the joint model then
     p.setdefault("separate_curves", is_joint((meta.get("model") or {}).get("name")))
+    p.setdefault("trail_delta", False)  # joint fits from before the option: run-level surfaces, no delta_t
     # a refit is a new fit, so it takes the profile's grade window and speed source of the day
     p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None, speed=None)
     return p

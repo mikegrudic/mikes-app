@@ -34,6 +34,7 @@ PARAM_COLORS = {
     "c_cad2": "#0f7f7b",
     "tau_dn": "#433a77",
     "beta_tau": "#a84a12",
+    "delta_t": "#6b551c",  # a darker shade of the baseline's, which it raises on trail
 }
 SPARE = list(dict.fromkeys(PARAM_COLORS.values()))  # for other models' parameters, in this order
 
@@ -54,12 +55,14 @@ SYMBOLS = {
     "c_cad2": r"c_{\mathrm{cad2}}",
     "tau_dn": r"\tau_{\downarrow}",
     "beta_tau": r"\beta_{\tau}",
+    "delta_t": r"\Delta_{\mathrm{t}}",
 }
 UNITS = {
     "run_gap": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
                 "a": "", "b": "", "c": "", "beta_tau": "per 10 bpm"},
     "run_gap_surfaces": {"k": "bpm per m/s", "tau": "s", "d": "bpm per m", "p_d": "m/s", "tau_w": "s",
-                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "beta_tau": "per 10 bpm"},
+                         "a": "", "b": "", "c": "", "a_t": "", "b_t": "", "c_t": "", "beta_tau": "per 10 bpm",
+                         "delta_t": "bpm"},
     "ride_power": {"k": "bpm per 100 W", "tau": "s", "d": "bpm per 100 J", "p_d": "× 100 W", "tau_w": "s",
                    "c_cad": "W per rpm", "c_cad2": "W per rpm²", "tau_dn": "s", "beta_tau": "per 10 bpm"},
 }  # fmt: skip
@@ -81,6 +84,11 @@ STEEP_NOTE = (
     "not ever faster. b and c are its curvature on the flat, as without the option."
 )
 
+DELTA_NOTE = (
+    "Δ_t raises the equilibrium on trail: [trail] is 1 where the run is on trail by the OpenStreetMap labels "
+    "(on a trail run, also where the map shows no way) and 0 on road, so a trail run's road stretches take "
+    "the road curve f and no Δ_t."
+)
 TAU_HR_NOTE = ("τ is the fast time constant at 145 bpm, β_τ its change per 10 bpm on a log scale: τ(HR) = τ · "
                "exp(β_τ (HR − 145) / 10), for rising and falling heart rate alike, with HR the modeled heart rate.")
 
@@ -154,7 +162,10 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
                 rf" {relax}@tau_dn & \mathrm{{HR}} > {eq} \end{{cases}}")  # fmt: skip
     lines = [
         r"\mathrm{d}\mathrm{HR}/\mathrm{d}t &= " + rate,
-        r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P" + (r" + @d\,W" if slow else ""),
+        r"\mathrm{HR}_{\mathrm{eq}} &= @h"
+        + (r" + @delta_t\,[\text{trail}]" if opts.get("trail_delta") else "")
+        + r" + @k\,P"
+        + (r" + @d\,W" if slow else ""),
     ]
     if slow:
         over = "P" if held.get("p_d") == 0.0 else "P - @p_d"
@@ -281,6 +292,8 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
         )
         if fit.model_options.get("grade_form", "quad") != "quad":
             notes.insert(1, STEEP_NOTE)
+        if fit.model_options.get("trail_delta"):
+            notes.insert(1, DELTA_NOTE)
         if fit.model_options.get("tau_hr"):
             notes.insert(1, TAU_HR_NOTE + (" It replaces τ↓, a time constant of its own for falling heart rate."
                                            if fit.model_name == "ride_power" else ""))  # fmt: skip
@@ -298,4 +311,4 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
 
 def symbol_text(name: str) -> str:
     """A parameter's symbol in plain text, for notes: ``τ_w``."""
-    return {"tau": "τ", "tau_w": "τ_w", "tau_dn": "τ↓", "beta_tau": "β_τ"}.get(name, name)
+    return {"tau": "τ", "tau_w": "τ_w", "tau_dn": "τ↓", "beta_tau": "β_τ", "delta_t": "Δ_t"}.get(name, name)

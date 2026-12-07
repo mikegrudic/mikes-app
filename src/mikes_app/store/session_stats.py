@@ -134,7 +134,9 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
             frac = _column(cols, "fractional_cadence", n)
             spm = 2 * (np.nan_to_num(cad) + (0.0 if frac is None else np.nan_to_num(frac)))[idx]
             out["cadence"] = time_mean(spm, w, spm > 0)
-        out.update(_gap(root, pid, fid, meta, F.mark_surface(s, row.get("surface")), w))
+        surface = row.get("surface")
+        labels = F.labels_for(root, pid, aid, meta["params"], surface) if params else None
+        out.update(_gap(root, pid, fid, meta, F.mark_surface(s, surface, labels), w))
     else:
         p, cad = s.channels["w"], s.channels["cad"]
         out["power_avg"] = time_mean(p, w)

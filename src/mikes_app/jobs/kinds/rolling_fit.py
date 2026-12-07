@@ -8,11 +8,12 @@ Each window is fitted from the previous one's parameters (newest first, multista
 bands come from the linearized jackknife: the parameters' as the draws' percentiles, the derived quantities' by the
 delta method, centred on the window's estimate (``core/intervals.py``). Results are cached in
 ``profiles/<pid>/cache/rolling/<key>/`` with the key a hash of the model, the fit options, the grade window, the
-speed source and the (activity, file size, mtime, flagged and detected stretches, surface under a joint fit,
-weight) of every session with weight, so a repeat recomputes nothing and a new session or a changed flag
-recomputes only the windows it falls in. The bands are computed from the cached ensembles on every run, so a
-repeat also refreshes them. A joint fit's windows report per surface, the time-matched trail offset among them
-(``I.derived_values``, ``core.offset``); a window with runs of one surface only holds the other's curve.
+speed source and the (activity, file size, mtime, flagged and detected stretches, surface under a joint fit, map
+labels under trail_delta, weight) of every session with weight, so a repeat recomputes nothing and a new session, a
+changed flag or new labels recompute only the windows they fall in. The bands are computed from the cached ensembles
+on every run, so a repeat also refreshes them. A joint fit's windows report per surface, the time-matched trail
+offset among them (``I.derived_values``, ``core.offset``); a window with runs of one surface only holds the other's
+curve.
 
 The newest window then gets a regular fit's checks (``fit.check_fit``: cross-validation, the fixed-curve
 comparison, the bootstrap), so the stored fit is what a regular fit through the same day would store, with no
@@ -148,6 +149,8 @@ def run(ctx):
     surface = {s.id: F.surface_of(s) for s in sessions}
     if joint:
         fps = [fp + [surface[s.id]] for fp, s in zip(fps, sessions)]
+    if p.get("trail_delta"):  # a trail run's map labels too, so a window is refitted when they change
+        fps = [fp + [s.labels_digest] for fp, s in zip(fps, sessions)]
     base_key = {"model": model_key(model), "fit": kw, "hourly": p["hourly"], "grade_half_m": p["grade_half_m"]}
     if p["speed"] not in (None, F.LEGACY_SPEED):
         base_key["speed"] = p["speed"]  # absent for the watch's speed, so caches made before the choice still hit
@@ -271,6 +274,7 @@ def run(ctx):
             "bad": F.bad_used(sessions),
             "strap_left_out": strap_out,
             **({"surfaces": surface} if joint else {}),
+            **({"labels": F.labels_used(sessions)} if p.get("trail_delta") else {}),
             **(checks.not_run_meta() if checks else {}),
         },
     )

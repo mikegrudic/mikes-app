@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from mikes_app.core import intervals as I
 from mikes_app.core import offset as O
+from mikes_app.core import surface as S
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
@@ -72,8 +73,15 @@ PARAM_LABELS = {
     "c_cad": "Cadence cost (W per rpm)",
     "c_cad2": "Cadence cost, quadratic",
     "beta_tau": "HR dependence of τ (per 10 bpm)",
+    "delta_t": "Trail offset Δ on trail stretches (bpm)",
 }
 BY_DATE_LABEL = "Trail offset: typical trail baseline − typical road baseline"  # the fallback, and old rolling fits
+# Under trail_delta, the time-matched offset is what trail runs' baselines add beyond delta_t: a remainder by the day
+REMAINDER_LABEL = "↳ beyond Δ, by the day: trail runs' baselines − the road trend at their dates"
+DELTA_NOTE = (
+    "Δ is the trail offset on trail stretches, fitted from the runs that switch between road and trail on "
+    "the map; the line under it is what trail runs' baselines add beyond Δ, a day-level remainder. "
+)
 Z = {68: 1.0, 95: 1.959964}
 ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn10")
 
@@ -81,6 +89,19 @@ ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn1
 def param_labels(options: dict) -> dict:
     """PARAM_LABELS for a fit with these model options: with tau_hr, tau is its value at 145 bpm."""
     return {**PARAM_LABELS, "tau": "Fast time constant at 145 bpm (s)"} if options.get("tau_hr") else PARAM_LABELS
+
+
+def remainder_row(params: list[dict], derived: list[dict]) -> None:
+    """Under trail_delta, the time-matched trail offset moves from the derived quantities to a line under delta_t
+    among the parameters: what trail runs' baselines add beyond it."""
+    j = next((i for i, p in enumerate(params) if p["name"] == "delta_t"), None)
+    k = next((i for i, d in enumerate(derived) if d["key"] == "trail_offset"), None)
+    if j is None or k is None:
+        return
+    d = derived.pop(k)
+    params.insert(j + 1, {"name": "", "label": REMAINDER_LABEL + " (bpm)", "value": None, "value_str": d["value_str"],
+                          "sd_str": d["sd_str"], "interval_str": d["interval_str"], "free": True, "color": None,
+                          "secondary": True})  # fmt: skip
 
 
 def derived_labels(values: dict) -> dict:
@@ -380,6 +401,10 @@ def summary(pid: str, fid: str, request: Request):
                 "interval_str": f"{num(dl, spec)} – {num(dh, spec)}" if dl is not None else "",
                 "interval": [dl, dh] if dl is not None else None,
             })  # fmt: skip
+    note = off.note if off is not None else None
+    if fit.model_options.get("trail_delta"):
+        remainder_row(params, derived)
+        note = DELTA_NOTE + (note or "")
     comp = meta.get("comparison") or []
     base = comp[0]["rms"] if comp else None
     gw = made_with_out(meta, get_settings(_root(request), pid))
@@ -433,7 +458,7 @@ def summary(pid: str, fid: str, request: Request):
         "meta": meta,
         "params": params,
         "derived": derived,
-        "derived_note": off.note if off is not None else None,
+        "derived_note": note,
         "comparison": comparison,
         "heldout_str": bpm(meta.get("heldout_rms"), ".2f"),
         "info": info,
@@ -573,6 +598,8 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         dlabels = derived_labels(wins[0]["derived"]) if wins else LABELS
         if not rj.get("offset_matched"):  # stored before the offset was time-matched
             dlabels = {**dlabels, "trail_offset": (BY_DATE_LABEL, "bpm")}
+        elif fit.model_options.get("trail_delta"):
+            dlabels = {**dlabels, "trail_offset": (REMAINDER_LABEL.removeprefix("↳ ").capitalize(), "bpm")}
         derived = [
             {**quantity(k, dlabels, lambda u: 1 if u == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
@@ -862,7 +889,10 @@ def session(pid: str, fid: str, aid: str, request: Request):
 
         inputs.append({"key": "pace", "label": f"Pace, /{unit}", "values": recorded(ch["v"]), "format": pace_hint})
         if hasattr(model, "grade_factor"):
-            gap = recorded(ch["v"] * F.grade_factor(model, fit.theta, ch["g"], v["surface"] or "road"))
+            f = F.grade_factor(model, fit.theta, ch["g"], v["surface"] or "road")
+            if v["labels"]:  # each sample's surface's curve
+                f = np.where(ch["trail"] > 0.5, F.grade_factor(model, fit.theta, ch["g"], "trail"), f)
+            gap = recorded(ch["v"] * f)
             inputs.append({"key": "gap", "label": f"GAP, /{unit}", "values": gap, "format": pace_hint})
         out["inputs_axis"] = pace_axis([i["values"] for i in inputs], unit, least=3)
         inputs.append({"key": "grade", "label": "Grade, %", "values": ch["g"], "format": fmt.hint("num", "%", 1)})
@@ -892,7 +922,20 @@ def session(pid: str, fid: str, aid: str, request: Request):
     ]  # fmt: skip
     out["numbers"] = numbers
     out["colors"] = param_colors(fit.names)
+    out["surface_band"] = surface_band(v["labels"], full.t) if v["labels"] else None
     return NumpyJSONResponse(out)
+
+
+BAND = {S.ROAD: "road", S.TRAIL: "trail", S.DIRT: "dirt"}
+
+
+def surface_band(rec: dict, t) -> list[list]:
+    """[[from_min, to_min, "road" | "trail" | "dirt"], ...]: where a run's map labels put it, for a band under its
+    plots; stretches the map says nothing about (off every way, or outside the map data) are left out."""
+    t = np.asarray(t, float)
+    runs = S.runs_of(S.expand(rec["stretches"], t), t)
+    ends = [r[0] for r in runs[1:]] + [float(t[-1])] if len(t) else []
+    return [[t0 / 60, end / 60, BAND[k]] for (t0, k), end in zip(runs, ends) if k in BAND]
 
 
 def pair(a: str, b: str) -> str:

@@ -52,6 +52,7 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-tbl { overflow: auto; max-height: 320px; }
 .m-tbl table { width: 100%; }
 .m-tbl td, .m-tbl th { white-space: nowrap; padding: 1px 6px; }
+.m-tbl tr.m-secondary td { color: #555555; }  /* a line that qualifies the row above it */
 .m-plot { position: relative; min-width: 0; margin-top: 2px; overflow: hidden; }
 .m-views .m-fill { flex: 1 1 0; min-height: 150px; }
 .m-views .m-minutes { height: 110px; }

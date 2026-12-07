@@ -27,6 +27,7 @@ from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
+from mikes_app.store import surface_labels as L
 from mikes_app.store.fs import read_json, write_bytes
 
 CONTENDERS = 5  # sessions per duration whose best windows each draw is evaluated on
@@ -113,15 +114,23 @@ class Source:
         """The model's grade factor on a surface (a joint fit's road or trail curve)."""
         return F.grade_factor(self.model, theta, g, surface if self.joint else "road")
 
+    def factors(self, s, theta) -> np.ndarray:
+        """A loaded run's grade factor per sample: under a joint fit, each sample's surface's curve."""
+        g = s.channels["g"]
+        if not self.joint:
+            return self.factor(theta, g)
+        return np.where(s.channels["trail"] > 0.5, self.factor(theta, g, "trail"), self.factor(theta, g, "road"))
+
     def effort(self, s, theta=None) -> np.ndarray:
         if self.sport == "run":
-            th = self.fit.theta if theta is None else theta
-            return s.channels["v"] * self.factor(th, s.channels["g"], F.surface_of(s))
+            return s.channels["v"] * self.factors(s, self.fit.theta if theta is None else theta)
         return s.channels["w"]
 
     def fingerprint(self, aid: str) -> str:
         spans, _ = F.flagged_now(self.root, self.pid, aid, self.params, self.manual.get(aid, []))
         surface = [self.surfaces.get(aid) or "road"] if self.joint else []  # the curve a run takes
+        if self.joint and self.params.get("trail_delta"):  # and where, by its map labels
+            surface.append(L.digest(F.labels_for(self.root, self.pid, aid, self.params, surface[0])))
         return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION] + surface)
 
 

@@ -1,11 +1,12 @@
 """Road and trail labels in the interface: the one-time question whether to download map tiles, in a sync's
-message. The map is made up and sits in the test's own map cache (tests/conftest.py), so the labelling job the
-server starts reads it and sends nothing."""
+message, and the surface band under a trail run's grade in the Sessions view. The map is made up and sits in the
+test's own map cache (tests/conftest.py), so the labelling job the server starts reads it and sends nothing."""
 
 import importlib.util
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from playwright.sync_api import expect
 
@@ -22,6 +23,7 @@ def _load(name, path):
 
 mu = _load("model_ui", Path(__file__).with_name("test_model_ui.py"))
 sl = _load("surface_label_tests", TESTS / "jobs" / "test_surface_labels.py")
+td = _load("trail_delta_tests", TESTS / "jobs" / "test_trail_delta.py")
 QUESTION = "Find where your trail runs are on road and where on trail?"
 
 
@@ -78,3 +80,32 @@ def test_look_up_agrees_and_labels(seeded):
     assert json.loads(rec.read_text())["need"] == []
     seeded.locator("#menubar").get_by_text("Garmin", exact=True).click()
     expect(seeded.get_by_role("menuitem", name="Look up trail maps after imports")).to_be_visible()
+
+
+def test_sessions_show_the_surface_band(app, tmp_path, private_map_cache):
+    """Under a joint fit with the trail offset, a run that switches surface shows where; a road run nothing."""
+    from mikes_app.jobs.kinds import fit as fit_kind
+    from mikes_app.jobs.kinds import surface_labels as label_job
+
+    root = tmp_path / "data"
+    sl.seed_cache(private_map_cache)
+    for i, kind in enumerate(["road", "mixed", "road", "mixed"]):
+        fit_bytes, _ = td.synth(kind, 300 + i, i)
+        sl.add(root, (f"{300 + i}_ACTIVITY.fit", fit_bytes(120 + 10 * np.sin(np.arange(1800) / 200))))
+    assert label_job.run(sl.Ctx(root))["runs"] == 2
+    fit_kind.run(mu.Ctx(root, {**td.NEW, "n_boot": 0}))
+    app.reload()
+    app.get_by_role("tab", name="Data and Modeling", exact=True).click()
+    app.locator(".m-left tbody tr:not(.empty)").first.wait_for()
+    app.get_by_role("tab", name="Sessions").click()
+    mu.rows(app, ".m-perf").first.wait_for()
+    app.locator(".m-perf tbody tr", has_text="Run (trail)").first.click()
+    key = app.locator(".m-s-grade .m-surfkey")
+    expect(key).to_be_visible()
+    expect(key).to_contain_text("road")
+    n = app.evaluate("() => document.querySelector('.m-s-grade .m-in').chart.ribbon().length")
+    assert n >= 4  # road, trail, road, ... over its laps
+    # a road run has no band
+    app.locator(".m-perf tbody tr", has_text="Run (road)").first.click()
+    app.locator(".m-sesshead", has_text="Run (road)").wait_for()
+    expect(app.locator(".m-s-grade .m-surfkey")).to_have_count(0)

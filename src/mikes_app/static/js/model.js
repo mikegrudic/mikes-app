@@ -18,13 +18,16 @@ const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic
 const DEFAULT_DAYS = { run: 91, ride: 120 };
 const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
+const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
+const SURFACE_TIP = 'The band along the bottom: where OpenStreetMap puts this trail run, as the fit models it. Dirt counts as '
+  + 'trail; where there is no band the map shows no way, and the run counts as trail.';
 const STEEP_TIP = 'The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so it grows linearly on '
   + 'steep grades instead of ever faster. Off: the quadratic at every grade, as fits made before the option.';
 const RUN_PD_TIP = 'Fit p_d, the speed below which the slow stage does not build, as run fits made before the option did. '
   + 'Off: p_d = 0, so the slow stage builds from any effort.';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, trail_delta: true, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -246,9 +249,13 @@ export async function mount(el, ctx) {
   runPdBox.title = RUN_PD_TIP;
   const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel, runPdBox);
   // Road + trail only
-  const separateBox = check('separate_curves', 'Separate grade curves');
+  const separateBox = check('separate_curves', 'Separate grade curves', { onchange: () => syncForm() });
   separateBox.title = 'A grade curve for road runs and one for trail runs, the rest of the model shared. Off: one grade curve for every run.';
-  const bothOpts = h('div', { class: 'm-row' }, separateBox);
+  const deltaBox = check('trail_delta', 'Trail offset Δ');
+  deltaBox.title = 'Road and trail by stretch, from OpenStreetMap: a trail run’s road stretches take the road curve, and trail '
+    + 'stretches a fitted offset Δ, which the runs that switch surface determine. Off: each run is one surface throughout, '
+    + 'as fits made before the option.';
+  const bothOpts = h('div', { class: 'm-row' }, separateBox, deltaBox);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
   const TAU_HR_TIP = 'The fast time constant depends on heart rate, rising and falling alike: τ(HR) = τ · exp(β_τ (HR − 145) / 10), '
     + 'with τ its value at 145 bpm. Off: one τ.';
@@ -294,6 +301,7 @@ export async function mount(el, ctx) {
     rideOpts.hidden = st.sport !== 'ride';
     strapBox.hidden = st.sport !== 'run';
     bothOpts.hidden = st.sport !== 'run' || st.surface !== 'both';
+    deltaBox.hidden = !st.separate_curves;
     tauNote.hidden = st.sport !== 'ride';
     gradeBox.hidden = st.sport !== 'run';
     tauBox.title = TAU_HR_TIP + (st.sport === 'ride' ? TAU_DN_TIP : '');
@@ -317,6 +325,7 @@ export async function mount(el, ctx) {
       robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
       cad_form: st.cad_form, threshold: st.threshold, fit_p_d: st.sport === 'run' ? st.fit_p_d : null,
       separate_curves: st.separate_curves,
+      trail_delta: st.separate_curves && st.trail_delta,
       tau_hr: st.tau_hr,
       grade_form: st.sport === 'run' ? (st.steep_linear ? 'quad_linear' : 'quad') : null,
       n_boot: num(st.n_boot) ?? 200,
@@ -442,7 +451,7 @@ export async function mount(el, ctx) {
   const kv = (rows) => h('table', { class: 'kv m-kv' }, h('tbody', {}, rows.map((r) => h('tr', { title: r.tip }, h('th', {}, r.color ? swatch(r.color) : null, r.label), h('td', {}, r.value)))));
   const simpleTable = (cols, rows, cls = '') => h('div', { class: 'sunken-panel m-tbl ' + cls },
     h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.num ? 'num' : null }, c.title)))),
-      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => h('td', { class: c.num ? 'num' : null, style: c.color ? `color: ${c.color}` : null }, r[c.key] ?? '')))))));
+      h('tbody', {}, rows.map((r) => h('tr', { class: r.secondary ? 'm-secondary' : null }, cols.map((c) => h('td', { class: c.num ? 'num' : null, style: c.color ? `color: ${c.color}` : null }, r[c.key] ?? '')))))));
   const plotBox = (cls) => h('div', { class: 'm-plot ' + (cls || '') });
   // a parameter's colour, as the server assigns it, beside its name
   const swatch = (color) => h('i', { class: 'm-pswatch', style: `--c: ${color}` });
@@ -669,7 +678,11 @@ export async function mount(el, ctx) {
     const in1 = strip('m-s-in', plotBox('m-in'));
     clear(in1.head, want.length === 1 ? h('span', { class: 'm-plottitle' }, want[0].label) : keys(in1Series.map(keyOf)));
     const in2 = grade ? strip('m-s-grade', plotBox('m-in')) : null;
-    if (in2) clear(in2.head, h('span', { class: 'm-plottitle' }, grade.label));
+    // where the map labels put the run, as the fit models it, in a thin band under the grade
+    const ribbon = (s.surface_band || []).map(([a, b, k]) => [a, b, SURFACE_COLOURS[k]]);
+    const bandKey = ribbon.length ? h('span', { class: 'm-surfkey', title: SURFACE_TIP },
+      keys(Object.entries(SURFACE_COLOURS).map(([k, c]) => [k, c]))) : null;
+    if (in2) clear(in2.head, h('span', { class: 'm-plottitle' }, grade.label), bandKey);
     else {
       charts.get('in2')?.destroy();
       charts.delete('in2');
@@ -686,7 +699,7 @@ export async function mount(el, ctx) {
     // the short strips label at least three round values
     draw('res', resBox, { ...common, series: rs, data: rd, x, y: { format: s.residual_format, minTicks: 3 } });
     draw('in1', in1.el.lastChild, { ...common, series: in1Series, data: [s.t_min, ...want.map((i) => i.values)], x: grade ? x : bottom, y: { minTicks: 3, ...s.inputs_axis } });
-    if (in2) draw('in2', in2.el.lastChild, { ...common, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom, y: { minTicks: 3 } });
+    if (in2) draw('in2', in2.el.lastChild, { ...common, ribbon, series: [{ label: grade.label, color: VGA.olive, format: grade.format }], data: [s.t_min, grade.values], x: bottom, y: { minTicks: 3 } });
     if (pendingZoom?.aid === aid) {
       const z = pendingZoom;
       pendingZoom = null;
@@ -1246,6 +1259,11 @@ export async function mount(el, ctx) {
   ctx.bus.on('places-changed', async () => {
     perfFor = null;
     await refreshActivities();
+    if (views.current() === 'sessions') renderView();
+  });
+  // new map labels change how a fit with the trail offset models trail runs
+  ctx.bus.on('surfaces-changed', () => {
+    perfFor = null;
     if (views.current() === 'sessions') renderView();
   });
 

@@ -214,7 +214,7 @@ def share(pid: str, fid: str, aid: str, request: Request):
     # pace and GAP: without the stretches left out, the grade factor of the header's GAP
     idx = np.searchsorted(full.t, s.t)
     src = Source(root, pid, fid)
-    f = src.factor(v["fit"].theta, s.channels["g"], F.surface_of(s))
+    f = src.factors(s, v["fit"].theta)
     moving = s.channels["v"] >= STOPPED_M_PER_S
     px, pace, gap = smoothed_pace(s.t, dist[idx], f, moving, s.reset)
     pace = moving_pace(pace * unit_m / 60, unit)  # min per unit; stopped is null

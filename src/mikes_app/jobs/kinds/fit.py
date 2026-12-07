@@ -2,7 +2,8 @@
 
 Params: a fit request as ``store.fits.normalize`` reads it: sport ("run" | "ride"), model ("builtin" or a file in
 the data root's models/), ids (explicit activity ids, or null for the selection rules), surface (road | trail |
-both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve), window {kind:
+both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve), trail_delta
+(with separate_curves: trail runs' map labels per sample and trail's offset delta_t), window {kind:
 single | boxcar | exp, days, until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before
 it is eligible; default none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form,
 threshold (rides: fit p_d, else it is 0), fit_p_d (runs: the same; fitted when the request leaves it out, as before
@@ -144,12 +145,10 @@ class Checks:
         if not F.is_joint(model):
             np.savez(d / "curve.npz", **grade_table(model, self.ensemble, sessions, w))
             return
-        grp = groups(model, sessions)
+        # each surface's curve over the samples on it, a trail run's road stretches counting for road
         for g in F.SURFACES:
-            on = np.array([x == g for x in grp])
-            if on.any():
-                ss = [s for s, k in zip(sessions, on) if k]
-                np.savez(d / F.curve_file(g), **grade_table(model, self.ensemble, ss, w[on], surface=g))
+            if any(np.any((s.channels["trail"] > 0.5) == (g == "trail")) for s in sessions):
+                np.savez(d / F.curve_file(g), **grade_table(model, self.ensemble, sessions, w, surface=g))
         F.save_h_typ_by(d, self.ensemble)
 
 
@@ -275,6 +274,7 @@ def run(ctx):
             "bad": bad,
             "strap_left_out": strap_out,
             **({"surfaces": {s.id: F.surface_of(s) for s in sessions}} if F.is_joint(model) else {}),
+            **({"labels": F.labels_used(sessions)} if p.get("trail_delta") else {}),
             **checks.not_run_meta(),
         },
     )
