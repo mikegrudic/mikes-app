@@ -1,11 +1,14 @@
 """Predict tab smoke tests: the live workout preview, errors by line, import, and a prediction drawn from a fit made
 from synthetic runs and stored in the data root."""
 
+import importlib.util
 import json
+import math
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 from hrmodel.fit import fit, jackknife
@@ -16,6 +19,10 @@ from mikes_app.server import fmt
 
 DATA = Path(__file__).parent.parent / "data"
 FID = "20261201-070000-000001"
+_spec = importlib.util.spec_from_file_location("model_ui", Path(__file__).parent / "test_model_ui.py")
+model_ui = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(model_ui)
+OLIVE = "rgb(128, 128, 0)"
 
 
 def seed_fit(root):
@@ -170,3 +177,40 @@ def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
     f4 = quad_f(*theta[5:8], 4.0)
     gap = fmt.pace(14 * 60 / (2 * 1609.344 * f4), "imperial")
     expect(title).to_have_text(f"Workout · 14:00 · 2.00 mi · {2 * f4:.2f} mi grade-adjusted · average GAP {gap}")
+
+
+def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
+    _, fid = model_ui.seed(tmp_path / "data")
+    q = {"sessions": "all", "capability": "false"}
+    out = httpx.get(f"{app.base}/api/p/me/fits/{fid}/efforts", params=q).json()
+    record = math.floor(out["lines"][0]["y"][out["x"].index(300)] * 60)  # s per mi, the best for 5 min
+    app.reload()
+    app.wait_for_selector("#route-list")
+    open_tab(app)
+    fast = f"{(record - 10) // 60}:{(record - 10) % 60:02d}"
+    type_workout(app, f"10min easy\n2x\n  5min @ {fast}/mi\n  1min jog\n")
+    gutter = app.locator(".pred-gutter .warn")
+    expect(gutter).to_have_text(["*3"])
+    expect(gutter).to_have_css("background-color", OLIVE)
+    text = re.compile(r"faster than your best GAP for 5:00 \(\d+:\d\d /mi, \d{4}-\d\d-\d\d\)$")
+    expect(gutter).to_have_attribute("title", text)
+    warnings = app.locator(".pred-warnings")
+    expect(warnings.locator("li")).to_have_text([re.compile(r"^Line 3: " + text.pattern)])
+    expect(warnings.locator("li b")).to_have_css("background-color", OLIVE)
+    expect(warnings).to_have_attribute("title", re.compile("Best efforts under fit"))
+
+    app.locator(".pred-base-value").filter(has_text="±").wait_for()
+    app.get_by_role("button", name="Predict", exact=True).click()
+    rows = app.locator(".pred-steps tbody tr")
+    expect(rows).to_have_count(5)
+    assert [rows.nth(i).evaluate("el => el.classList.contains('record')") for i in range(5)] == [
+        False, True, False, True, False]  # fmt: skip
+    cell = rows.nth(1).locator("td").nth(1)
+    expect(cell).to_have_css("color", OLIVE)
+    expect(cell).to_have_attribute("title", re.compile(r"^5min @ \d+:\d\d/mi: " + text.pattern))
+
+    # a slower step: nothing flagged
+    type_workout(app, "10min easy\n2x\n  5min @ 9:00/mi\n  2min jog\n")
+    app.locator(".pred-totals").filter(has_text="24:00").wait_for()
+    expect(gutter).to_have_count(0)
+    expect(warnings).to_be_hidden()

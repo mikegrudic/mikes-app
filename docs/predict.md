@@ -40,6 +40,17 @@ number of steps, follows as you type. Tab indents.
 since a bare m:ss is a duration only at the start of a step. `5km` is a distance and `5k` an effort, so
 `5km @ 5k` is 5 km at 5k pace. Saving rewrites a step in a standard form: `1:30 @ 5k` is saved as `90s 5k`.
 
+**Records.** As you type, each run step with a pace target (a pace, a percentage, or an effort other than rest;
+a ramp at its average speed) is checked against two records, at its GAP: its pace, adjusted on a treadmill grade by
+the grade factor of the fit chosen under **Prediction**. A step faster than your best GAP for its duration, on the
+all-time monotone curve of that fit's [Best efforts](fit-results.md#best-efforts), is flagged with that best and the
+day it was set, and one longer than any effort on record says so. A step faster than the men's world record for
+the distance it covers is flagged too; that record is a rough curve through the 5 km to 100 mile records, and
+slower than the real ones under about a mile. A flagged step's line is marked **\*** in olive, with the reasons in
+its tooltip and under the editor, and its rows in the result's table are olive. Without a run fit or any efforts,
+only world records are checked, with Strava's GAP on a grade. The first check under a new fit reads every run, as
+Best efforts does.
+
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
   time), **Save as…** saves a copy, and **Delete** deletes it.

@@ -28,6 +28,7 @@
   font: 11px/14px var(--font); text-align: right; color: var(--shadow); font-variant-numeric: tabular-nums;
 }
 .pred-gutter .bad { color: #fff; background: #800000; }
+.pred-gutter .warn { color: #fff; background: #808000; }
 .pred-text {
   flex: 1; min-width: 0; height: 170px; resize: vertical; padding: 3px 4px 0;
   border: 0; box-shadow: none; outline: none; white-space: pre; overflow: auto;
@@ -37,6 +38,11 @@
 .pred-errors { margin: 4px 0 0; padding: 0 0 0 0; list-style: none; color: #800000; }
 .pred-errors:empty { display: none; }
 .pred-errors li { padding: 1px 0; }
+/* steps that would break a record: olive, a warning rather than an error; the text stays black to be legible */
+.pred-warnings { margin: 4px 0 0; padding: 0; list-style: none; }
+.pred-warnings:empty { display: none; }
+.pred-warnings li { padding: 1px 0; }
+.pred-warnings b { color: #fff; background: #808000; padding: 0 2px; }
 .pred-notes { margin-top: 4px; padding: 3px 4px; background: #ffffe1; border: 1px solid #000; }
 .pred-notes ul { margin: 2px 0 0 14px; padding: 0; }
 .pred-preview { margin-top: 4px; }
@@ -76,6 +82,8 @@
 .pred-steps { flex: none; display: flex; }
 .pred-steps .table-scroll { max-height: 320px; flex: 1; }
 .pred-steps td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pred-steps tr.record:not(.highlighted) td { color: #808000; }
+.pred-steps tr.record:not(.highlighted) td:first-child { color: #fff; background: #808000; }
 .pred-result-notes { flex: none; margin: 0; padding: 0 0 0 14px; color: #000; }
 .pred-result-notes li { padding: 1px 0; }
 

@@ -76,6 +76,7 @@ export function mount(el, ctx) {
   editor.addEventListener('input', () => {
     save('predict-text', editor.value);
     renderGutter([]);
+    clear(warningList);
     reparse();
   });
   editor.addEventListener('scroll', () => (gutter.scrollTop = editor.scrollTop));
@@ -88,6 +89,7 @@ export function mount(el, ctx) {
     editor.dispatchEvent(new Event('input'));
   });
   const errorList = h('ul', { class: 'pred-errors' });
+  const warningList = h('ul', { class: 'pred-warnings' });
   const importNotes = h('div', { class: 'pred-notes', hidden: true });
   const previewPlot = h('div', { class: 'pred-preview-plot' });
   const previewHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-preview-label' }), h('span', { class: 'pred-totals' }));
@@ -100,7 +102,7 @@ export function mount(el, ctx) {
     h('div', { class: 'button-row pred-buttons' }, newBtn, saveBtn, saveAsBtn, delBtn, importBtn),
     h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Sport'), sportRun.el, sportRide.el),
     h('div', { class: 'pred-editor' }, gutter, editor),
-    errorList, importNotes, preview, syntax);
+    errorList, warningList, importNotes, preview, syntax);
 
   // ---- route ----
   const routeSel = h('select', { class: 'pred-route' });
@@ -127,7 +129,10 @@ export function mount(el, ctx) {
   const outerCb = h('input', { type: 'checkbox', id: id('outer'), checked: load('predict-outer', false) });
   const predictBtn = h('button', { type: 'button', class: 'default pred-go' }, 'Predict');
   predictBtn.addEventListener('click', () => predict());
-  fitSel.addEventListener('change', () => refreshBaseline());
+  fitSel.addEventListener('change', () => {
+    refreshBaseline();
+    reparse(); // a step's records are checked against this fit's Best efforts
+  });
   const surface = () => (source === 'route' && jointFits.has(fitSel.value) ? surfaceSel.value : 'road');
   dateIn.addEventListener('change', () => refreshBaseline());
   baseManual.input.addEventListener('change', () => manualIn.focus());
@@ -211,27 +216,41 @@ export function mount(el, ctx) {
     if (s === 'workout') reparse();
   }
 
-  function renderGutter(errors) {
+  const recordsText = (records) => records.map((r) => r.text).join('; ');
+
+  // errors in maroon, marked '!'; warnings (records a step would break) in olive, marked '*'
+  function renderGutter(errors, warnings = []) {
     const n = Math.max(1, editor.value.split('\n').length);
     const bad = new Map(errors.map((e) => [e.line, e.message]));
-    clear(gutter, Array.from({ length: n }, (_, i) =>
-      h('div', { class: bad.has(i + 1) ? 'bad' : null, title: bad.get(i + 1) || null }, bad.has(i + 1) ? '!' + (i + 1) : String(i + 1))));
+    const warn = new Map(warnings.map((w) => [w.line, recordsText(w.records)]));
+    clear(gutter, Array.from({ length: n }, (_, i) => {
+      const k = i + 1;
+      if (bad.has(k)) return h('div', { class: 'bad', title: bad.get(k) }, '!' + k);
+      if (warn.has(k)) return h('div', { class: 'warn', title: warn.get(k) }, '*' + k);
+      return h('div', {}, String(k));
+    }));
     gutter.scrollTop = editor.scrollTop;
   }
 
   const reparse = debounce(async () => {
     if (source !== 'workout') return;
     const my = ++parseSeq;
+    const fit = sport === 'run' && fitSel.dataset.sport === 'run' ? fitSel.value || null : null;
     let r;
     try {
-      r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value }, { quiet: true });
+      r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value, fit }, { quiet: true });
     } catch (e) {
-      if (my === parseSeq) clear(errorList, h('li', {}, e.message));
+      if (my === parseSeq) {
+        clear(errorList, h('li', {}, e.message));
+        clear(warningList);
+      }
       return;
     }
     if (my !== parseSeq) return;
-    renderGutter(r.errors);
+    renderGutter(r.errors, r.warnings);
     clear(errorList, r.errors.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
+    clear(warningList, r.warnings.map((w) => h('li', {}, h('b', {}, `Line ${w.line}:`), ' ', recordsText(w.records))));
+    warningList.title = r.records_note || '';
     editor.classList.toggle('has-errors', !r.ok);
     previewChart?.destroy();
     previewChart = null;
@@ -269,6 +288,7 @@ export function mount(el, ctx) {
     editor.value = text;
     save('predict-text', text);
     renderGutter([]);
+    clear(warningList);
     reparse();
   }
 
@@ -375,6 +395,7 @@ export function mount(el, ctx) {
     fitMsg.textContent = r.message || '';
     fitMsg.hidden = !r.message;
     refreshBaseline();
+    reparse();
   }
 
   async function refreshBaseline() {
@@ -522,9 +543,10 @@ export function mount(el, ctx) {
       ...(ctx.phone && !route ? [] : [{ key: 'target_str', title: route ? 'Pace' : 'Target', tip: (s) => s.target_str }]),
       { key: 'mean_str', title: 'Mean HR', align: 'right', width: ctx.phone ? '98px' : '92px' },
       { key: 'peak_str', title: 'Peak HR', align: 'right', width: ctx.phone ? '98px' : '92px' },
-    ];
+    ].map((c) => ({ ...c, tip: (s) => (s.records?.length ? `${s.label}: ${recordsText(s.records)}` : c.tip?.(s) ?? null) }));
     const table = renderTable(cols, r.steps, {
       key: 'n',
+      rowClass: (s) => (s.records?.length ? 'record' : null),
       onSelect: (s) => {
         for (const ch of resultCharts) ch.setCursor(s.start_min + Math.min(s.duration_s / 120, 0.25));
       },
