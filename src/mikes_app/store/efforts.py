@@ -16,6 +16,7 @@ for rides in the profile's ``cache/efforts_ride.npz``, keyed by the raw file and
 
 import io
 import json
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ from hrmodel.fit import Fit
 
 from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
+from mikes_app.core import records as R
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store import surface_labels as L
@@ -299,6 +301,23 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=No
         line.mono = E.monotone_envelope(line.env)
         line.mono_draws = None if line.draws is None else E.monotone(line.draws)
     return src, lines, skipped
+
+
+_ALL_TIME = threading.Lock()
+
+
+def all_time_best(root: Path, pid: str, fid: str) -> tuple[R.Best | None, Source]:
+    """(the monotone curve over every run of a run fit's surface, with the sessions' longest windows, as the Best
+    efforts table reads it; None without an effort) and the fit's source."""
+    if F.read_meta(root, pid, fid).get("sport") != "run":
+        raise ValueError(f"fit {fid} is not a run fit")
+    with _ALL_TIME:  # a cold cache is filled once, not by every request waiting on it
+        src, (line,), _ = best_efforts(root, pid, fid, [(None, None)], draws=False)
+    d, env, _ = E.with_tail(line.env, line.tail)
+    ok = np.isfinite(env.best)
+    if not ok.any():
+        return None, src
+    return R.Best(d[ok], env.best[ok], [local_date(line.rows[k]) for k in env.which[ok]]), src
 
 
 def fit_capability(root: Path, pid: str, fid: str) -> tuple[C.Capability | None, dict]:

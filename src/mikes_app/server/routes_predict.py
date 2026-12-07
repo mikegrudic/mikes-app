@@ -15,7 +15,16 @@ from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn, plan_surface
-from mikes_app.server.routes_workouts import intensity, pace_unit, step_rows, subsample, totals, units_of
+from mikes_app.server.routes_workouts import (
+    intensity,
+    pace_unit,
+    records,
+    step_rows,
+    subsample,
+    totals,
+    units_of,
+    with_records,
+)
 from mikes_app.store import routes as route_store
 from mikes_app.store import workouts as store
 from mikes_app.store.fs import read_json
@@ -321,8 +330,10 @@ def predict(pid: str, body: PredictIn, request: Request):
         w, errors = wk.parse_workout(src.text or "", sport)
         if errors:
             raise ValueError("The workout has errors:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
-        session, flat = pr.plan_from_workout(w, store.resolved_settings(root, pid))
+        settings = store.resolved_settings(root, pid)
+        session, flat = pr.plan_from_workout(w, settings)
         bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
+        with_records(rows, w, records(root, pid, w, settings, units, body.fit)[0])
     else:
         if not src.rid:
             raise ValueError("Choose a route.")
