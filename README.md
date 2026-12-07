@@ -133,6 +133,7 @@ You need git and [uv](https://docs.astral.sh/uv/) (`brew install uv`, or
 ```
 uv tool install "mikes-app[finder,garmin] @ git+https://github.com/mikegrudic/mikes-app"
 mikes-app                    # opens the app in its own window
+mikes-app install-launcher   # macOS: adds Mike's App to ~/Applications, for Spotlight and the Dock
 uv tool upgrade mikes-app    # later: update to the latest version
 ```
 

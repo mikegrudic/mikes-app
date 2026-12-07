@@ -63,6 +63,21 @@ Copies FIT files, and optionally grade tables, into a profile; the sources are o
 `--data`
 : As for `mikes-app`.
 
+## `mikes-app install-launcher`
+
+```
+mikes-app install-launcher [--port PORT] [--data DIR]
+```
+
+macOS only. Puts **Mike's App** in `~/Applications`, so that Spotlight, Launchpad and the Dock start the app as
+`mikes-app` does, in its own window. Running it again replaces the launcher.
+
+The launcher runs the installation it was made from, so `uv tool upgrade` and **Update** need no new launcher;
+a reinstall with another Python does. Its output goes to `~/Library/Logs/mikes-app.log`.
+
+`--port`, `--data`
+: Options the launcher passes on to `mikes-app`. Without them, it uses that command's defaults.
+
 ## Environment variables
 
 `MIKES_APP_HOME`

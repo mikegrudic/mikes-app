@@ -89,6 +89,14 @@ def import_legacy(args) -> None:
             print(f"{surface} grade adjustment: {path} -> {c['id']} (current)")
 
 
+def install_launcher(args) -> None:
+    from mikes_app import launcher
+
+    passed = [*(["--port", str(args.port)] if args.port else []), *(["--data", args.data] if args.data else [])]
+    app = launcher.install(passed)
+    print(f"installed {app}; Spotlight, Launchpad and Finder now open the app from there")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(
         prog="mikes-app", description="Without a command, opens Mike's App in a window of its own."
@@ -117,6 +125,11 @@ def main(argv=None) -> None:
     )
     p.add_argument("--data", help="data folder (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     p.set_defaults(func=import_legacy)
+
+    p = sub.add_parser("install-launcher", help="macOS: add Mike's App to ~/Applications, for Spotlight and the Dock")
+    p.add_argument("--port", type=int, help="the port the launcher passes on (default: the window's own default)")
+    p.add_argument("--data", help="the data folder the launcher passes on (default: as for mikes-app)")
+    p.set_defaults(func=install_launcher)
 
     args = parser.parse_args(argv)
     args.func(args)

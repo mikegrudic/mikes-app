@@ -70,6 +70,9 @@ This starts the app's server on `127.0.0.1:8765` and opens the app in its own wi
 position between runs. Closing the window, or quitting, stops the server. Jobs already running, such as a fit or
 a route search, carry on, and the next start picks them up.
 
+On macOS, `mikes-app install-launcher` adds **Mike's App** to `~/Applications`, so you can start it from Spotlight
+or keep it in the Dock.
+
 Running `mikes-app` again while the app is open opens a second window on the same server. If something else
 holds port 8765, the window uses a free port. The interface's preferences (map view and layers, typed workouts,
 panel layout) are kept per port, so they start empty there. `--port` chooses the port.
