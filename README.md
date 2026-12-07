@@ -51,8 +51,8 @@ local Python server does the work, and the interface opens in a window of its ow
 
 ## The model
 
-Heart rate relaxes toward an equilibrium set by the effort $P$. Above a threshold, a slow stage $W$ builds up,
-so heart rate creeps up through a long effort and lingers after it. Each session has its own baseline $h$.
+Heart rate relaxes toward an equilibrium set by the effort $P$. A slow stage $W$ builds up with the effort, so
+heart rate creeps up through a long effort and lingers after it. Each session has its own baseline $h$.
 
 ```math
 \begin{aligned}
@@ -101,18 +101,19 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 | $\tau$, $\tau_{\mathrm{w}}$ | fast (at 145 bpm) and slow time constants | s | s |
 | $\beta_\tau$ | change of the fast time constant with heart rate, log scale | per 10 bpm | per 10 bpm |
 | $\tau_{\downarrow}$ | without τ(HR): fast time constant while heart rate falls | | s |
-| $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
+| $W$ | slow stage: effort above $p_{\mathrm{d}}$, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
-| $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
+| $p_{\mathrm{d}}$ | slow-stage threshold, 0 unless fitted | m/s | 100 W |
 | $v$, $g$ | speed; grade as a fraction (5 % = 0.05) | m/s | |
 | $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature, on the flat | none | |
 | power, cad | recorded power and cadence | | W, rpm |
 | $c_{\mathrm{cad}}$ | cadence cost | | W per rpm |
 
-**Fitted**: $k$, $\tau$, $\beta_\tau$, $d$, $p_{\mathrm{d}}$, $\tau_{\mathrm{w}}$ and the grade or cadence terms
+**Fitted**: $k$, $\tau$, $\beta_\tau$, $d$, $\tau_{\mathrm{w}}$ and the grade or cadence terms
 ($\tau_{\downarrow}$ instead of $\beta_\tau$ for rides fitted without τ(HR)) are shared by the sessions in the
-window; $h$ is fitted per session. For rides $p_{\mathrm{d}}$ is 0 unless you fit it. The held-out error comes from
-cross-validation.
+window; $h$ is fitted per session. $p_{\mathrm{d}}$ is 0, so the slow stage builds from any effort, unless you fit it
+(**Threshold p_d**): on runs, fitting it predicted held-out runs worse over the whole history and no better over 91
+days. Run fits made before the option fitted it. The held-out error comes from cross-validation.
 
 **Uncertainty**: a bootstrap over sessions gives each parameter's interval; rolling windows use a
 delete-one-session jackknife instead.

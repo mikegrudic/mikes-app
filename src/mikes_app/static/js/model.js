@@ -19,9 +19,11 @@ const SEND_TIP = 'Add this activity to the route list on Routes and Planning: it
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const STEEP_TIP = 'The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so it grows linearly on '
   + 'steep grades instead of ever faster. Off: the quadratic at every grade, as fits made before the option.';
+const RUN_PD_TIP = 'Fit p_d, the speed below which the slow stage does not build, as run fits made before the option did. '
+  + 'Off: p_d = 0, so the slow stage builds from any effort.';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
-  slow: true, cad_form: 'linear', threshold: false, separate_curves: false, trail_scale: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
+  slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, trail_scale: false, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
   effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
   libSort: { key: 'date_str', dir: -1 },
@@ -238,7 +240,10 @@ export async function mount(el, ctx) {
   const surfaceSel = select('surface', [['road', 'Road'], ['trail', 'Trail'], ['both', 'Road + trail']], { onchange: () => syncForm() });
   surfaceSel.title = 'Road + trail: one fit of both, with one grade curve unless Separate grade curves is ticked';
   const lab = (text) => h('label', { class: 'm-lab' }, text);
-  const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel);
+  // a box of its own, so that the rides' remembered choice does not carry over to runs
+  const runPdBox = check('fit_p_d', 'Threshold p_d');
+  runPdBox.title = RUN_PD_TIP;
+  const runOpts = h('div', { class: 'm-row' }, lab('Surface'), surfaceSel, runPdBox);
   // Road + trail only; s_t only with a curve per surface
   const separateBox = check('separate_curves', 'Separate grade curves', { onchange: () => syncForm() });
   separateBox.title = 'A grade curve for road runs and one for trail runs, the rest of the model shared. Off: one grade curve for every run.';
@@ -312,7 +317,7 @@ export async function mount(el, ctx) {
       surface: st.surface,
       window: { kind: st.kind, days: num(st.days), until: st.until || null, from: st.from || null },
       robust: st.robust, hourly: st.hourly, slow: st.slow, strap_only: st.sport === 'run' && strapOn(),
-      cad_form: st.cad_form, threshold: st.threshold,
+      cad_form: st.cad_form, threshold: st.threshold, fit_p_d: st.sport === 'run' ? st.fit_p_d : null,
       separate_curves: st.separate_curves, trail_scale: st.separate_curves && st.trail_scale,
       tau_hr: st.tau_hr,
       grade_form: st.sport === 'run' ? (st.steep_linear ? 'quad_linear' : 'quad') : null,

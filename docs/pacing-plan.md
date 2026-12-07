@@ -33,10 +33,10 @@ The **terrain-adjusted pace (TAP)** is a flat-road-equivalent pace. Trail runs s
 GAP, by the [trail offset](models.md#road-and-trail-together) $\Delta$ of the current run fit, the one the
 heart-rate strip forecasts with. TAP turns that into speed: at a TAP whose flat-equivalent speed is $u$, trail is
 run at the GAP speed $u - \delta$, with $\delta = \Delta / k_{\mathrm{ss}}$ and $k_{\mathrm{ss}}$ the fit's steady
-heart rate per unit of effort at that pace ($k$, plus $d\,\tau_{\mathrm{w}}$ above $p_{\mathrm{d}}$), so that the
-steady heart rate on trail is that of flat road at the TAP. On road the TAP is the GAP. Where the two
-paces straddle $p_{\mathrm{d}}$, $\delta$ is solved on the fit's steady state exactly, and with the trail effort
-factor $s_{\mathrm{t}}$ that is included too.
+heart rate per unit of effort, $k + d\,\tau_{\mathrm{w}}$, so that the steady heart rate on trail is that of flat
+road at the TAP. On road the TAP is the GAP. Under a fit with **Threshold p_d**, $k_{\mathrm{ss}}$ is $k$ alone
+below $p_{\mathrm{d}}$, and where the two paces straddle it, $\delta$ is solved on the fit's steady state exactly;
+with the trail effort factor $s_{\mathrm{t}}$ that is included too.
 
 An Average TAP target plans an even effort in heart rate across road and trail: every stretch at the TAP, trail
 slowed by $\delta$, fatigue and bias as for any target. The other targets still plan an even GAP; their Average TAP
@@ -53,8 +53,9 @@ itself, without draws) is paired with a draw of the fit and a bootstrap replicat
 Two cautions. The match is in heart rate, which is not metabolic cost: running trail at its TAP is as hard as road
 by the heart-rate model, not necessarily by energy or by the legs. And the offset is whatever lifts trail runs'
 baselines, which may include things other than running on trail, such as trail days being hotter, at altitude, or
-at a different time of day. $\delta$ is taken at the average TAP; with fatigue, the pace drifts and the true
-$\delta$ with it, a little where the drift crosses $p_{\mathrm{d}}$.
+at a different time of day. $\delta$ is taken at the average TAP. With $p_{\mathrm{d}} = 0$, the default, and
+without $s_{\mathrm{t}}$, it is the same at any pace; otherwise, with fatigue, the pace drifts and the true $\delta$
+with it, a little.
 
 ## Effort
 

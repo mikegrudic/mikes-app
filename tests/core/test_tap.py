@@ -27,6 +27,18 @@ def test_conversion_by_hand(u, delta):
     assert rise(u) == pytest.approx(rise(u - delta) + 6.0)
 
 
+def test_with_p_d_at_zero_delta_is_one_number():
+    """p_d = 0, as a run fit holds it unless it fits it: k_ss = k + d tau_w = 24 at every pace, so delta = 6 / 24,
+    and a fatigued Average TAP plan on trail is the GAP plan at TAP - delta."""
+    tap = Tap(offset=6.0, k=12.0, slow=12.0, p_d=0.0, surface="trail")
+    for u in (1.0, 2.0, 2.6, 3.0, 4.5):
+        assert tap.delta(u) == pytest.approx(0.25, abs=1e-12)
+    track, c = rolling_route(), curve()
+    p = plan(track, c, PlanSettings(target=("tap", 1 / U), fatigue_per_h=0.03), tap=tap)
+    g = plan(track, c, PlanSettings(target=("gap", 1 / (U - 0.25)), fatigue_per_h=0.03))
+    assert p.time_s == pytest.approx(g.time_s, rel=1e-12) and p.tap_delta == pytest.approx(0.25)
+
+
 def test_conversion_with_trail_effort_scale_and_draws():
     t = Tap(
         offset=6.0,

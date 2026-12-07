@@ -2,8 +2,8 @@
 
 The built-in models are [hrmodel](https://github.com/mikegrudic/hrmodel)'s running model (speed and grade) and
 cycling model (power and cadence). Both share one dynamics: heart rate relaxes toward an equilibrium set by the
-effort, and above a threshold a slow stage builds up that makes heart rate creep up through a long effort and
-linger after it. Each session has its own baseline, which absorbs the day's fitness, fatigue, heat and caffeine.
+effort, and a slow stage builds up that makes heart rate creep up through a long effort and linger after it.
+Each session has its own baseline, which absorbs the day's fitness, fatigue, heat and caffeine.
 
 ## Equations
 
@@ -190,9 +190,9 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $\tau$ | fast time constant (rides: while heart rate rises); with τ depends on HR, its value at 145 bpm | s | s |
 | $\tau_{\downarrow}$ | fast time constant while heart rate falls (not with τ depends on HR) | | s |
 | $\beta_\tau$ | change of $\tau$ with heart rate (τ depends on HR) | per 10 bpm | per 10 bpm |
-| $W$ | slow stage: effort above threshold, accumulated | m | 100 J |
+| $W$ | slow stage: effort above $p_{\mathrm{d}}$, accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
-| $p_{\mathrm{d}}$ | slow-stage threshold | m/s | 100 W |
+| $p_{\mathrm{d}}$ | slow-stage threshold, 0 unless fitted (Threshold p_d) | m/s | 100 W |
 | $\tau_{\mathrm{w}}$ | slow time constant | s | s |
 | $v$ | speed | m/s | |
 | $g$ | grade, as a fraction (5 % = 0.05) | | |
@@ -204,13 +204,14 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | cad | cadence | | rpm |
 | $c_{\mathrm{cad}}$, $c_{\mathrm{cad2}}$ | cadence cost | | W per rpm, W per rpm² |
 
-The Parameters view shows the run threshold $p_{\mathrm{d}}$ as a pace too, and the ride threshold in watts.
+The Parameters view shows a fitted run threshold $p_{\mathrm{d}}$ as a pace too, and a fitted ride threshold in
+watts.
 
 ## Parameters
 
-$k$, $\tau$, $d$, $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$,
-$c_{\mathrm{cad2}}$ and $\tau_{\downarrow}$ (rides), are shared by every session in the fit's window, as is
-$\beta_\tau$ with **τ depends on HR** (in place of $\tau_{\downarrow}$ on rides). The
+$k$, $\tau$, $d$ and $\tau_{\mathrm{w}}$, and $a$, $b$, $c$ (runs) or $c_{\mathrm{cad}}$, $c_{\mathrm{cad2}}$
+and $\tau_{\downarrow}$ (rides), are shared by every session in the fit's window, as are $\beta_\tau$ with
+**τ depends on HR** (in place of $\tau_{\downarrow}$ on rides) and $p_{\mathrm{d}}$ with **Threshold p_d**. The
 baselines $h$ are fitted per session, or per hour of each session with **Hourly baselines**. The typical
 baseline, quoted in the tables, is their weighted median.
 
@@ -218,7 +219,8 @@ Some parameters are held rather than fitted:
 
 - With **Slow stage** unticked, $d = 0$; $p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ then have no effect and are
   not identified.
-- For rides, $p_{\mathrm{d}} = 0$ unless **Threshold p_d** is ticked: the slow stage builds from any power.
+- $p_{\mathrm{d}} = 0$ unless **Threshold p_d** is ticked: the slow stage builds from any effort (see
+  [The slow-stage threshold](#the-slow-stage-threshold)).
 - $c_{\mathrm{cad}}$ is 0 with no cadence term, and $c_{\mathrm{cad2}}$ is 0 except with the quadratic one.
 
 The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
@@ -228,13 +230,29 @@ road runs' typical baseline and on trail the trail offset above it (with $s_{\ma
 trail offset itself. The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 
+### The slow-stage threshold
+
+$p_{\mathrm{d}}$ is held at 0 unless **Threshold p_d** is ticked, for runs as for rides. Fitted, a run's
+$p_{\mathrm{d}}$ is at least 1 m/s (26:49 per mile). On the author's chest-strap runs, held out (three-fold
+cross-validation by session, with paired session-bootstrap intervals), holding it at 0 rather than fitting it changed
+the error by −0.10 bpm RMS (−0.19 to −0.02) on road over the whole history (66 runs) and by −0.17 (−0.32 to −0.06)
+on trail (70 runs); over 91 days it made no difference beyond noise (−0.02 on road, +0.004 on trail). A fitted
+$p_{\mathrm{d}}$ wandered between folds (jackknife sd 0.4 to 0.8 m/s), and over the whole history it ran to 0 when
+its bound allowed; a lower bound added nothing reliable. With $p_{\mathrm{d}} = 0$, $d$ and $\tau_{\mathrm{w}}$
+are still identified, $d$ with about a third of the spread. $d\,\tau_{\mathrm{w}}$ comes out lower (on road 5.6
+against 8.3 bpm per m/s), and the steady heart rate moves by under 1 bpm at 10:00 per mile GAP and by 1 to 2 at
+8:00.
+
+Tick it to compare with fits made before the option, all of which fitted $p_{\mathrm{d}}$ on runs. Those open as
+they were, and a refit of one (after an import) still fits it.
+
 ## Fitting
 
 A fit minimises the squared difference between modeled and measured heart rate over the window's sessions, each
 weighted by the window (a boxcar, or an exponential in the session's age). With **Robust loss** it minimises a
 soft-L1 loss instead, which a few bad stretches pull less. The fit starts from several values of
-$p_{\mathrm{d}}$ and $\tau_{\mathrm{w}}$ and keeps the best. The first 2 minutes of each session, which the
-starting heart rate sets, are left out of every error quoted.
+$\tau_{\mathrm{w}}$ (and of $p_{\mathrm{d}}$, when fitted) and keeps the best. The first 2 minutes of each
+session, which the starting heart rate sets, are left out of every error quoted.
 
 The **held-out error** comes from three-fold cross-validation by session: each third of the sessions is left out
 in turn, the parameters are refitted on the rest, and only the left-out sessions' baselines are fitted. For runs,

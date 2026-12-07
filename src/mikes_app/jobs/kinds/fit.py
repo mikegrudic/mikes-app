@@ -5,8 +5,9 @@ in the data root's models/), ids (explicit activity ids, or null for the selecti
 trail | both, runs), separate_curves (both: the joint model, a grade curve per surface, instead of one curve),
 trail_scale (with separate_curves: also the trail effort factor s_t), window {kind: single | boxcar | exp, days,
 until: "YYYY-MM-DD" (inclusive, default today), from: "YYYY-MM-DD" (no session before it is eligible; default
-none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides),
-tau_hr (the fast time constant depends on HR; rides: in place of tau_dn), grade_form (runs: hrmodel's grade form,
+none)}, robust, hourly (hour-long baseline segments), slow (false holds d = 0), cad_form, threshold (rides: fit
+p_d, else it is 0), fit_p_d (runs: the same; fitted when the request leaves it out, as before the option), tau_hr
+(the fast time constant depends on HR; rides: in place of tau_dn), grade_form (runs: hrmodel's grade form,
 "quad" or "quad_linear"), n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the fixed Strava,
 Garmin and flat curves too, with the fit's dynamics; runs), workers, start_from (a fit id to warm-start from,
 single start), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it left out as
@@ -232,8 +233,9 @@ def run(ctx):
     start = None
     if p["start_from"]:
         prev = F.load_fit(root, pid, p["start_from"])
-        if prev.model_name == model.name:
-            start = dict(zip(prev.names, prev.theta))
+        if prev.model_name == model.name:  # a value outside the bounds (p_d held at 0) starts at x0 instead
+            bounds = {q.name: (q.lo, q.hi) for q in model.params}
+            start = {n: v for n, v in zip(prev.names, prev.theta) if n in bounds and bounds[n][0] <= v <= bounds[n][1]}
     ctx.emit({"type": "progress", "fraction": 0.05, "message": f"fitting {n} sessions"})
     with session_pool(p, sessions) as pool:
         fitted = fit(model, sessions, w, start=start, multistart=start is None, executor=pool, **kw)

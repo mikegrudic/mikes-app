@@ -122,8 +122,14 @@ rules**. **Clear ticks** clears them.
   also fits $s_{\mathrm{t}}$, the effort of flat trail running relative to road.
 
 **Cadence** (rides)
-: The cadence term: **linear**, **quadratic**, **cubic** or **none**. **Threshold p_d** fits the slow stage's
-  threshold, which is otherwise 0.
+: The cadence term: **linear**, **quadratic**, **cubic** or **none**.
+
+**Threshold p_d**
+: Fits $p_{\mathrm{d}}$, the effort below which the slow stage does not build. Unticked, the default,
+  $p_{\mathrm{d}} = 0$: the slow stage builds from any effort. Runs and rides each have the box, beside Surface and
+  beside Cadence. For runs, holding it at 0 predicted held-out runs better over the whole history and as well over
+  91 days (see [The slow-stage threshold](models.md#the-slow-stage-threshold)). Ticked for runs: as fits made before
+  the option, which all fitted it.
 
 **τ depends on HR**
 : The fast time constant becomes a function of heart rate, $\tau\,\exp[\beta_\tau\,(\mathrm{HR} - 145)/10]$,

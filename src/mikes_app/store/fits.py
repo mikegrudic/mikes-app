@@ -361,13 +361,15 @@ def normalize_for(root: Path, pid: str, params: dict) -> dict:
 
 def normalize(params: dict, settings: dict | None = None, strap_only_default: bool = False) -> dict:
     """A fit request with defaults filled in and values checked. Keys: sport, model, ids, surface, window
-    {kind, days, until, from}, robust, hourly, slow, cad_form, threshold, tau_hr (built-in models; false when the
-    request leaves it out, as before the option), grade_form (built-in run models, else None; "quad" when the
-    request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name, grade_half_m and
-    speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the request's,
-    else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and for runs
-    of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only with separate_curves), else
-    false."""
+    {kind, days, until, from}, robust, hourly, slow, cad_form, threshold (rides: fit p_d, else hold it at 0; false
+    for runs), fit_p_d (built-in run models, else None: fit p_d, else hold it at 0; true when the request leaves it
+    out, as run fits did before the option, whose stored requests carry ``threshold: false``), tau_hr (built-in
+    models; false when the request leaves it out, as before the option), grade_form (built-in run models, else None;
+    "quad" when the request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name,
+    grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the
+    request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false), and
+    for runs of both surfaces separate_curves (the joint model) and trail_scale (its s_t; only with
+    separate_curves), else false."""
     p = dict(params or {})
     st = {**SETTINGS, **(settings or {})}
     sport = p.get("sport", "run")
@@ -407,9 +409,11 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         raise ValueError(f"strap_only must be true or false, not {strap_only!r}")
     separate = sport == "run" and surface == "both" and bool(p.get("separate_curves", False))
     model = p.get("model") or "builtin"
-    form = (p.get("grade_form") or "quad") if sport == "run" and model == "builtin" else None
+    builtin_run = sport == "run" and model == "builtin"
+    form = (p.get("grade_form") or "quad") if builtin_run else None
     if form is not None and form not in GRADE_FORMS:
         raise ValueError(f"grade_form must be one of {', '.join(GRADE_FORMS)}, not {form!r}")
+    fit_p_d = (p.get("fit_p_d") is None or bool(p["fit_p_d"])) if builtin_run else None
     return {
         "sport": sport,
         "model": model,
@@ -421,6 +425,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "slow": bool(p.get("slow", True)),
         "cad_form": cad if sport == "ride" else None,
         "threshold": bool(p.get("threshold", False)) if sport == "ride" else False,
+        "fit_p_d": fit_p_d,
         "separate_curves": separate,
         "trail_scale": separate and bool(p.get("trail_scale", False)),
         "tau_hr": model == "builtin" and bool(p.get("tau_hr", False)),
@@ -470,9 +475,10 @@ def window_weights(dates, window: dict, at: datetime) -> np.ndarray:
 
 
 def fix_for(model: HRModel, params: dict) -> dict:
-    """Held parameters: the slow stage off means d = 0 with p_d and tau_w, then unidentified, at x0."""
+    """Held parameters: the slow stage off means d = 0 with p_d and tau_w, then unidentified, at x0; else a
+    built-in run model holds p_d = 0 unless the request fits it (the ride model holds it itself)."""
     if params["slow"]:
-        return {}
+        return {"p_d": 0.0} if params.get("fit_p_d") is False else {}
     x0 = {p.name: p.x0 for p in model.params}
     if "d" not in x0:
         raise ValueError(f"model {model.name} has no slow stage (no parameter d) to switch off")
