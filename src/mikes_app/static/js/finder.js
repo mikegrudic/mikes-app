@@ -4,6 +4,7 @@
 import * as maplibregl from '../vendor/maplibre-gl/maplibre-gl.mjs';
 import { h, clear, load, save, dialog, messageBox, schemaForm } from './ui.js';
 import { chart, VGA } from './chart.js';
+import { curvesDialog } from './curves.js';
 
 const LIVE = new Set(['queued', 'running']);
 const KINDS = new Set(['route_search', 'spurify']);
@@ -207,7 +208,9 @@ export async function mount(el, ctx) {
     h('div', { class: 'field-row' }, h('label', {}, 'Model'), modelSel),
     h('div', { class: 'field-row' }, h('label', {}, 'Road grade adjustment'), roadCurve),
     h('div', { class: 'field-row' }, h('label', {}, 'Trail grade adjustment'), trailCurve),
-    h('div', { class: 'button-row' }, advBtn));
+    h('div', { class: 'button-row' }, advBtn,
+      h('button', { type: 'button', title: 'Every grade adjustment: import, delete, clean up, and set the current road and trail ones',
+        onclick: () => curvesDialog(ctx) }, 'Grade adjustments…')));
 
   let model = null; // GET /finder/model: the model's name, its own curves' names, and whether it gives a TAP
   let curveList = [], currentCurves = null;

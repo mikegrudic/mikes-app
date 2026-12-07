@@ -73,7 +73,7 @@ def test_fit_button_still_fits(app, import_route):
 def switch_profile(page, name):
     page.locator(".menu-title", has_text="Profile").dispatch_event("pointerdown")
     with page.expect_navigation():
-        page.locator(".popup-menu li", has_text=name).click()
+        page.locator(".popup-menu").get_by_role("menuitem", name=name, exact=True).click()
     page.wait_for_selector("#route-list")
 
 

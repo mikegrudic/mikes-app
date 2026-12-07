@@ -8,6 +8,7 @@ import * as predict from './predict.js';
 import * as garmin from './garmin.js';
 import * as places from './places.js';
 import * as surfaces from './surfaces.js';
+import { curvesDialog } from './curves.js';
 
 const PANELS = [
   { id: 'routes', label: 'Routes and Planning', mod: routes },
@@ -149,6 +150,7 @@ async function main() {
         ...profiles.map((p) => ({ label: p.name, checked: p.id === ctx.pid, onClick: () => switchProfile(p.id) })),
         { separator: true },
         { label: 'Settings…', onClick: () => settingsDialog(ctx, profile.name) },
+        { label: 'Grade adjustments…', onClick: () => curvesDialog(ctx) },
         { label: 'New…', disabled: !meta.local_mode, onClick: () => newProfile() },
         { separator: true },
         { label: 'Delete all fits…', onClick: () => deleteAllFits(ctx, profile.name) },

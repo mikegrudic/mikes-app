@@ -106,6 +106,11 @@ allowed on roads (0.1 when empty).
   [Pacing Plan](pacing-plan.md#grade-adjustment)). The search reads each as a table from −60 % to +60 % (Strava's
   over its own grades) and carries it on in a straight line past that.
 
+**Grade adjustments…**
+: The grade-adjustment library, as **Manage…** in the Pacing Plan opens it (see
+  [Pacing Plan](pacing-plan.md#grade-adjustment)): import, delete, **Delete unused…**, and the current road and
+  trail ones. Also under **Profile**, so it needs no route.
+
 **Advanced…**
 : The rest of vertmaxxer's options, each explained in the dialog as you select it: among them paved roads only,
   OpenStreetMap ways to include or leave out, the hardest trail grade (SAC scale), marked trails only, streets
