@@ -149,6 +149,44 @@ baselines rather than measuring a cost, and it predicted worse on both surfaces 
 Fits with separate curves made before the option existed open as they were, and a refit of one keeps separate
 curves. A window with runs of one surface only holds the other's curve where it starts.
 
+### Trail stretches and the trail offset Δ
+
+With separate grade curves, **Trail offset Δ** (ticked by default) models trail runs stretch by stretch. Each
+trail run is labelled from OpenStreetMap, road or trail every few metres (see
+[Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)). Its road stretches take the road curve
+$f$; its trail stretches take $f_{\mathrm{t}}$ and raise the equilibrium by a fitted offset
+$\Delta_{\mathrm{t}}$ (bpm):
+
+$$
+\mathrm{HR}_{\mathrm{eq}} = h + \Delta_{\mathrm{t}}\,[\text{trail}] + k\,P + d\,W
+$$
+
+with $[\text{trail}]$ 1 on a trail stretch and 0 on road. Dirt (tracks, unpaved roads, gravel paths) counts as
+trail. Where the map shows no way within about 25 m, or has no data, a trail run stays trail. Road runs are road
+throughout, whatever the map says of their park paths. A run's own surface, from the FIT file or **Surface…**,
+stays what it is everywhere else: in the library, the selection rules, each surface's typical baseline and trend,
+and the forecasts of new sessions. Each grade curve's table counts the samples on its surface, so a trail run's
+road stretches count for road.
+
+Why a fitted offset: a run's baseline absorbs whatever is constant through the run, so with whole runs labelled,
+the trail offset mixed the terrain with the day (a trail run's weather, the week's fitness). Within a run that
+changes surface the day is the same on both sides, and the step at the change is the terrain. $\Delta_{\mathrm{t}}$
+is fitted from those runs alone: without one on both surfaces in a fit's runs (or a cross-validation fold's, or a
+rolling window's), it is held at 0. What trail runs' baselines add beyond it, the time-matched trail offset of
+their baselines under this model, is reported beside it as a day-level remainder.
+
+On the author's runs, held out (five-fold cross-validation, only the held-out run's baseline fitted; paired
+session-bootstrap intervals) against whole-run labels without $\Delta_{\mathrm{t}}$, it lowered the error of
+trail runs that switch surface by 0.21 bpm per run (95 % from 0.11 to 0.33) on chest-strap runs, 33 of 45 runs
+better, and by 0.28 (0.17 to 0.40) on all runs, and left road runs unchanged. $\Delta_{\mathrm{t}}$ came out at
++5.6 bpm on the chest-strap runs and +6.7 on all, with $p_{\mathrm{d}}$ held at 0. Labelling every run by the map,
+road runs' park paths as trail, gained nothing; map labels without $\Delta_{\mathrm{t}}$ distorted the road curve,
+which took up the offset the model lacked. The heart rate stepped by about 6 bpm where runs went onto singletrack,
+as the terrain, not the day, would make it.
+
+Fits made without the option, and stored requests from before it, keep whole-run surfaces and no
+$\Delta_{\mathrm{t}}$, refits included.
+
 For rides, the effort is power plus a cadence term $C$, in units of 100 W, with the cadence measured from 80 rpm,
 about the median pedalling cadence:
 
@@ -186,6 +224,7 @@ measured heart rate after a pause of more than 30 s, or after a stretch flagged 
 | $a$, $b$, $c$ | grade factor: slope, uphill and downhill curvature, on the flat | none | |
 | $q(g)$ | $g^2$ up to ±25 %, its tangent line beyond (Linear on steep grades) | | |
 | $a_{\mathrm{t}}$, $b_{\mathrm{t}}$, $c_{\mathrm{t}}$ | the same, for trail runs (Separate grade curves) | none | |
+| $\Delta_{\mathrm{t}}$ | trail offset on trail stretches (Trail offset Δ) | bpm | |
 | power | recorded power | | W |
 | cad | cadence | | rpm |
 | $c_{\mathrm{cad}}$, $c_{\mathrm{cad2}}$ | cadence cost | | W per rpm, W per rpm² |
@@ -208,11 +247,14 @@ Some parameters are held rather than fitted:
 - $p_{\mathrm{d}} = 0$ unless **Threshold p_d** is ticked: the slow stage builds from any effort (see
   [The slow-stage threshold](#the-slow-stage-threshold)).
 - $c_{\mathrm{cad}}$ is 0 with no cadence term, and $c_{\mathrm{cad2}}$ is 0 except with the quadratic one.
+- $\Delta_{\mathrm{t}}$ is 0 when no run in the fit has stretches on both surfaces.
 
 The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
 between them) are less correlated than the parameters, so they are often the better thing to follow in
 [Trends](fit-results.md#trends). A fit with separate grade curves gives them for each surface, on road at the
-road runs' typical baseline and on trail the trail offset above it, and the trail offset itself. The steady state
+road runs' typical baseline and on trail the trail offset above it, and the trail offset itself. With
+$\Delta_{\mathrm{t}}$, trail's are at the trail runs' typical baseline plus $\Delta_{\mathrm{t}}$, and the trail
+offset reported is the remainder beyond $\Delta_{\mathrm{t}}$. The steady state
 solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 

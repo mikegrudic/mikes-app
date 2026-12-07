@@ -29,12 +29,16 @@ variable. In it:
   - `curves/`: imported and published grade adjustments, and which are current.
   - `workouts/` and `predict_settings.json`: saved workouts and Predict's efforts.
   - `places.json`: looked-up place names, by rounded start position.
+  - `routes/<route>/surface.json`: a route's road and trail labels (see below).
   - `secrets/`: the Garmin key, if you stored one.
   - `jobs/`: each job's request, progress, log and result.
-  - `cache/`: decoded activities and other derived files, which can be deleted.
+  - `cache/`: decoded activities and other derived files, which can be deleted; among them `cache/surface/`,
+    trail runs' road and trail labels, and `cache/surface-map/`, the map data's ways in the form the labelling
+    reads, and the map tiles found empty.
 
 Outside the data folder: the interface preferences in the web view's storage (see [Settings](settings.md)), and
-vertmaxxer's cache of downloaded map and elevation data, in `~/.cache/vertmaxxer` (or `VERTMAXXER_CACHE`).
+vertmaxxer's cache of downloaded map and elevation data, in `~/.cache/vertmaxxer` (or `VERTMAXXER_CACHE`), which
+the map tiles for trail labels join.
 
 ## What is sent, and when
 
@@ -77,6 +81,34 @@ Leaving it off
   or never agree, and nothing is sent. Untick **Garmin > Look up places after imports** to stop the automatic
   lookups. `MIKES_APP_NOMINATIM` points the app at another Nominatim server, such as one you run yourself, for
   both lookups and **Go to**.
+
+### Trail maps
+
+The road and trail labels of trail runs and routes (see
+[Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)) come from OpenStreetMap map data
+already on this computer when it covers them, and then nothing is sent. Map tiles for the rest are downloaded
+from the Overpass API, and only after you agree.
+
+What is sent
+: One request per map tile: the tile's four corners (a square of the fixed slippy-map grid at zoom 13, about 4 km
+  across at 40° latitude, the same for every run in it) and the kinds of way wanted (streets, roads, paths,
+  tracks, steps), as an Overpass query. Nothing about a run or a route: not its track, time, id or name, nor
+  anything about the profile. The requests go through vertmaxxer, with its User-Agent (`vertmaxxer/0.1` and its
+  GitHub address), to `overpass-api.de`, or to `overpass.openstreetmap.fr` when the first fails. The set of tiles
+  asked for does show roughly where you run, a few kilometres at a time.
+
+When
+: Once you agree, the tiles that the uncovered stretches of trail runs and routes need, one at a time a second
+  apart, then those of new trail runs after each sync or import, and of routes as they are imported. A tile is
+  never asked for twice: it joins vertmaxxer's cache, where route searches use it too, and a tile with no ways is
+  remembered in the profile for 90 days. A run or route that would need more than 150 tiles (a long-distance
+  trail) is labelled from the cache alone. Labelling, listing and fitting never send anything.
+
+Leaving it off
+: Answer **Not now** (the question is then not asked again; the menu item still works, after its explanation),
+  or never agree, and nothing is sent; runs are still labelled where the cache covers them. Untick **Garmin >
+  Look up trail maps after imports** to stop the downloads. If Overpass refuses or cannot be reached, the job stops
+  with a message, keeping the labels made so far.
 
 ### Garmin Connect
 

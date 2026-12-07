@@ -84,7 +84,11 @@ linearly there; the straight tails predicted held-out trail runs better and road
 for new fits (**Linear on steep grades**); without it $q(g) = g^2$ at every grade.
 
 Fitted on road and trail together, all runs share one grade curve; as an option, trail runs get a grade curve of
-their own, with everything else shared. Their higher baselines are reported as the trail offset.
+their own, with everything else shared. With it, by default, trail runs are labelled road or trail stretch by
+stretch from OpenStreetMap: their road stretches take the road curve, and trail stretches add a fitted trail offset
+$\Delta_{\mathrm{t}}$ to $\mathrm{HR}_{\mathrm{eq}}$, which the runs that switch surface determine. Held out, that
+cut the error of such runs by 0.2 to 0.3 bpm and left road runs as they were. What trail runs' baselines add
+beyond it is reported as a day-level trail offset.
 
 For rides, it is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
 

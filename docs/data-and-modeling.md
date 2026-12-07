@@ -60,6 +60,40 @@ is reopened or reloaded.
 agree, new activities are looked up after each sync or import; untick **Garmin > Look up places after imports**
 to stop that.
 
+## Road and trail stretches
+
+A trail run is often partly on road: to the trailhead, along a road between trails, through a town. With the route
+finder installed (the `finder` extra, vertmaxxer), the app labels every trail run road or trail stretch by stretch
+from OpenStreetMap, for [Trail offset Δ](models.md#trail-stretches-and-the-trail-offset) fits, and every route
+that a search did not find, for the [Pacing Plan](pacing-plan.md#road-and-trail-on-a-route).
+
+How
+: Ways are classed by their OpenStreetMap tags. Road: streets and roads (not motorways), sidewalks and
+  crossings, untagged cycleways, and anything tagged with a paved surface. Trail: paths, footways and bridleways
+  with a natural or untagged surface. Dirt, counted as trail: tracks, unpaved roads, and gravel or compacted paths.
+  Steps take the class around them. Every 5 m of the run, the distance to the nearest way of each class gives each
+  class a cost; the cheapest sequence, each change of surface costing extra, picks the label, so a stretch changes
+  surface at a junction, not wherever another way passes near. With no way within about 25 m the run is off the
+  map's ways, and where the map data does not reach it is unlabelled: either way a trail run counts as trail there.
+
+When
+: Once per activity, after each sync or import, after a run's surface is set to trail, and for everything not yet
+  labelled when the app opens; again only when the labelling changes in a new version of the app or the map data
+  of the area does. Road runs are not labelled: a road run is road throughout, whatever the map says of its park
+  paths. A run's surface set back to road keeps its labels unused.
+
+Map data
+: First what is already on this computer, in vertmaxxer's cache, which route searches fill: labelling from it
+  sends nothing. Areas it does not cover are downloaded as map tiles from Overpass, about 4 km square, but only
+  after you agree ([Data and privacy](data-and-privacy.md#trail-maps) says exactly what is sent). The first time a
+  sync or an import brings a trail run, its message asks, with **Look up** and **Not now**; **Garmin > Look up
+  trail maps…** asks too, until you agree, and then downloads what the labels need. Once you agree, tiles are also
+  downloaded after each sync or import; untick **Garmin > Look up trail maps after imports** to stop that. Until
+  then a run's stretches outside the cached map stay trail, as do every run's without the route finder.
+
+The labels show as a band under a run's grade in [Sessions](fit-results.md#sessions), under a fit that uses them,
+and under a route's elevation profile.
+
 ## Library
 
 **Runs** / **Rides**
@@ -118,7 +152,9 @@ rules**. **Clear ticks** clears them.
 **Surface** (runs)
 : **Road**, **Trail** or **Road + trail**. Road + trail fits both together with one grade curve.
   **Separate grade curves**, shown for Road + trail, gives each surface a grade curve of its own (see
-  [Road and trail together](models.md#road-and-trail-together)).
+  [Road and trail together](models.md#road-and-trail-together)). With it, **Trail offset Δ**, ticked by default,
+  models trail runs by their [road and trail stretches](#road-and-trail-stretches) and fits trail's offset
+  $\Delta_{\mathrm{t}}$ (see [the model](models.md#trail-stretches-and-the-trail-offset)).
 
 **Cadence** (rides)
 : The cadence term: **linear**, **quadratic**, **cubic** or **none**.

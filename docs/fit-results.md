@@ -28,7 +28,9 @@ Sessions, a menu offers it), and a double-click shows everything again.
 
 **Parameters**
 : Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
-  one means.
+  one means. With **Trail offset Δ**, the trail offset on trail stretches $\Delta_{\mathrm{t}}$ is a parameter
+  like the others, its interval from the bootstrap; the line under it, in grey, is what trail runs' baselines add
+  beyond it, matched by date as below (see [the model](models.md#trail-stretches-and-the-trail-offset)).
 
 **Derived quantities**
 : Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
@@ -37,7 +39,9 @@ Sessions, a menu offers it), and a double-click shows everything again.
   250 W and its fast share. A fit with separate grade curves gives the run quantities on road, at the road runs'
   typical baseline, and on trail, the **trail offset** above it, and the offset itself: each trail run's baseline
   minus the road runs' trend at its date, their weighted median, with a bootstrap interval (see
-  [the model](models.md#road-and-trail-together)). A note under the table says how it was found.
+  [the model](models.md#road-and-trail-together)). A note under the table says how it was found. With
+  $\Delta_{\mathrm{t}}$, trail's quantities include it, and the offset moves to the line under
+  $\Delta_{\mathrm{t}}$ among the parameters.
 
 **Steady-state heart rate**
 : The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
@@ -69,7 +73,10 @@ Error
 : Model minus measured, and held-out minus measured.
 
 Inputs
-: For runs, pace and GAP, and grade; for rides, the power and cadence the model reads.
+: For runs, pace and GAP, and grade; for rides, the power and cadence the model reads. Under a fit with
+  **Trail offset Δ**, a trail run's grade plot carries a thin band along its bottom: grey where OpenStreetMap puts
+  the run on road, green on trail, brown on dirt (counted as trail), and none where the map shows no way, so the
+  run counts as trail. GAP takes each stretch's curve.
 
 Beside the plots, **Activity** gives the session's own numbers: distance, moving and elapsed time, pace and GAP
 under the selected fit, gain and loss, heart rate, heart-rate source and surface (for rides, power and work),
@@ -120,7 +127,8 @@ them, and **All** or a double-click shows everything.
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
   ticked (drawn in the parameter's colour); a fit with separate grade curves includes the trail offset, each
-  window's from its own runs. The band list chooses 68 %, 95 % or both. Bands come from the jackknife (the trail
+  window's from its own runs. With **Trail offset Δ**, $\Delta_{\mathrm{t}}$ is among the raw parameters, with a
+  jackknife band, and the derived trail offset is the remainder beyond it. The band list chooses 68 %, 95 % or both. Bands come from the jackknife (the trail
   offset's from its bootstrap) and are drawn only where a window holds at least 10 effective sessions. A rolling fit
   made before the offset was matched by date shows the old one, the difference of the typical baselines, until it
   is run again.

@@ -30,8 +30,11 @@ factor is its **flat-equivalent distance**, and the time over it is the **grade-
 ### Average TAP
 
 The **terrain-adjusted pace (TAP)** is a flat-road-equivalent pace. Trail runs sit higher than road at the same
-GAP, by the [trail offset](models.md#road-and-trail-together) $\Delta$ of the current run fit, the one the
-heart-rate strip forecasts with. TAP turns that into speed: at a TAP whose flat-equivalent speed is $u$, trail is
+GAP, by the trail offset $\Delta$ of the current run fit, the one the heart-rate strip forecasts with: under a fit
+with **Trail offset Δ**, its fitted offset on trail stretches $\Delta_{\mathrm{t}}$ (see
+[the model](models.md#trail-stretches-and-the-trail-offset)), else the
+[time-matched offset](models.md#road-and-trail-together) of its trail runs' baselines (also when
+$\Delta_{\mathrm{t}}$ was held at 0, the fit having no run on both surfaces). TAP turns that into speed: at a TAP whose flat-equivalent speed is $u$, trail is
 run at the GAP speed $u - \delta$, with $\delta = \Delta / k_{\mathrm{ss}}$ and $k_{\mathrm{ss}}$ the fit's steady
 heart rate per unit of effort, $k + d\,\tau_{\mathrm{w}}$, so that the steady heart rate on trail is that of flat
 road at the TAP. On road the TAP is the GAP. Under a fit with **Threshold p_d**, $k_{\mathrm{ss}}$ is $k$ alone
@@ -43,12 +46,15 @@ slowed by $\delta$, fatigue and bias as for any target. The other targets still 
 is the TAP that would take the same time. Where the plan is trail:
 
 - planned as searched, the trail the search found, stretch by stretch;
+- for an imported route, the trail OpenStreetMap shows, stretch by stretch (see
+  [Road and trail on a route](#road-and-trail-on-a-route)); where the map shows no way, as below;
 - otherwise everywhere, when the grade adjustment is a trail one (made for trail, a fit's trail curve, or the
   current trail adjustment only);
 - otherwise nowhere: then TAP is GAP.
 
 With a TAP target the intervals also take in $\delta$'s uncertainty: each grade-adjustment draw (or the adjustment
-itself, without draws) is paired with a draw of the fit and a bootstrap replicate of its trail offset.
+itself, without draws) is paired with a draw of the fit, which carries its own $\Delta_{\mathrm{t}}$, or else with
+a bootstrap replicate of the time-matched offset.
 
 Two cautions. The match is in heart rate, which is not metabolic cost: running trail at its TAP is as hard as road
 by the heart-rate model, not necessarily by energy or by the legs. And the offset is whatever lifts trail runs'
@@ -96,6 +102,17 @@ fitted adjustment is the fit's own grade factor carried on, the same as the hear
 fixed GAP holds the forecast heart rate level on any grade. An imported table is carried on by a quadratic of the
 same form fitted to its rows, scaled to meet it at each end. Strava's and Garmin's go on in a straight line, and
 Minetti's polynomial is extrapolated.
+
+### Road and trail on a route
+
+An imported route, or one sent from an activity, is labelled road or trail stretch by stretch from OpenStreetMap
+when it is imported, as trail runs are (see
+[Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)): from map data already on this
+computer, and otherwise, once you have agreed, from map tiles downloaded for it. Every stretch counts, dirt as
+trail; where the map shows no way, the plan's own surface holds, as for a route without labels. The labels show as
+a thin band along the bottom of the elevation profile (grey road, green trail, brown dirt) and as a **Surface**
+line in the route's details. Average TAP and the heart-rate strip read them as they read a searched route's road
+and trail; the grade adjustment stays the one chosen.
 
 ### Routes from a search
 
@@ -187,8 +204,9 @@ Heart rate
 : The [Predict](predict.md) tab's forecast for this plan, with its defaults: the current run fit and the trend
   baseline for today. Under a fit with separate road and trail grade curves it runs on trail when the plan's grade
   adjustment is a trail one (made for trail, a fit's trail curve, or the current trail adjustment only), else on
-  road, on that surface's baseline trend. Planned as searched, each stretch is on the surface the search found,
-  with one baseline: the road runs' trend, the trail offset added on trail, as for Average TAP. A TAP target's
+  road, on that surface's baseline trend. Planned as searched, or for a route with map labels, each stretch is on
+  the surface the search found or the map shows, with one baseline: the road runs' trend, the trail offset added
+  on trail, as for Average TAP (a fit's own $\Delta_{\mathrm{t}}$, which its model adds). A TAP target's
   strip is then level across road and trail once the slow stage has settled. Off until ticked, and computed only
   while shown.
 
