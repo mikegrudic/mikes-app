@@ -391,7 +391,7 @@ export function mount(el, ctx) {
     const r = await ctx.api.get(ctx.p(`/predict/fits?sport=${sp}`));
     const keep = fitSel.dataset.sport === sp ? fitSel.value : null;
     fitSel.dataset.sport = sp;
-    clear(fitSel, r.fits.map((f) => h('option', { value: f.id }, (f.current ? '● ' : '') + f.label)));
+    clear(fitSel, r.fits.map((f) => h('option', { value: f.id }, (f.current ? '★ ' : '') + f.label)));
     jointFits = new Set(r.fits.filter((f) => f.joint).map((f) => f.id));
     fitSel.disabled = !r.fits.length;
     if (keep && r.fits.some((f) => f.id === keep)) fitSel.value = keep;

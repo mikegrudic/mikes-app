@@ -80,7 +80,7 @@ def test_schema_lists_every_option_once_with_units(client):
     assert s["repeat_min"] == 0.1 and client.get("/api/finder/schema?units=metric").json()["repeat_min"] == 0.16
     assert {"dem", "smooth", "turn_penalty", "max_sac", "both_sides"} <= set(s["advanced"])
     props = s["schema"]["properties"]
-    assert props["distance"]["title"] == "Distance (mi)" and props["turn_penalty"]["title"] == "Turn penalty (ft)"
+    assert props["distance"]["title"] == "Distance (mi)" and props["turn_penalty"]["title"] == "Turnaround cost (ft)"
     assert "Empty: 1.00 mi." in props["min_loop"]["description"]
     assert "Empty: 1,312 ft." in props["trailhead_roads"]["description"]
     assert s["defaults"]["dem"] == "auto" and s["defaults"]["sicko"] is False
@@ -105,11 +105,11 @@ def test_schema_lists_every_option_once_with_units(client):
         ({"distance": 5}, "Start: Field required"),
         ({"start": ["here"], "distance": 5}, "Start: 'here' isn't a latitude, longitude pair"),
         ({"start": [[95, 0]], "distance": 5}, "Start: 95, 0 isn't a latitude, longitude"),
-        ({"start": [START]}, "Give one budget: a distance, a time with a pace or a GAP pace, or a climb target"),
+        ({"start": [START]}, "Give one budget: a distance, a time with a pace, a GAP or a TAP, or a climb target"),
         ({"start": [START], "distance": 5, "gain_target": 900}, "Give one budget"),
         ({"start": [START], "time": "5:00"}, "With a time, give one of a pace, a GAP pace or a TAP"),
         ({"start": [START], "time": "5:00", "pace": "9:00", "gap": "9:00"}, "With a time, give one of a pace"),
-        ({"start": [START], "distance": 5, "pace": "9:00"}, "A pace or a GAP pace goes with a time budget"),
+        ({"start": [START], "distance": 5, "pace": "9:00"}, "A pace, a GAP or a TAP goes with a time budget"),
         ({"start": [START], "time": "5:7x", "pace": "9:00"}, "Time: '5:7x' isn't a time (H:MM)"),
         ({"start": [START], "time": "30", "pace": "9:00"}, "Time: 30 hours? Give the time as H:MM"),
         ({"start": [START], "distance": -1}, "Distance: Input should be greater than 0"),
@@ -187,7 +187,7 @@ def test_imperial_search_submits_a_route_search_job(client):
     assert kw["smooth_m"] == 50 and "seg_max_m" not in kw  # the profile's search smoothing; vertmaxxer's default
     settings = {r["label"]: r["value"] for r in p["settings"]}
     assert settings["Budget"] == "5:00 at 13:00 /mi GAP" and settings["Time limit"] == "30 s"
-    assert settings["Turn penalty"] == "50 ft"
+    assert settings["Turnaround cost"] == "50 ft"
     assert settings["Surface"] == "trails, at most 20% roads"
 
 
@@ -276,7 +276,7 @@ def test_time_at_tap_needs_a_model_and_a_time(client):
             {"start": [START], "time": "5:00", "tap": "12:00", "gap": "12:00"},
             "With a time, give one of a pace, a GAP pace or",
         ),
-        ({"start": [START], "distance": 5, "tap": "12:00"}, "A TAP goes with a time budget"),
+        ({"start": [START], "distance": 5, "tap": "12:00"}, "A pace, a GAP or a TAP goes with a time budget"),
         ({"start": [START], "time": "5:00", "tap": "12:7x"}, "TAP: '12:7x' isn't a pace (M:SS)"),
     ):
         r = client.post("/api/p/me/finder/search", json=body)

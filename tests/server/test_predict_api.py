@@ -267,6 +267,9 @@ def test_predict_workout(client):
     when = (max(f.dates) + timedelta(days=7)).date().isoformat()
     b = client.get(f"/api/p/me/predict/baseline?sport=run&date={when}").json()
     assert "±" in b["str"] and "7 days after" in b["detail"]
+    for days, text in ((-1, "1 day before"), (-3, "3 days before"), (1, "1 day after")):
+        on = (max(f.dates) + timedelta(days=days)).date().isoformat()
+        assert text in client.get(f"/api/p/me/predict/baseline?sport=run&date={on}").json()["detail"]
     body = {"source": {"kind": "workout", "sport": "run", "text": TEXT}, "date": when, "threshold_bpm": 130}
     r = client.post("/api/p/me/predict", json=body)
     assert r.status_code == 200, r.text

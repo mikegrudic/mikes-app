@@ -172,7 +172,7 @@ def test_advanced_options_reach_the_request(app):
     fill_basic(find)
     find.get_by_role("button", name="Advanced…").click()
     dlg = app.locator(".dialog")
-    dlg.get_by_label("Turn penalty (ft)").fill("50")
+    dlg.get_by_label("Turnaround cost (ft)").fill("50")
     dlg.locator("th label", has_text="Marked only").click()
     dlg.get_by_label("Elevation").select_option("terrarium")
     dlg.get_by_role("button", name="OK").click()

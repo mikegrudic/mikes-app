@@ -162,7 +162,7 @@ its own runs cover, and publishes each one on its own (**Publish road curve…**
 : Stores the fitted factor, with its parameter draws, as a grade adjustment: a grade curve you can plan with. You
   name it, give it a surface or none, and can make it the current one for that surface. The
   [Pacing Plan](pacing-plan.md) and [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals.
-  Each published copy is listed with **Set current road** and **Set current trail**.
+  Each published copy is listed with **Set as current road** and **Set as current trail**.
 
   The adjustment is the fit's own factor from −60 % to +60 % and its formula past that, so it agrees with the
   heart-rate model at every grade. Past the grades your data cover it is extrapolated, and its bands widen. The

@@ -193,7 +193,7 @@ class SearchOptions(BaseModel):
     )
     repeat_min: float | None = Field(None, gt=0, title="Repeat min", description="Repeat: the shortest stretch to lap")
     turn_penalty: float | None = Field(
-        None, ge=0, title="Turn penalty", description="The turnaround cost: the climb a turnaround must be worth"
+        None, ge=0, title="Turnaround cost", description="The climb a turnaround must be worth"
     )
     dem: Literal["auto", "3dep", "terrarium"] = Field(
         "auto", title="Elevation", description="auto: USGS 3DEP in the US, AWS terrain tiles elsewhere"
@@ -250,13 +250,11 @@ class SearchOptions(BaseModel):
     @model_validator(mode="after")
     def _combinations(self):
         if (self.distance is not None) + (self.time is not None) + (self.gain_target is not None) != 1:
-            raise ValueError("give one budget: a distance, a time with a pace or a GAP pace, or a climb target")
+            raise ValueError("give one budget: a distance, a time with a pace, a GAP or a TAP, or a climb target")
         if self.time is not None and sum(x is not None for x in (self.pace, self.gap, self.tap)) != 1:
             raise ValueError("with a time, give one of a pace, a GAP pace or a TAP")
-        if self.time is None and (self.pace is not None or self.gap is not None):
-            raise ValueError("a pace or a GAP pace goes with a time budget")
-        if self.time is None and self.tap is not None:
-            raise ValueError("a TAP goes with a time budget")
+        if self.time is None and any(x is not None for x in (self.pace, self.gap, self.tap)):
+            raise ValueError("a pace, a GAP or a TAP goes with a time budget")
         if self.minimize and self.gain_target is not None:
             raise ValueError("a climb target already finds the least distance; it can't be combined with minimize")
         shape = self.shape

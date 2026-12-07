@@ -171,7 +171,7 @@ def test_connect_course_without_timestamps(client):
 
 
 def test_activity_as_to_routes_converts_it(client):
-    """An activity FIT, imported: the track Data and Modeling's To routes makes of it, named by date and type."""
+    """An activity FIT, imported: the track Data and Modeling's Send to routes makes of it, named by date and type."""
     data = fx.synth_run(1, fx.T0, minutes=20, start_ll=START_LL, no_fix=5)
     out = upload(client, data, "21624879908_ACTIVITY.fit")
     assert out["name"] == f"{date_str(fx.T0.isoformat())[:10]} Run (road)" and out["source"] == "import"

@@ -148,7 +148,7 @@ rules**. **Clear ticks** clears them.
 **Surface…**
 : Road or trail, overriding the FIT file, or back to **From the FIT file**.
 
-**To routes**
+**Send to routes**
 : Sends the activity's GPS track, with its recorded times, to the route list on Routes and Planning, where the
   Pacing Plan can compare a plan with it (**Actual (GPX times)**).
 

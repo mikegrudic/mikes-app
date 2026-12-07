@@ -111,7 +111,7 @@ export async function mount(el, ctx) {
     button('Exclude…', () => excludeSelected(), { id: `m-exclude-${uid}`, class: 'm-exclude' }),
     button('Include', () => annotate(selectedAid, { exclude: false })),
     button('Surface…', (ev) => surfaceMenu(ev)),
-    button('To routes', () => sendToRoutes(selectedAid), { class: 'm-toroutes', title: SEND_TIP }),
+    button('Send to routes', () => sendToRoutes(selectedAid), { class: 'm-toroutes', title: SEND_TIP }),
     h('span', { class: 'm-grow' }),
     button('Clear ticks', () => { checked.clear(); renderActivities(); }));
   const libFoot = h('div', { class: 'm-libfoot' }, countEl, checkedNote);
@@ -894,8 +894,8 @@ export async function mount(el, ctx) {
     const curves = c.curves ? Object.entries(c.curves) : [[null, c]];
     const look = { null: [VGA.black, VGA.navy, 'fitted'], road: [VGA.black, VGA.navy, 'road'], trail: [VGA.maroon, VGA.maroon, 'trail'] };
     const pub = c.published.map((p) => h('div', { class: 'm-row' }, `Published as “${p.name}”` + (p.curve ? ` (${p.curve} curve)` : ''),
-      button('Set current road', () => setCurve('road', p.id), { disabled: c.current.road === p.id }),
-      button('Set current trail', () => setCurve('trail', p.id), { disabled: c.current.trail === p.id }),
+      button('Set as current road', () => setCurve('road', p.id), { disabled: c.current.road === p.id }),
+      button('Set as current trail', () => setCurve('trail', p.id), { disabled: c.current.trail === p.id }),
       c.current.road === p.id ? h('b', {}, ' current road') : null, c.current.trail === p.id ? h('b', {}, ' current trail') : null));
     const support = c.curves ? curves.map(([k, v]) => `${k} ${v.support_str}`).join('; ') : c.support_str;
     const keyItems = curves.flatMap(([k]) => [[look[k][2], look[k][0]], ['68 %', look[k][1], 'band68'], ['95 %', look[k][1], 'band95']]);

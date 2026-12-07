@@ -126,7 +126,7 @@ data, then draws the trail network and the best route so far as it improves.
 : The climbing of the best route so far.
 
 **Score**
-: The gain less a small cost for each turnaround, the turnaround cost (**Turn penalty** under **Advanced…**). It
+: The gain less a small cost for each turnaround, the turnaround cost (**Turnaround cost** under **Advanced…**). It
   is what the search maximises; with **Minimize**, the search minimises the gain plus that cost. It is shown for a
   shape with turnarounds (an out-and-back's, a lollipop's stem). For any other shape the score is the gain.
 

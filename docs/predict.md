@@ -96,7 +96,7 @@ is an error.
 ## Prediction
 
 **Fit**
-: The fits of the sport; the current one (marked ●) is selected to begin with.
+: The fits of the sport; the current one (marked ★) is selected to begin with.
 
 **Date**
 : The day of the workout, today by default.

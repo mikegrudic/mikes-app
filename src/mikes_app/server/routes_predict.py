@@ -236,7 +236,7 @@ class FitCtx:
             raise NoTrend(self.surface, self.n_trend, self.meta.get("n_sessions"))
         mean, var = self.trend.forecast(pr.as_datetime(when))
         days = (when - self.last).days
-        ago = f"{days} day{'s' * (days != 1)} after" if days >= 0 else f"{-days} days before"
+        ago = f"{abs(days)} day{'s' * (abs(days) != 1)} {'after' if days >= 0 else 'before'}"
         of = f"{self.surface} " if self.joint else ""
         return {
             "mean": mean,

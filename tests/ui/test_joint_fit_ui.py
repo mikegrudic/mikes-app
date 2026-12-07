@@ -80,7 +80,7 @@ def test_grade_adjustment_view_shows_and_publishes_both_curves(model):
     dialog.get_by_role("button", name="Publish").click()
     model.get_by_text("(trail curve)").wait_for()
     row = model.locator(".m-row", has_text="(trail curve)")
-    assert "current trail" in row.inner_text() and row.get_by_role("button", name="Set current trail").is_disabled()
+    assert "current trail" in row.inner_text() and row.get_by_role("button", name="Set as current trail").is_disabled()
 
 
 def test_trends_and_calibration_show_each_surface(model):
