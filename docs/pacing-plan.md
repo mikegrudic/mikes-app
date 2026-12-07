@@ -20,8 +20,8 @@ factor is its **flat-equivalent distance**, and the time over it is the **grade-
 **Total time**, **Average GAP**, **Average pace**, **Average TAP**
 : Type any one, the time as h:mm:ss or a pace as m:ss; the others follow from the plan. The one you typed is the
   target and shows in bold. When the grade adjustment has uncertainty, the others show an interval. Average TAP
-  is there only under a run fit with road and trail grade curves ([below](#average-tap)); otherwise it is greyed,
-  and hovering it says why.
+  is there only when the plan's [model](#model) has road and trail grade curves ([below](#average-tap));
+  otherwise it is greyed, and hovering it says why.
 
 **Default**
 : Back to the default target: the time a recording took, for a route recorded with times; otherwise twice the
@@ -30,8 +30,8 @@ factor is its **flat-equivalent distance**, and the time over it is the **grade-
 ### Average TAP
 
 The **terrain-adjusted pace (TAP)** is a flat-road-equivalent pace. Trail runs sit higher than road at the same
-GAP, by the trail offset $\Delta$ of the current run fit, the one the heart-rate strip forecasts with: under a fit
-with **Trail offset Δ**, its fitted offset on trail stretches $\Delta_{\mathrm{t}}$ (see
+GAP, by the trail offset $\Delta$ of the plan's [model](#model), the fit the heart-rate strip forecasts with: under
+a fit with **Trail offset Δ**, its fitted offset on trail stretches $\Delta_{\mathrm{t}}$ (see
 [the model](models.md#trail-stretches-and-the-trail-offset)), else the
 [time-matched offset](models.md#road-and-trail-together) of its trail runs' baselines (also when
 $\Delta_{\mathrm{t}}$ was held at 0, the fit having no run on both surfaces). TAP turns that into speed: at a TAP whose flat-equivalent speed is $u$, trail is
@@ -45,7 +45,7 @@ An Average TAP target plans an even effort in heart rate across road and trail: 
 slowed by $\delta$, fatigue and bias as for any target. The other targets still plan an even GAP; their Average TAP
 is the TAP that would take the same time. Where the plan is trail:
 
-- planned as searched, the trail the search found, stretch by stretch;
+- for a route a search found, the trail the search found, stretch by stretch, planned as searched or ordinarily;
 - for an imported route, the trail OpenStreetMap shows, stretch by stretch (see
   [Road and trail on a route](#road-and-trail-on-a-route)); where the map shows no way, as below;
 - otherwise everywhere, when the grade adjustment is a trail one (made for trail, a fit's trail curve, or the
@@ -77,12 +77,26 @@ little where the drift crosses $p_{\mathrm{d}}$.
   the climbs easier and the descents harder; a negative one the reverse. GAP figures are still measured with the
   unbiased grade adjustment, so the bias shows as a slower or faster GAP on the climbs than on the descents.
 
+## Model
+
+**Model** is the run fit the plan follows. The first entry, **Current** with the fit's name and ★, is the default:
+the current run fit, so making another fit current changes every plan left on the default. Any other entry pins
+the plan to that fit. The model gives Average TAP, the heart-rate strip and, unless you choose one, the grade
+adjustment. A line under the grade adjustment says which, for example *GAP: Strava; TAP and heart rate: Spring
+base*. Without a run fit the list shows **No run fit**: the plan then takes the current road grade adjustment and
+has no Average TAP and no heart-rate strip.
+
 ## Grade adjustment
 
-The list holds the built-in grade adjustments (Strava's, Garmin's and Minetti's), tables you imported, and the
-ones you published from a fit (see [Grade adjustment](fit-results.md#grade-adjustment)). The current road and
-trail adjustments are marked; a new plan starts with the current road one. A fitted adjustment shows how many
-parameter draws it carries.
+The first entry, **The model's**, is the default: the model's own grade curves, as **Publish…** would store them,
+draws included. A fit with separate road and trail curves gives both, stretch by stretch where the route has road
+and trail (see [Road and trail on a route](#road-and-trail-on-a-route)), and its road curve elsewhere. Without a
+run fit the first entry is **Current road**, the current road adjustment.
+
+The rest of the list holds the built-in grade adjustments (Strava's, Garmin's and Minetti's), tables you imported,
+and the ones you published from a fit (see [Grade adjustment](fit-results.md#grade-adjustment)). Choosing one
+plans the whole route with it, for the GAP only: Average TAP and the heart-rate strip still come from the model.
+The current road and trail adjustments are marked. A fitted adjustment shows how many parameter draws it carries.
 
 **Import…**
 : A table of grade (%) and factor columns: a plain two-column table, an older personal table, or an adjustment
@@ -112,14 +126,18 @@ computer, and otherwise, once you have agreed, from map tiles downloaded for it.
 trail; where the map shows no way, the plan's own surface holds, as for a route without labels. The labels show as
 a thin band along the bottom of the elevation profile (grey road, green trail, brown dirt) and as a **Surface**
 line in the route's details. Average TAP and the heart-rate strip read them as they read a searched route's road
-and trail; the grade adjustment stays the one chosen.
+and trail, and under a model with separate road and trail curves **The model's** grade adjustment follows them:
+road stretches take its road curve, trail stretches its trail curve. Intervals pair the two curves' draws. A route
+a search found, planned ordinarily, is split the same way by the search's road and trail, as long as its points
+are still the search's. A grade adjustment chosen from the list plans the whole route with it.
 
 ### Routes from a search
 
 A route [Vertmaxxer](vertmaxxer.md) found is first planned as searched: on the search's own elevation, with its
 road and trail grade adjustments, and for a time budget with the budget's GAP or pace as the target, so the
 plan's time is the time the search budgeted. In the **Elevation and grade adjustments** box, **Plan ordinarily**
-changes to the route's smoothed elevation and one grade adjustment, and **Plan as searched** changes back.
+changes to the route's smoothed elevation and the grade adjustment in the list, and **Plan as searched** changes
+back. Average TAP and the heart-rate strip come from the plan's model either way.
 
 ## Course
 
@@ -201,14 +219,14 @@ Pace, Elapsed, Vert. speed, GAP
   TAP target, the trail offset).
 
 Heart rate
-: The [Predict](predict.md) tab's forecast for this plan, with its defaults: the current run fit and the trend
-  baseline for today. Under a fit with separate road and trail grade curves it runs on trail when the plan's grade
+: The [Predict](predict.md) tab's forecast for this plan under its [model](#model), with the trend baseline
+  for today. Under a fit with separate road and trail grade curves it runs on trail when the plan's grade
   adjustment is a trail one (made for trail, a fit's trail curve, or the current trail adjustment only), else on
-  road, on that surface's baseline trend. Planned as searched, or for a route with map labels, each stretch is on
-  the surface the search found or the map shows, with one baseline: the road runs' trend, the trail offset added
-  on trail, as for Average TAP (a fit's own $\Delta_{\mathrm{t}}$, which its model adds). A TAP target's
-  strip is then level across road and trail once the slow stage has settled. Off until ticked, and computed only
-  while shown.
+  road, on that surface's baseline trend. For a route with road and trail from a search or map labels, each
+  stretch is on the surface the search found or the map shows, with one baseline: the road runs' trend, the trail
+  offset added on trail, as for Average TAP (a fit's own $\Delta_{\mathrm{t}}$, which its model adds). A TAP
+  target's strip is then level across road and trail once the slow stage has settled. Off until ticked, and
+  computed only while shown.
 
 Actual (GPX times)
 : For a route recorded with times: draws the recording over the plan in the Pace, Elapsed, Vert. speed and GAP
