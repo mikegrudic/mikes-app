@@ -14,9 +14,8 @@ from mikes_app.core import workouts as wk
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
-from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn
+from mikes_app.server.routes_plan import SAVED, Ctx, PlanSettingsIn, plan_surface
 from mikes_app.server.routes_workouts import intensity, pace_unit, step_rows, subsample, totals, units_of
-from mikes_app.store import curves as curve_store
 from mikes_app.store import routes as route_store
 from mikes_app.store import workouts as store
 from mikes_app.store.fs import read_json
@@ -258,15 +257,16 @@ def _num(iv: dict) -> dict:
     return {"mid": float(iv["mid"]), "lo": None if lo is None else float(lo), "hi": None if hi is None else float(hi)}
 
 
-def forecast_hr(fc: FitCtx, session, when: dt.date, baseline: BaselineIn) -> tuple[dict, pr.Prediction]:
-    """(the baseline as shown, the prediction) of a planned session under every draw of the fit."""
+def forecast_hr(fc: FitCtx, session, when: dt.date, baseline: BaselineIn, extra=None) -> tuple[dict, pr.Prediction]:
+    """(the baseline as shown, the prediction) of a planned session under every draw of the fit; ``extra`` as
+    ``pr.predict_hr``'s."""
     if baseline.mode == "manual":
         if baseline.bpm is None:
             raise ValueError("Enter the baseline in bpm, or use the trend forecast.")
         base = {"mean": baseline.bpm, "sd": 0.0, "str": f"{baseline.bpm:.0f} bpm",
                 "detail": "entered by hand; the same for every parameter draw"}  # fmt: skip
-        return base, pr.predict_hr(fc.model, fc.fit, session, when, baseline=baseline.bpm)
-    return fc.forecast(when), pr.predict_hr(fc.model, fc.fit, session, when, trend=fc.trend)
+        return base, pr.predict_hr(fc.model, fc.fit, session, when, baseline=baseline.bpm, extra=extra)
+    return fc.forecast(when), pr.predict_hr(fc.model, fc.fit, session, when, trend=fc.trend, extra=extra)
 
 
 def hr_chart(pred: pr.Prediction) -> tuple[np.ndarray, dict]:
@@ -389,30 +389,30 @@ def predict(pid: str, body: PredictIn, request: Request):
     })  # fmt: skip
 
 
-def plan_surface(c: Ctx, root, pid) -> str:
-    """The surface a plan is for, as a joint fit reads it: trail when its grade adjustment is a trail one (stored
-    for trail, a joint fit's trail curve, or the current trail adjustment and not also the current road one) or,
-    planned as searched, when most of the route is trail; else road."""
-    if c.searched is not None:
-        ds = np.diff(c.plan.profile.distance)
-        return "trail" if ds[~c.plan.profile.road].sum() > ds.sum() / 2 else "road"
-    cur = curve_store.get_current(root, pid)
-    trail = c.curve_info["surface"] == "trail" or c.curve.meta.get("fit_curve") == "trail"
-    return "trail" if trail or c.curve_id == cur["trail"] != cur["road"] else "road"
-
-
 @router.post("/api/p/{pid}/routes/{rid}/plan/hr")
 def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     """The Predict tab's forecast with its defaults (current run fit, today, trend baseline) along the plan these
-    settings give, against distance. A fit that cannot predict comes back as ok false with the reason."""
+    settings give, against distance. A fit that cannot predict comes back as ok false with the reason.
+
+    Under a joint fit, a plan on one surface is Predict's on that surface. A searched route is each surface where
+    the search found it, on one baseline: the road runs' trend, with the trail offset (``core.offset``, under each
+    draw a bootstrap replicate) added on trail, as Average TAP has it."""
     root = request.app.state.root
     c = Ctx(root, pid, rid, body)
-    session, _ = pr.plan_from_route(c.plan)
     if _fits().get_current(root, pid, "run") is None:
         return {"ok": False, "message": no_fit("run")}
+    mixed = c.tap is not None and c.tap.surface == "segments"
     try:
-        fc = FitCtx(root, pid, "run", surface=plan_surface(c, root, pid))
-        base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
+        if mixed:
+            fc = FitCtx(root, pid, "run", surface="road")
+            session, _ = pr.plan_from_route(c.plan, trail=c.tap.trail_mask(c.plan.profile))
+            K, on = len(fc.fit.ensemble.draws), session.channels["trail"]
+            offs = c.tap.draws[:, 0] if c.tap.n_draws == K else np.full(K, c.tap.offset)
+            base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn(), extra=np.outer(offs, on))
+        else:
+            session, _ = pr.plan_from_route(c.plan)
+            fc = FitCtx(root, pid, "run", surface=plan_surface(c, root, pid))
+            base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
     except ValueError as e:
         why = str(e).rstrip(".")
         return {"ok": False, "message": f"The current run fit cannot forecast heart rate for this plan. "
@@ -425,7 +425,12 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
         bands_note(pred, info),
         EXCLUDED,
     ]
-    if fc.joint:
+    if mixed:
+        pct = 100 * c.plan.trail_m / c.plan.distance_m
+        notes.insert(2, f"Run on trail on {pct:.0f} % of the route, road elsewhere, as the search found it: each "
+                        f"surface's grade curve, and the road runs' baseline trend with the trail offset "
+                        f"({c.tap.offset:+.1f} bpm, time-matched) added on trail.")  # fmt: skip
+    elif fc.joint:
         on = fc.surface
         notes.insert(2, f"Run on {on}, as the plan's grade adjustment is: the fit's {on} grade curve, and the trend "
                         f"of its {on} runs' baselines.")  # fmt: skip

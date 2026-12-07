@@ -1,8 +1,9 @@
 """Pacing plans for a stored route: the plan with every display string, saved settings, and the plan as a Garmin
 course or a timed GPX.
 
-The browser sends the target as typed plus which of the three linked fields was edited; that field drives the plan
-and the other two are derived from it. Technical sections are text in the display unit, along the direction of
+The browser sends the target as typed plus which of the linked fields was edited; that field drives the plan and
+the others are derived from it. Average TAP (``pacing.Tap``) is one of them when the current run fit has road and
+trail grade curves and a trail offset. Technical sections are text in the display unit, along the direction of
 travel; ``technical_unit`` and ``technical_reversed`` say what the text was written for, so a change of units or
 direction rewrites it (``settings.technical`` in the response) instead of silently moving the sections.
 
@@ -12,6 +13,8 @@ trail curves, so the plan's time is the time the search budgeted.
 """
 
 import csv
+import dataclasses
+import functools
 import io
 import re
 import time
@@ -45,6 +48,7 @@ LEVELS = (68, 95)
 MIN_TAIL_DRAWS = 5  # a band level needs at least this many draws beyond each of its edges
 SAVED = route_store.LAST_PLAN
 INTERVAL_LABEL = "grade-model uncertainty only"
+TAP_INTERVAL_LABEL = "grade-model and trail-offset uncertainty"
 
 VSPEED_CAP = {"ft": 10000.0, "m": 3048.0}  # per hour
 
@@ -55,7 +59,7 @@ PACE_QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 
 class Target(BaseModel):
-    field: Literal["time", "gap", "pace"]
+    field: Literal["time", "gap", "pace", "tap"]
     text: str
 
 
@@ -86,7 +90,7 @@ class PlanRequest(PlanSettingsIn):
 
 
 def parse_target(t: Target, unit: str) -> tuple[str, float]:
-    """("time", s) | ("gap" | "pace", s/m) from the text typed in a target field."""
+    """("time", s) | ("gap" | "pace" | "tap", s/m) from the text typed in a target field."""
     if t.field == "time":
         m = re.fullmatch(r"\s*(\d+):([0-5]?\d):([0-5]?\d)\s*", t.text)
         if not m:
@@ -94,7 +98,7 @@ def parse_target(t: Target, unit: str) -> tuple[str, float]:
         value = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
     else:
         m = re.fullmatch(r"\s*(\d+):([0-5]?\d)\s*", t.text)
-        what = "Average GAP" if t.field == "gap" else "Average pace"
+        what = {"gap": "Average GAP", "pace": "Average pace", "tap": "Average TAP"}[t.field]
         if not m:
             raise ValueError(f"{what} must be m:ss per {unit}, e.g. 10:30, not {t.text!r}")
         value = (int(m[1]) * 60 + int(m[2])) / pacing.UNIT_M[unit]
@@ -141,6 +145,70 @@ def levels_for(n_draws: int) -> list[int]:
     return [lv for lv in LEVELS if lv == 68 or round(n_draws * (1 - lv / 100) / 2, 9) >= MIN_TAIL_DRAWS]
 
 
+# ---------------------------------------------------------------- TAP
+
+
+def _fits():
+    from mikes_app.store import fits
+
+    return fits
+
+
+@functools.lru_cache(maxsize=8)
+def _tap_of(d: str, mtime: float) -> tuple[pacing.Tap | None, str | None]:
+    """(Tap, None) from the stored run fit in d, its surface left to the plan; (None, why) when it cannot give one.
+    The draws are the fit's ensemble's, each with a bootstrap replicate of the offset, paired by index."""
+    from hrmodel.fit import Fit
+
+    from mikes_app.core import offset as O
+    from mikes_app.store.fs import read_json
+
+    fs = _fits()
+    fit = Fit.load(d)
+    model = fs.model_for(fit)
+    if not fs.is_joint(model):
+        return None, "the current run fit has one grade curve; Road + trail with Separate grade curves gives TAP"
+    off = O.of_fit(fit, fs.fit_surfaces(read_json(f"{d}/meta.json")))
+    if off is None:
+        return None, "the current run fit has runs of one surface only, so no trail offset"
+
+    def params(th):
+        k, _, dd, p_d, tau_w = th[:5]
+        return [k, dd * tau_w, p_d, model.scale(th, "trail")]
+
+    ens = fit.ensemble
+    draws = None
+    if ens is not None and len(ens.draws):
+        offs = off.draws[np.arange(len(ens.draws)) % len(off.draws)]
+        draws = np.array([[o, *params(th)] for o, th in zip(offs, ens.draws)], float)
+    return pacing.Tap(off.value, *params(fit.theta), draws=draws), None
+
+
+def tap_source(root, pid) -> tuple[pacing.Tap | None, str | None]:
+    """The current run fit's Tap, or (None, why)."""
+    fs = _fits()
+    fid = fs.get_current(root, pid, "run")
+    if fid is None:
+        return None, "there is no run fit yet"
+    d = fs.fit_dir(root, pid, fid)
+    try:
+        return _tap_of(str(d), (d / "result.json").stat().st_mtime)
+    except ValueError as e:  # a model since changed
+        return None, f"the current run fit cannot be read ({e})"
+
+
+def plan_surface(c, root, pid) -> str:
+    """The surface a plan is for, as a joint fit reads it: trail when its grade adjustment is a trail one (stored
+    for trail, a joint fit's trail curve, or the current trail adjustment and not also the current road one) or,
+    planned as searched, when most of the route is trail; else road."""
+    if c.searched is not None:
+        ds = np.diff(c.plan.profile.distance)
+        return "trail" if ds[~c.plan.profile.road].sum() > ds.sum() / 2 else "road"
+    cur = curve_store.get_current(root, pid)
+    trail = c.curve_info["surface"] == "trail" or c.curve.meta.get("fit_curve") == "trail"
+    return "trail" if trail or c.curve_id == cur["trail"] != cur["road"] else "road"
+
+
 # ---------------------------------------------------------------- the plan
 
 
@@ -178,12 +246,26 @@ class Ctx:
             self.curve = curve_store.load_curve(root, pid, self.curve_id)
             self.curve_info = curve_store.describe(self.curve_id, self.curve)
             n, what = self.curve_info["n_draws"], self.curve_info["name"]
+        target = parse_target(s.target, self.unit) if s.target else None
+        # TAP: trail where the search found it, else where the grade adjustment says
+        tap, self.tap_why = tap_source(root, pid)
+        if tap is not None:
+            tap = dataclasses.replace(tap, surface="segments" if self.searched else plan_surface(self, root, pid))
+        self.tap = tap
+        self.interval_label = INTERVAL_LABEL
+        if target and target[0] == "tap":
+            if self.tap is None:
+                raise ValueError(f"Average TAP is not available: {self.tap_why}.")
+            if self.tap.n_draws:
+                n = min(n, self.tap.n_draws) if n else self.tap.n_draws
+                what, self.interval_label = "the plan", TAP_INTERVAL_LABEL
         self.n_draws = n
         self.levels = levels_for(n)
         if n and s.level not in self.levels:
             raise ValueError(
                 f"{s.level} % intervals need at least {round(MIN_TAIL_DRAWS / ((1 - s.level / 100) / 2))} "
-                f"grade-adjustment draws ({MIN_TAIL_DRAWS} in each tail); {what} has {n}. Choose 68 %."
+                f"{'grade-adjustment ' * (self.interval_label == INTERVAL_LABEL)}draws ({MIN_TAIL_DRAWS} in each "
+                f"tail); {what} has {n}. Choose 68 %."
             )
 
         # Technical sections: as written (unit, direction) -> metres along the recorded route.
@@ -193,7 +275,6 @@ class Ctx:
         written = pacing.parse_technical(s.technical, t_unit)
         recorded = tuple((D - b, D - a, f) if t_rev else (a, b, f) for a, b, f in written)
 
-        target = parse_target(s.target, self.unit) if s.target else None
         self.settings = pacing.PlanSettings(
             target=target,
             fatigue_per_h=s.fatigue_pct / 100.0,
@@ -207,7 +288,7 @@ class Ctx:
             level=s.level / 100.0,
         )
         curve = (self.curves["road"], self.curves["trail"]) if self.searched else self.curve
-        self.plan = pacing.plan(track, curve, self.settings, waypoints, searched=self.searched)
+        self.plan = pacing.plan(track, curve, self.settings, waypoints, searched=self.searched, tap=self.tap)
         self.points = track
         self.waypoints = waypoints
 
@@ -245,15 +326,19 @@ def _range_str(lo, hi, fmt_one) -> str | None:
 def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     p, u = c.plan, c.units
     driver = s.target.field if s.target else "time"
-    ci = {"time": p.time_ci, "gap": p.avg_gap_ci, "pace": p.avg_pace_ci}
+    ci = {"time": p.time_ci, "gap": p.avg_gap_ci, "pace": p.avg_pace_ci, "tap": None}
+    tap = p.avg_tap_s_per_m
     out = {
         "driver": driver,
         "is_default": s.target is None,
         "time": {"text": hms(p.time_s), "value": p.time_s},
         "gap": {"text": mmss(p.avg_gap_s_per_m, u), "value": p.avg_gap_s_per_m},
         "pace": {"text": mmss(p.avg_pace_s_per_m, u), "value": p.avg_pace_s_per_m},
-    }
-    for k in ("time", "gap", "pace"):
+        "tap": {"text": mmss(tap, u) if tap else "", "value": tap, "available": c.tap is not None,
+                "why": None if c.tap else f"Average TAP needs a current run fit with road and trail grade curves: "
+                f"{c.tap_why}."},
+    }  # fmt: skip
+    for k in ("time", "gap", "pace", "tap"):
         rng = None
         if k != driver and ci[k] is not None:
             rng = dur_range(*ci[k]) if k == "time" else pace_range(*ci[k], u)
@@ -267,6 +352,8 @@ METRIC_TIPS = {
     "initial_gap": "Where the fatigue trend starts. The trend covers the flat-equivalent distance in the planned time, "
     "so without fatigue it is the average GAP",
     "final_gap": "Where the fatigue trend ends: the initial GAP grown by the fatigue rate for the planned time",
+    "tap": "Terrain-adjusted pace: flat-road-equivalent, with trail counted at the GAP whose steady heart rate, the "
+    "trail offset included, is that of flat road at this pace",
 }
 
 
@@ -274,8 +361,8 @@ def metrics(c: Ctx, actual: bool = False) -> list[dict]:
     p, u = c.plan, c.units
     rows = []
 
-    def add(key, label, value, text):
-        rows.append({"key": key, "label": label, "value": value, "str": text, "tip": METRIC_TIPS.get(key)})
+    def add(key, label, value, text, tip=None):
+        rows.append({"key": key, "label": label, "value": value, "str": text, "tip": tip or METRIC_TIPS.get(key)})
 
     def dist_ci(ci):
         return _range_str(*ci, lambda m: f"{m / c.unit_m:.2f}") if ci else None
@@ -295,11 +382,33 @@ def metrics(c: Ctx, actual: bool = False) -> list[dict]:
     add("gap", "Average GAP", p.avg_gap_s_per_m, with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))
     add("initial_gap", "Initial GAP", p.initial_gap_s_per_m, fmt.pace(p.initial_gap_s_per_m, u))
     add("final_gap", "Final GAP", p.final_gap_s_per_m, fmt.pace(p.final_gap_s_per_m, u))
+    if p.avg_tap_s_per_m is not None:
+        add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
+        add("delta", "Trail δ", p.tap_delta, tap_delta_str(c), tap_delta_tip(c))
     if actual and p.overlay is not None:
         recorded = float(p.overlay.time_s[-1] - p.overlay.time_s[0])
         add("actual_time", "Recorded time", recorded, fmt.duration(recorded))
         add("actual_gap", "Recorded GAP", recorded / p.flat_m, fmt.pace(recorded / p.flat_m, u))
     return rows
+
+
+def tap_delta_str(c: Ctx) -> str:
+    p = c.plan
+    ci = p.tap_delta_ci
+    return f"{p.tap_delta:.2f} m/s" + (f" ({ci[0]:.2f}–{ci[1]:.2f})" if ci else "")
+
+
+def tap_delta_tip(c: Ctx) -> str:
+    p, t = c.plan, c.tap
+    u = 1.0 / p.avg_tap_s_per_m
+    where = {"segments": "on the trail the search found", "trail": "on all of it: its grade adjustment is a trail "
+             "one", "road": "nowhere: its grade adjustment is a road one"}[t.surface]  # fmt: skip
+    trail_gap = fmt.pace(1.0 / (u - p.tap_delta), c.units) if u > p.tap_delta else fmt.MISSING
+    lvl = f" Interval: {round(100 * c.settings.level)} % over the fit's draws and the offset's bootstrap." if (
+        p.tap_delta_ci) else ""  # fmt: skip
+    return (f"How much slower trail runs than the TAP, in flat-equivalent speed, for the same steady heart rate: the "
+            f"current run fit's trail offset, {t.offset:+.1f} bpm, over its heart rate per unit of effort at this "
+            f"pace. Trail GAP at the average TAP: {trail_gap}. This plan counts trail {where}.{lvl}")  # fmt: skip
 
 
 def split_rows(c: Ctx, actual: bool) -> list[dict]:
@@ -312,14 +421,16 @@ def split_rows(c: Ctx, actual: bool) -> list[dict]:
         whole_unit = f"{round(x)}" if abs(x - round(x)) < 1e-6 else f"{x:.2f}"
         mark = whole_unit if sp.kind == "distance" else "Finish" if sp.kind == "finish" else sp.name
         r = {"kind": sp.kind, "mark": mark, "x": x, "gain": None, "split": None, "split_lo": None, "split_hi": None,
-             "pace": None, "gap": None, "cum": sp.elapsed_s, "cum_lo": sp.elapsed_lo, "cum_hi": sp.elapsed_hi,
+             "pace": None, "gap": None, "tap": None, "cum": sp.elapsed_s, "cum_lo": sp.elapsed_lo,
+             "cum_hi": sp.elapsed_hi,
              "actual": None, "diff": None, "actual_gap": None, "actual_cum": None}  # fmt: skip
         if ov is not None:
             r["actual_cum"] = float(np.interp(sp.distance_m, ov.distance_m, ov.time_s))
         if sp.kind != "passing":
             flat = sp.flat_m if sp.flat_m else None  # a zero-length split has no pace
             r.update(gain=sp.gain_m * c.ele_k, split=sp.duration_s, split_lo=sp.duration_lo, split_hi=sp.duration_hi,
-                     pace=sp.pace_s_per_m, gap=sp.duration_s / flat if flat else None)  # fmt: skip
+                     pace=sp.pace_s_per_m, gap=sp.duration_s / flat if flat else None,
+                     tap=sp.duration_s / sp.tap_flat_m if sp.tap_flat_m else None)  # fmt: skip
             if ov is not None:
                 r["actual"] = r["actual_cum"] - prev
                 r["diff"] = r["actual"] - sp.duration_s
@@ -327,6 +438,11 @@ def split_rows(c: Ctx, actual: bool) -> list[dict]:
                 prev = r["actual_cum"]
         rows.append(r)
     return rows
+
+
+def tap_column(c: Ctx) -> bool:
+    """Splits show TAP where it differs from GAP: a plan with trail."""
+    return c.plan.trail_m > 0
 
 
 def _split_heading(c: Ctx) -> str:
@@ -338,6 +454,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
     u = c.units
     data = split_rows(c, actual)
     compared = any(r["actual_cum"] is not None for r in data)
+    with_tap = tap_column(c) and not compared  # beside the recorded columns it would crowd the table
 
     def timed(mid, lo, hi):
         return with_range(fmt.duration(mid), dur_range(lo, hi) if lo is not None else None)
@@ -354,8 +471,9 @@ def splits(c: Ctx, actual: bool = False) -> dict:
             "split": timed(r["split"], r["split_lo"], r["split_hi"]) if whole else fmt.MISSING,
             "pace": mmss(r["pace"], u) if r["pace"] is not None else fmt.MISSING,
             "gap": mmss(r["gap"], u) if r["gap"] is not None else fmt.MISSING,
+            "tap": mmss(r["tap"], u) if r["tap"] is not None else fmt.MISSING,
             "cumulative": timed(r["cum"], r["cum_lo"], r["cum_hi"]),
-            "num": {k: r[k] for k in ("gain", "split", "pace", "gap")} | {"label": x, "cumulative": r["cum"]},
+            "num": {k: r[k] for k in ("gain", "split", "pace", "gap", "tap")} | {"label": x, "cumulative": r["cum"]},
         }
         if compared:
             d = r["diff"]
@@ -373,6 +491,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
         {"key": "split", "title": "Split", "align": "right"},
         {"key": "pace", "title": f"Pace (/{c.unit})", "align": "right"},
         {"key": "gap", "title": f"GAP (/{c.unit})", "align": "right"},
+        *([{"key": "tap", "title": f"TAP (/{c.unit})", "align": "right"}] if with_tap else []),
         {"key": "cumulative", "title": "Cumulative", "align": "right"},
     ]
     if compared:
@@ -401,7 +520,9 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
         return [f"{name} low ({level} %)", f"{name} high ({level} %)"] if banded else []
 
     head = [_split_heading(c), f"Distance ({c.unit})", f"Gain ({c.ele_unit})", "Split", *bounds("Split")]
-    head += [f"Pace (/{c.unit})", f"GAP (/{c.unit})", "Cumulative", *bounds("Cumulative")]
+    with_tap = tap_column(c)
+    head += [f"Pace (/{c.unit})", f"GAP (/{c.unit})", *([f"TAP (/{c.unit})"] if with_tap else []), "Cumulative",
+             *bounds("Cumulative")]  # fmt: skip
     head += ["Actual split", "Actual - plan", f"Actual GAP (/{c.unit})", "Actual cumulative"] if compared else []
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
@@ -409,7 +530,7 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
     for r in data:
         row = [r["mark"], f"{r['x']:.2f}", "" if r["gain"] is None else round(r["gain"]), t(r["split"])]
         row += [t(r["split_lo"]), t(r["split_hi"])] if banded else []
-        row += [per_unit(r["pace"]), per_unit(r["gap"]), t(r["cum"])]
+        row += [per_unit(r["pace"]), per_unit(r["gap"]), *([per_unit(r["tap"])] if with_tap else []), t(r["cum"])]
         row += [t(r["cum_lo"]), t(r["cum_hi"])] if banded else []
         row += [t(r["actual"]), t(r["diff"]), per_unit(r["actual_gap"]), t(r["actual_cum"])] if compared else []
         w.writerow(row)
@@ -493,7 +614,7 @@ def strips(c: Ctx, s: PlanSettingsIn) -> list[dict]:
         out = {"key": key, "label": label, "x": xs, "series": series, "band": None, "y": y or {},
                "x_format": fmt.hint("num", c.unit, 2), "y_format": fmt_y}  # fmt: skip
         if band is not None:
-            out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {INTERVAL_LABEL}"}
+            out["band"] = {"lo": ys[-2], "hi": ys[-1], "level": s.level, "label": f"{s.level} %, {c.interval_label}"}
         return out
 
     out = []
@@ -617,6 +738,15 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
 
 
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
+    out = _notes(c, s)
+    if c.interval_label == TAP_INTERVAL_LABEL:
+        out["uncertainty"] = (f"Intervals: {s.level} % over {c.n_draws} draws, each pairing a grade-adjustment draw "
+                              "(its estimate, when it has none) with a draw of the current run fit and a bootstrap "
+                              f"replicate of its trail offset, {TAP_INTERVAL_LABEL}.")  # fmt: skip
+    return out
+
+
+def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
     p = c.plan
     pct = p.outside_support * 100.0
     share = "<0.1" if pct < 0.05 else f"{pct:.1f}"
@@ -705,7 +835,7 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "curve": curve_out(c.curve_info),
         "levels": c.levels,
         "level": body.level,
-        "interval_label": INTERVAL_LABEL if p.n_draws else None,
+        "interval_label": c.interval_label if p.n_draws else None,
         "smoothing_m": c.smoothing_m,
         "smoothing_str": f"{c.smoothing_m:g} m",
         "as_searched": as_searched_out(c),

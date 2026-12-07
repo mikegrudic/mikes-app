@@ -54,19 +54,25 @@ def step_bounds(t, ends_s):
     return np.r_[0, np.searchsorted(j, np.arange(1, len(ends_s)), "left"), len(t)]
 
 
-def plan_from_route(plan, hr0=np.nan):
+def plan_from_route(plan, hr0=np.nan, trail=None):
     """(planned Session, step bounds) along a pacing plan (pacing.Plan) at 1 Hz: speed is the distance covered in
     each second of the plan's elapsed times, grade the plan's grade at the middle of that second. Steps are the
-    plan's splits (waypoint passings excluded)."""
+    plan's splits (waypoint passings excluded). ``trail`` (per segment of the plan's profile) adds the channel
+    "trail" the joint model reads, by the segment at the middle of each second."""
     el, dist = plan.elapsed_s, plan.profile.distance
     T = float(el[-1])
     t = np.unique(np.r_[np.arange(0.0, T), T])
     d = np.interp(t, el, dist)
     v = np.diff(d) / np.diff(t)
-    g = np.interp(np.interp(0.5 * (t[:-1] + t[1:]), el, dist), dist, plan.profile.grade)
+    mid = np.interp(0.5 * (t[:-1] + t[1:]), el, dist)
+    g = np.interp(mid, dist, plan.profile.grade)
     hr = np.full(len(t), np.nan)
     hr[0] = hr0
-    s = make_session(t, hr, {"v": np.r_[v[0], v], "g": np.r_[g[0], g]}, id="planned", sport="run")
+    ch = {"v": np.r_[v[0], v], "g": np.r_[g[0], g]}
+    if trail is not None:
+        on = np.asarray(trail, float)[np.clip(np.searchsorted(dist, mid, "right") - 1, 0, len(dist) - 2)]
+        ch["trail"] = np.r_[on[0], on]
+    s = make_session(t, hr, ch, id="planned", sport="run")
     ends = np.array([np.interp(sp.distance_m, dist, el) for sp in plan.splits if sp.kind != "passing"])
     return s, step_bounds(t, ends)
 
@@ -98,14 +104,15 @@ def supported_levels(n_draws):
     return [lv for lv in LEVELS if not n_draws * ((1 - lv / 100) / 2) < MIN_TAIL]
 
 
-def predict_hr(model, fit, session, when, *, baseline=None, trend=None, seed=0):
+def predict_hr(model, fit, session, when, *, baseline=None, trend=None, seed=0, extra=None):
     """Modeled HR of a planned session under every draw of fit.ensemble.
 
     Baseline: the trend forecast for `when`, shifted for each draw by that draw's typical-baseline offset
     (ens.h_typ[k] - ens.h_typ_hat), which carries the anticorrelation between baseline and gain without
     refitting baselines per draw, plus a normal draw with the forecast's variance. A manual baseline (bpm)
     replaces the forecast, variance and shift included. trend: the baselines' Trend (default baseline_trend(fit));
-    its baselines must be under the fit's parameters. A NaN session.hr[0] starts each draw at its baseline."""
+    its baselines must be under the fit's parameters. A NaN session.hr[0] starts each draw at its baseline.
+    ``extra`` is added to the baseline: per sample (T,), or per draw and sample (K, T)."""
     ens = fit.ensemble
     if ens is None or not len(ens.draws):
         raise ValueError("the fit has no parameter draws (bootstrap or jackknife), so it gives no intervals")
@@ -131,12 +138,13 @@ def predict_hr(model, fit, session, when, *, baseline=None, trend=None, seed=0):
     n = len(session.t)
     draws = np.empty((K, n))
     for k in range(K):
+        hk = np.full(n, h[k]) if extra is None else h[k] + (extra[k] if np.ndim(extra) == 2 else extra)
         s = session
         if np.isnan(session.hr[0]):
             hr = session.hr.copy()
-            hr[0] = h[k]
+            hr[0] = hk[0]
             s = dataclasses.replace(session, hr=hr)
-        draws[k] = model.predict(ens.draws[k], np.full(n, h[k]), s)
+        draws[k] = model.predict(ens.draws[k], hk, s)
     return Prediction(session.t, draws, h, float(mean), sd, horizon, supported_levels(K))
 
 

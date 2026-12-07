@@ -29,7 +29,10 @@ const TARGETS = [
   { field: 'time', label: 'Total time', unit: 'h:mm:ss' },
   { field: 'gap', label: 'Average GAP', unit: '/mi' },
   { field: 'pace', label: 'Average pace', unit: '/mi' },
+  { field: 'tap', label: 'Average TAP', unit: '/mi' },
 ];
+const TAP_TIP = 'Terrain-adjusted pace, flat-road-equivalent: trail is planned slower by δ, so that its steady heart rate, '
+  + 'the trail offset included, is that of flat road at this pace. The other targets plan even GAP.';
 
 let uid = 0;
 const id = (s) => `plan-${s}-${++uid}`;
@@ -78,7 +81,7 @@ export function mount(el, ctx) {
   // ---- controls ----
   const error = h('div', { class: 'error-text plan-error' });
 
-  const targetIn = {}, targetCi = {}, targetUnit = {};
+  const targetIn = {}, targetCi = {}, targetUnit = {}, targetRow = {};
   const targetRows = TARGETS.map((t) => {
     const input = h('input', { type: 'text', size: 8, class: 'plan-target', name: t.field, autocomplete: 'off', spellcheck: false });
     input.addEventListener('change', () => {
@@ -88,7 +91,7 @@ export function mount(el, ctx) {
     targetIn[t.field] = input;
     targetCi[t.field] = h('span', { class: 'plan-ci' });
     targetUnit[t.field] = h('span', { class: 'plan-unit' }, t.unit);
-    return h('div', {}, labelled(t.label, input, targetUnit[t.field]), h('div', { class: 'plan-ci-row' }, targetCi[t.field]));
+    return (targetRow[t.field] = h('div', {}, labelled(t.label, input, targetUnit[t.field]), h('div', { class: 'plan-ci-row' }, targetCi[t.field])));
   });
   const defaultBtn = h('button', { type: 'button', title: 'Twice world-record pace over the flat-equivalent distance, or the GPX time' }, 'Default');
   defaultBtn.addEventListener('click', () => {
@@ -466,6 +469,10 @@ export function mount(el, ctx) {
       targetCi[t.field].textContent = tt?.interval ? `(${tt.interval})` : '';
       targetIn[t.field].classList.toggle('driver', last?.targets?.driver === t.field);
     }
+    // Average TAP needs a run fit with road and trail curves; without one it says why.
+    const tap = last?.targets?.tap;
+    targetIn.tap.disabled = !!tap && !tap.available;
+    targetRow.tap.title = tap && !tap.available ? tap.why : TAP_TIP;
     fatigue.value = String(s.fatigue_pct);
     splitPct.value = String(s.split_pct);
     bias.input.value = String(s.bias);
@@ -493,8 +500,7 @@ export function mount(el, ctx) {
     if (el.firstChild !== form) clear(el, form);
     fillForm();
     const u = res.dist_unit;
-    targetUnit.gap.textContent = `/${u}`;
-    targetUnit.pace.textContent = `/${u}`;
+    for (const k of ['gap', 'pace', 'tap']) targetUnit[k].textContent = `/${u}`;
     const as = res.as_searched;
     searchedBox.hidden = !as && !res.searchable;
     searchedNote.textContent = as ? as.note
@@ -729,10 +735,7 @@ export function mount(el, ctx) {
   });
   const fitsChanged = () => {
     hr.key = null; // a new fit can change the forecast, a renamed one its note
-    if (hr.el && last) {
-      requestHr(hrKey(last), last.settings);
-      drawHr();
-    }
+    if (rid && last) run(); // and Average TAP, which comes from the current run fit
   };
   ctx.bus.on('fits-changed', fitsChanged);
   ctx.bus.on('job-finished', (job) => /fit/.test(job.kind) && fitsChanged());
