@@ -5,7 +5,7 @@ import { h, clear, load, save, saveBlob, dialog, messageBox, confirmBox, promptB
 import { chart, VGA } from './chart.js';
 
 const DEFAULTS = {
-  target: null, fatigue_pct: 0, split_pct: 0, units: null, curve: null, bias: 0, technical: '',
+  target: null, fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
   technical_unit: null, technical_reversed: null, as_searched: false, reverse: false, split_mode: 'distance',
   level: 68, step_averages: false, overlay: false, colour: 'none',
 };
@@ -73,6 +73,8 @@ export function mount(el, ctx) {
   let last = null;
   let seq = 0;
   let curves = [];
+  let currentCurves = {};
+  let fits = []; // run fits, newest first
   let shownStrips = load('plan-strips', { pace: true, elapsed: true });
   const charts = [];
   // Heart-rate strip: the forecast for plan `key`, null until it arrives; seq drops superseded answers.
@@ -147,11 +149,23 @@ export function mount(el, ctx) {
     ctx.bus.emit('settings-changed', ctx.settings); // redraws this plan and the route list
   });
 
+  // The plan's model, a run fit (by default the current one, ★): it gives TAP, the heart-rate strip and, unless
+  // the grade adjustment is chosen, the GAP.
+  const modelSel = h('select', { name: 'fit', class: 'plan-model' });
+  modelSel.addEventListener('change', () => {
+    settings.fit = modelSel.value || null;
+    settings.level = 68;
+    run();
+  });
+  const modelNote = h('p', { class: 'plan-note plan-model-note' });
+
+  // The first option is the default: the model's own curves, or as searched the search's.
   const curveSel = h('select', { name: 'curve', class: 'plan-curve' });
+  const modelOpt = h('option', { value: '' }, "The model's");
   const searchedOpt = h('option', { value: '' }, 'Road and trail grade adjustments of the search');
   curveSel.addEventListener('change', () => {
-    if (!curveSel.value) return;
-    settings.curve = curveSel.value;
+    if (curveSel.selectedOptions[0] === searchedOpt) return;
+    settings.curve = curveSel.value || null;
     settings.as_searched = false;
     settings.level = 68;
     run();
@@ -162,7 +176,7 @@ export function mount(el, ctx) {
   const searchedBtn = h('button', { type: 'button', class: 'plan-searched-btn' });
   searchedBtn.addEventListener('click', () => {
     settings.as_searched = !last?.as_searched;
-    if (!settings.as_searched) settings.curve = null; // the profile's current road curve
+    if (!settings.as_searched) settings.curve = null; // the default
     settings.level = 68;
     run();
   });
@@ -254,9 +268,10 @@ export function mount(el, ctx) {
       labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
       labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
       biasRow),
-    h('fieldset', {}, h('legend', {}, 'Grade adjustment'),
+    h('fieldset', {}, h('legend', {}, 'Model and grade adjustment'),
+      labelled('Model', modelSel),
       h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
-      levelRow, supportNote, uncNote),
+      levelRow, modelNote, supportNote, uncNote),
     h('fieldset', {}, h('legend', {}, 'Course'),
       labelled('Smoothing', smooth.input, smooth.val),
       reverse.el,
@@ -335,16 +350,26 @@ export function mount(el, ctx) {
   async function loadCurves() {
     const r = await ctx.api.get(ctx.p('/curves'), { quiet: true });
     curves = r.curves;
+    currentCurves = r.current;
     clear(curveSel, curves.map((c) => {
       const cur = currentIn(r.current, c);
       return h('option', { value: c.id, title: `${c.support_str}${c.n_draws ? `, ${c.n_draws} draws` : ''}` },
         (c.kind === 'builtin' ? c.name : `${c.name}${c.n_draws ? ` (${c.n_draws} draws)` : ''}`) + (cur ? ` · current ${cur}` : ''));
     }));
-    if (last?.as_searched) curveSel.prepend(searchedOpt);
-    if (last?.as_searched) curveSel.value = '';
-    else if (curves.some((c) => c.id === settings.curve)) curveSel.value = settings.curve;
+    showCurve();
   }
   const curvesReady = loadCurves().catch((e) => showError('Could not list grade adjustments: ' + e.message));
+
+  async function loadFits() {
+    fits = (await ctx.api.get(ctx.p('/predict/fits?sport=run'), { quiet: true })).fits;
+    const cur = fits.find((f) => f.current);
+    clear(modelSel, fits.length
+      ? [h('option', { value: '' }, cur ? `Current: ${cur.name} ★` : 'Current: none'), ...fits.map((f) => h('option', { value: f.id }, f.name))]
+      : h('option', { value: '' }, 'No run fit'));
+    modelSel.disabled = !fits.length;
+    showModel();
+  }
+  const fitsReady = loadFits().catch((e) => showError('Could not list run fits: ' + e.message));
 
   // The curve library: every curve, importing and deleting, and the current road and trail curves.
   async function curvesDialog() {
@@ -408,12 +433,13 @@ export function mount(el, ctx) {
 
   ctx.bus.on('curves-changed', async () => {
     await loadCurves().catch((e) => showError('Could not list grade adjustments: ' + e.message));
-    // a deleted curve: plan with the current road curve instead
-    if (rid && last && settings.curve && !curves.some((c) => c.id === settings.curve)) {
+    if (!rid || !last) return;
+    // a deleted curve: plan with the default instead
+    if (settings.curve && !curves.some((c) => c.id === settings.curve)) {
       settings.curve = null;
       settings.level = 68;
       run();
-    }
+    } else if (!settings.curve && !last.model && !settings.as_searched) run(); // the default is the current road one
   });
 
   // Resolves to the imported curve, or null. use: plan with it straight away.
@@ -461,6 +487,22 @@ export function mount(el, ctx) {
   }
 
   // ---- drawing ----
+  function showModel() {
+    modelSel.value = settings.fit && fits.some((f) => f.id === settings.fit) ? settings.fit : '';
+  }
+
+  function showCurve() {
+    const first = last?.as_searched ? searchedOpt : modelOpt;
+    (first === modelOpt ? searchedOpt : modelOpt).remove();
+    if (curveSel.firstChild !== first) curveSel.prepend(first);
+    // without a run fit the default is the current road grade adjustment
+    const road = curves.find((c) => c.id === currentCurves.road)?.name;
+    modelOpt.textContent = last && !last.model ? `Current road (${road})`
+      : last?.model?.joint ? "The model's: road and trail curves by stretch" : "The model's";
+    const own = !last?.as_searched && settings.curve && curves.some((c) => c.id === settings.curve);
+    curveSel.value = own ? settings.curve : '';
+  }
+
   function fillForm() {
     const s = settings;
     for (const t of TARGETS) {
@@ -479,14 +521,8 @@ export function mount(el, ctx) {
     bias.show();
     smooth.input.value = String(last?.smoothing_m ?? ctx.settings?.route_smooth_m ?? 30);
     smooth.show();
-    if (last?.as_searched) {
-      if (!curveSel.contains(searchedOpt)) curveSel.prepend(searchedOpt);
-      curveSel.value = '';
-    } else {
-      searchedOpt.remove();
-      if (s.curve && [...curveSel.options].some((o) => o.value === s.curve)) curveSel.value = s.curve;
-      else if (last?.curve?.id) curveSel.value = last.curve.id;
-    }
+    showModel();
+    showCurve();
     reverse.input.checked = !!s.reverse;
     technical.value = s.technical || '';
     splitMode.value = s.split_mode;
@@ -504,9 +540,9 @@ export function mount(el, ctx) {
     const as = res.as_searched;
     searchedBox.hidden = !as && !res.searchable;
     searchedNote.textContent = as ? as.note
-      : `Planned ordinarily: this route's elevation smoothed over ${res.smoothing_str} (the route setting) and one grade adjustment.`;
+      : `Planned ordinarily: this route's elevation smoothed over ${res.smoothing_str} (the route setting) and the grade adjustment below.`;
     searchedBtn.textContent = as ? 'Plan ordinarily' : 'Plan as searched';
-    searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and one grade adjustment instead` : "Use the search's own elevation and its road and trail grade adjustments";
+    searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and the grade adjustment below instead` : "Use the search's own elevation and its road and trail grade adjustments";
     el.classList.toggle('as-searched', !!as);
     const t = res.targets;
     driverNote.textContent = t.is_default ? 'default target' : `set from ${TARGETS.find((x) => x.field === t.driver).label.toLowerCase()}`;
@@ -517,6 +553,7 @@ export function mount(el, ctx) {
       levelIn[lv].checked = res.levels.length > 0 && res.level === lv;
     }
     levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 grade-adjustment draws' : 'This grade adjustment has no draws';
+    modelNote.textContent = res.notes.model || '';
     supportNote.textContent = res.notes.support;
     uncNote.textContent = res.notes.uncertainty;
     overlay.el.hidden = !res.has_times;
@@ -720,7 +757,7 @@ export function mount(el, ctx) {
     } catch {
       /* no saved settings: start from the defaults */
     }
-    await curvesReady;
+    await Promise.all([curvesReady, fitsReady]);
     if (want !== rid) return;
     settings = { ...DEFAULTS, ...(saved || {}) };
     // Saved settings can go stale (a deleted curve): fall back to the defaults rather than show nothing.
@@ -734,11 +771,18 @@ export function mount(el, ctx) {
     if (rid && last) run();
   });
   ctx.bus.on('route-surfaces-changed', (r) => {
-    if (r === rid && last) run(); // its map labels arrived: TAP and the HR strip read them
+    if (r === rid && last) run(); // its map labels arrived: the model's curves, TAP and the HR strip read them
   });
-  const fitsChanged = () => {
-    hr.key = null; // a new fit can change the forecast, a renamed one its note
-    if (rid && last) run(); // and Average TAP, which comes from the current run fit
+  // A new, renamed, deleted or newly current fit can change the plan: its model, TAP, GAP and forecast.
+  const fitsChanged = async () => {
+    hr.key = null;
+    await loadFits().catch((e) => showError('Could not list run fits: ' + e.message));
+    if (!rid || !last) return;
+    if (settings.fit && !fits.some((f) => f.id === settings.fit)) { // a deleted fit: the current one instead
+      settings.fit = null;
+      settings.level = 68;
+    }
+    run();
   };
   ctx.bus.on('fits-changed', fitsChanged);
   ctx.bus.on('job-finished', (job) => /fit/.test(job.kind) && fitsChanged());

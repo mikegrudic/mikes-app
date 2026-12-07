@@ -221,6 +221,7 @@ def list_fits(pid: str, request: Request, sport: Literal["run", "ride"] = "run")
         "fits": [
             {
                 "id": m["id"],
+                "name": m.get("name") or fit_label(m),
                 "label": fit_label(m),
                 "current": m["id"] == cur,
                 "joint": fs.is_joint((m.get("model") or {}).get("name")),
@@ -391,8 +392,9 @@ def predict(pid: str, body: PredictIn, request: Request):
 
 @router.post("/api/p/{pid}/routes/{rid}/plan/hr")
 def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
-    """The Predict tab's forecast with its defaults (current run fit, today, trend baseline) along the plan these
-    settings give, against distance. A fit that cannot predict comes back as ok false with the reason.
+    """The Predict tab's forecast with its defaults (today, trend baseline) under the plan's model (``fit``, by
+    default the current run fit) along the plan these settings give, against distance. A fit that cannot predict
+    comes back as ok false with the reason.
 
     Under a joint fit, a plan on one surface is Predict's on that surface. A route with road flags (a search's, or
     map labels) is each surface where they put it, on one baseline: the road runs' trend, with the trail offset
@@ -400,12 +402,12 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     (``core.offset``, under each draw a bootstrap replicate)."""
     root = request.app.state.root
     c = Ctx(root, pid, rid, body)
-    if _fits().get_current(root, pid, "run") is None:
+    if c.fit_id is None:
         return {"ok": False, "message": no_fit("run")}
     mixed = c.tap is not None and c.tap.surface == "segments"
     try:
         if mixed:
-            fc = FitCtx(root, pid, "run", surface="road")
+            fc = FitCtx(root, pid, "run", c.fit_id, surface="road")
             session, _ = pr.plan_from_route(c.plan, trail=c.tap.trail_mask(c.plan.profile))
             K, on = len(fc.fit.ensemble.draws), session.channels["trail"]
             offs = c.tap.draws[:, 0] if c.tap.n_draws == K else np.full(K, c.tap.offset)
@@ -413,23 +415,23 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
             base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn(), extra=extra)
         else:
             session, _ = pr.plan_from_route(c.plan)
-            fc = FitCtx(root, pid, "run", surface=plan_surface(c, root, pid))
+            fc = FitCtx(root, pid, "run", c.fit_id, surface=plan_surface(c, root, pid))
             base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
     except ValueError as e:
         why = str(e).rstrip(".")
-        return {"ok": False, "message": f"The current run fit cannot forecast heart rate for this plan. "
+        return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan. "
                                         f"{why[:1].upper() + why[1:]}. Fit the model again on the Model tab."}  # fmt: skip
     idx, band = hr_chart(pred)
     info = fc.info()
     notes = [
         f"Baseline {base['str']}, the Predict tab's default: the {base['detail']}.",
-        f"Fit: {info['label']}, the current run fit.",
+        f"Fit: {info['label']}, {'chosen for this plan' if c.fit_pinned else 'the current run fit'}.",
         bands_note(pred, info),
         EXCLUDED,
     ]
     if mixed:
         pct = 100 * c.plan.trail_m / c.plan.distance_m
-        found = "the search found it" if c.searched is not None else "OpenStreetMap shows it"
+        found = "the search found it" if c.road_from == "search" else "OpenStreetMap shows it"
         off = "the fit's trail offset Δ" if c.tap.fitted else "the trail offset"
         how = "" if c.tap.fitted else ", time-matched"
         notes.insert(2, f"Run on trail on {pct:.0f} % of the route, road elsewhere, as {found}: each surface's grade "

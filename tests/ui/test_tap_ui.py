@@ -52,7 +52,7 @@ def test_average_tap_target(app, import_route, tmp_path):
     tap = app.locator("input.plan-target[name=tap]")
     expect(tap).to_be_disabled()
     row = app.locator(".plan-row", has=tap).locator("..")
-    expect(row).to_have_attribute("title", "Average TAP needs a current run fit with road and trail grade curves: "
+    expect(row).to_have_attribute("title", "Average TAP needs a run fit with road and trail grade curves: "
                                            "there is no run fit yet.")  # fmt: skip
     expect(metric(app, "tap")).to_have_count(0)
 

@@ -104,7 +104,8 @@ def test_stale_saved_settings_fall_back(page, app_url):
     page.goto(app_url)
     expect(page.locator(".plan-error")).to_contain_text("showing the defaults")
     expect(page.locator(".plan-metric[data-key=time] .plan-metric-value")).not_to_have_text("7:00:00")
-    expect(page.locator(".plan-curve")).to_have_value("strava")
+    expect(page.locator(".plan-curve")).to_have_value("")  # the default: without a run fit, the current road one
+    expect(page.locator(".plan-curve option:checked")).to_have_text("Current road (Strava)")
 
 
 def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
