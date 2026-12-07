@@ -3,6 +3,7 @@ through the job runner on the frozen private sessions."""
 
 import importlib.util
 import json
+import pickle
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -135,6 +136,13 @@ def test_fit_job_compares_fixed_curves(root, runs):
     meta = F.read_meta(root, "me", fit_kind.run(ctx)["fit_id"])
     assert [c["curve"] for c in meta["comparison"]] == ["personal", "strava", "garmin", "flat"]
     assert meta["comparison"][0]["rms"] < meta["comparison"][-1]["rms"]  # the data were made with a grade effect
+
+
+def test_fixed_curve_models_pickle():
+    """Worker processes get the comparison's models by pickling."""
+    for name, _ in fit_kind.COMPARE:
+        m = pickle.loads(pickle.dumps(fit_kind.fixed_curve_model(name, tau_hr=True)))
+        assert m.name == "run_gap_fixed_curve" and m.tau_hr
 
 
 def test_ride_fit(root):

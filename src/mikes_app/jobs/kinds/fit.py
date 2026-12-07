@@ -89,10 +89,13 @@ def grade_table(model, ens, sessions, w, surface=None) -> dict:
     return grade_curve_table(model, ens, sessions, w, grades=TABLE_GRADES, min_speed=STOPPED_M_PER_S, surface=surface)
 
 
+def flat(grade_pct):
+    """No grade adjustment. Module-level so that a model using it pickles into worker processes."""
+    return np.ones_like(grade_pct)
+
+
 def fixed_curve_model(name, tau_hr=False):
-    if name == "flat":
-        return RunGapModel(curve=lambda g: np.ones_like(g), tau_hr=tau_hr)
-    return RunGapModel(curve=GradeCurve.load(name), tau_hr=tau_hr)
+    return RunGapModel(curve=flat if name == "flat" else GradeCurve.load(name), tau_hr=tau_hr)
 
 
 @dataclass
