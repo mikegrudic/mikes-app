@@ -15,6 +15,10 @@ The plan's model (``fit``) is a run fit, the current one by default; it gives Av
 and, unless a curve is chosen, the grade adjustment (see ``Ctx``).
 
 A route recorded with timestamps also gets the recording's own figures (``recorded_out``), apart from the plan's.
+
+``workout`` (Predict's text format) holds the plan to a workout step by step in place of the target: each step's
+pace target, resolved with the profile's efforts, is the held pace, GAP or TAP over the step's distance or time
+(``workout_schedule``, ``pacing.PlanSettings.schedule``).
 """
 
 import csv
@@ -31,10 +35,11 @@ import numpy as np
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from hrmodel.sessions import GAP_S
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from mikes_app.core import pacing
 from mikes_app.core import surface as surface_core
+from mikes_app.core import workouts as wk
 from mikes_app.core.curves import for_search
 from mikes_app.core.fit_course import course_fit
 from mikes_app.core.gpx import Track, read_gpx, write_gpx
@@ -47,6 +52,7 @@ from mikes_app.store import curves as curve_store
 from mikes_app.store import profiles as profile_store
 from mikes_app.store import routes as route_store
 from mikes_app.store import surface_labels as labels_store
+from mikes_app.store import workouts as workout_store
 from mikes_app.store.fs import NotFound, read_json
 from mikes_app.store.profiles import get_profile
 
@@ -94,6 +100,12 @@ class PlanSettingsIn(BaseModel):
     step_averages: bool = False
     overlay: bool = False
     colour: Literal["none", "grade", "pace"] = "none"
+    workout: str | None = None  # a workout's text: its steps set the time in place of the target
+
+    @field_validator("workout")
+    @classmethod
+    def _blank_is_none(cls, v):
+        return v if v and v.strip() else None
 
     @model_validator(mode="before")
     @classmethod
@@ -159,6 +171,52 @@ def with_range(mid: str, rng: str | None) -> str:
 
 def tech_text(sections, unit_m: float) -> str:
     return "\n".join(f"{a / unit_m:.2f}-{b / unit_m:.2f} {frac * 100:g}" for a, b, frac in sections)
+
+
+BPM = re.compile(r"\d\s*bpm\b", re.IGNORECASE)
+EXAMPLE_PACE = {"mi": "6:30/mi", "km": "4:00/km"}
+
+
+def _step_lines(text: str) -> list[int]:
+    """Line numbers of a workout's steps in written order: its lines that are neither blank nor a repeat's head, as
+    core.workouts.parse_workout reads them."""
+    lines = [(n, s.expandtabs(4).strip().lower()) for n, s in enumerate(text.splitlines(), 1)]
+    return [n for n, s in lines if s and not wk._REPEAT.fullmatch(s)]
+
+
+def workout_schedule(root, pid, text: str, unit: str = "mi") -> tuple[tuple, int, list[tuple[int, str]]]:
+    """(pacing.PlanSettings.schedule, number of steps done, errors by line) of a run workout's text; with errors, an
+    empty schedule. A step holds the pace of its target, resolved as Predict resolves it (a ramp's mean speed); a step
+    needs a target with a pace, and its grade is the route's. An error suggests a pace per ``unit``."""
+    give = f"give the step a pace, such as easy or {EXAMPLE_PACE[unit]}"
+    w, errors = wk.parse_workout(text, "run")
+    if errors:
+        lines = text.splitlines()
+
+        def why(n, m):
+            if 0 < n <= len(lines) and BPM.search(lines[n - 1]):
+                return f"{lines[n - 1].strip()}: a heart-rate target has no pace to hold on a route; {give}"
+            return m
+
+        return (), 0, [(n, why(n, m)) for n, m in errors]
+    written = [x for item in w.steps for x in (item.steps if isinstance(item, wk.Repeat) else (item,))]
+    races = any(t is not None and t.value in wk.RACE_M for x in written for t in (x.target, x.ramp_to))
+    efforts = workout_store.resolved_settings(root, pid) if races else workout_store.get_settings(root, pid)
+    held = {}
+    for n, x in zip(_step_lines(text), written):
+        ends = (x.target, x.ramp_to or x.target)
+        speed = np.mean([wk.level(t, "run", efforts) for t in ends]) if x.target is not None else 0.0
+        if speed > 0:
+            held[id(x)] = 1.0 / speed
+        else:
+            why = "without a target" if x.target is None else "standing still"
+            errors.append((n, f"{wk.format_step(x)}: {why}, there is no pace to hold on a route; {give}"))
+    if errors:
+        return (), 0, errors
+    done = [x for x, _ in wk.executed(w)]
+    sched = tuple(("time", x.duration_s, held[id(x)]) if x.distance is None else ("distance", x.distance_m, held[id(x)])
+                  for x in done)  # fmt: skip
+    return sched, len(done), []
 
 
 def levels_for(n_draws: int) -> list[int]:
@@ -353,7 +411,12 @@ class Ctx:
         else:
             cid = s.curve or curve_store.get_current(root, pid)["road"]
             n, what = self._use({"road": curve_store.load_curve(root, pid, cid)}, {"road": cid})
-        target = parse_target(s.target, self.unit) if s.target else None
+        target = parse_target(s.target, self.unit) if s.target and not s.workout else None
+        schedule, self.n_steps = (), 0
+        if s.workout:
+            schedule, self.n_steps, errors = workout_schedule(root, pid, s.workout, self.unit)
+            if errors:
+                raise ValueError("The workout cannot pace a route:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
         # map labels, short gaps filled; elsewhere the surface of most of the labelled route
         self.road = self.labels = self.counted = None
         if lab is not None:
@@ -407,6 +470,7 @@ class Ctx:
             smoothing_m=self.smoothing_m,
             reverse=s.reverse,
             level=s.level / 100.0,
+            schedule=schedule,
         )
         curve = (self.curves["road"], self.curves["trail"]) if len(self.curves) > 1 else self.curve
         self.plan = pacing.plan(
@@ -458,7 +522,9 @@ def _range_str(lo, hi, fmt_one) -> str | None:
 
 
 def target_note(c: Ctx, s: PlanSettingsIn) -> str:
-    """What the plan holds even, and where its target came from."""
+    """What the plan holds even, and where its target came from; or the workout it is held to."""
+    if c.settings.schedule:
+        return f"Held to the workout ({HOLD_NAMES[s.hold]}), {c.n_steps} step{'s' * (c.n_steps != 1)}"
     held = f"Even {HOLD_NAMES[s.hold]}"
     if s.target is not None:
         name = TARGET_NAMES[s.target.field]
@@ -472,12 +538,13 @@ def target_note(c: Ctx, s: PlanSettingsIn) -> str:
 
 def targets(c: Ctx, s: PlanSettingsIn) -> dict:
     p, u = c.plan, c.units
-    driver = s.target.field if s.target else "time"
+    workout = bool(c.settings.schedule)  # then every field is a result
+    driver = "workout" if workout else s.target.field if s.target else "time"
     ci = {"time": p.time_ci, "gap": p.avg_gap_ci, "pace": p.avg_pace_ci, "tap": None}
     tap = p.avg_tap_s_per_m
     out = {
         "driver": driver,
-        "is_default": s.target is None,
+        "is_default": s.target is None and not workout,
         "note": target_note(c, s),
         "hold": {"value": s.hold, "bias_why": BIAS_IGNORED if s.hold == "pace" else None,
                  "tap_why": None if c.tap else f"Even TAP needs a run fit with road and trail grade curves: {c.tap_why}."},
@@ -542,8 +609,9 @@ def metrics(c: Ctx) -> list[dict]:
     held, name = c.settings.hold, HOLD_NAMES[c.settings.hold]
     if held == "tap":  # its trend follows Average TAP
         add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
-    add(f"initial_{held}", f"Initial {name}", p.initial_held_s_per_m, fmt.pace(p.initial_held_s_per_m, u))
-    add(f"final_{held}", f"Final {name}", p.final_held_s_per_m, fmt.pace(p.final_held_s_per_m, u))
+    if not c.settings.schedule:  # a workout has no fatigue trend
+        add(f"initial_{held}", f"Initial {name}", p.initial_held_s_per_m, fmt.pace(p.initial_held_s_per_m, u))
+        add(f"final_{held}", f"Final {name}", p.final_held_s_per_m, fmt.pace(p.final_held_s_per_m, u))
     if p.avg_tap_s_per_m is not None:
         if held != "tap":
             add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
@@ -974,8 +1042,23 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
     }
 
 
+def workout_note(c: Ctx) -> str | None:
+    """Where a workout ends against the route: how far before the finish, or how much of it lies past."""
+    f, u = c.plan.followed, c.units
+    if f is None:
+        return None
+    if f.left_m >= 0.5:
+        n = f.left_steps
+        unused = f"its last {n} steps are not used" if n > 1 else "its last step is not used" if n else (
+            "its last step is cut short")  # fmt: skip
+        return f"The workout runs {fmt.distance(f.left_m, u)} past the finish; {unused}."
+    if f.carried_m >= 0.5:
+        return f"The workout ends {fmt.distance(f.carried_m, u)} before the finish; its last step carries on to it."
+    return None
+
+
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
-    out = {**_notes(c, s), "model": model_note(c), "bias": None}
+    out = {**_notes(c, s), "model": model_note(c), "bias": None, "workout": workout_note(c)}
     if s.hold == "pace" and s.bias:
         out["bias"] = f"The up/down bias ({s.bias:+.3f}) is not used: an even pace shares time by distance alone."
     if c.interval_label == TAP_INTERVAL_LABEL:
@@ -1155,6 +1238,27 @@ def put_settings(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     settings = body.model_dump()
     route_store.save_plan(request.app.state.root, pid, rid, SAVED, settings)
     return {"settings": settings}
+
+
+class WorkoutText(BaseModel):
+    text: str
+
+
+@router.post("/api/p/{pid}/routes/{rid}/plan/workout")
+def check_workout(pid: str, rid: str, body: WorkoutText, request: Request):
+    """Whether a workout can pace the route: its errors by line, its number of steps, and why the model of the
+    route's saved plan cannot hold TAP (None when it can)."""
+    root = request.app.state.root
+    route_store.get_route(root, pid, rid)
+    saved = route_store.load_plan(root, pid, rid, SAVED) if SAVED in route_store.list_plans(root, pid, rid) else {}
+    units = saved.get("units") or get_profile(root, pid)["units"]
+    _, n, errors = workout_schedule(root, pid, body.text, "mi" if units == "imperial" else "km")
+    try:
+        tap, why = tap_source(root, pid, saved.get("fit"))
+    except NotFound:  # the plan's fit was deleted: it takes the current one
+        tap, why = tap_source(root, pid)
+    return {"ok": not errors, "steps": n, "errors": [{"line": k, "message": m} for k, m in errors],
+            "tap_why": None if tap else f"Even TAP needs a run fit with road and trail grade curves: {why}."}  # fmt: skip
 
 
 def _filename(name: str, ext: str) -> str:

@@ -22,6 +22,24 @@
 .plan-levels .plan-label { width: 70px; }
 .plan-hold label { margin-right: 6px; }
 .plan-row:has(input[type=range]:disabled) { color: #808080; } /* the bias, while holding pace */
+.plan-row.plan-off { color: #808080; } /* fatigue and split, while held to a workout */
+.plan-workout { margin-top: 4px; }
+/* the workout editor, as Predict's: line numbers beside the text, on one line height */
+.plan-wk-editor { display: flex; margin-top: 4px; box-shadow: var(--sunken); background: #fff; padding: 2px; }
+.plan-wk-gutter {
+  flex: none; width: 30px; overflow: hidden; height: 100px; padding: 3px 3px 0 0;
+  background: var(--face); border-right: 1px solid var(--shadow);
+  font: 11px/14px var(--font); text-align: right; color: var(--shadow); font-variant-numeric: tabular-nums;
+}
+.plan-wk-gutter .bad { color: #fff; background: #800000; }
+.plan-wk-text {
+  flex: 1; min-width: 0; height: 100px; resize: vertical; padding: 3px 4px 0;
+  border: 0; box-shadow: none; outline: none; white-space: pre; overflow: auto; font: 11px/14px var(--font);
+}
+.plan-wk-errors { margin: 4px 0 0; padding: 0; list-style: none; color: #800000; }
+.plan-wk-errors:empty { display: none; }
+.plan-wk-errors li { padding: 1px 0; }
+.plan-workout-open { min-width: 0; padding: 0 8px; }
 .plan-note { margin: 4px 0 0; color: #000; }
 .plan-note:empty { display: none; }
 .plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }
@@ -43,7 +61,7 @@
 .plan-segment .button-row { margin-top: 4px; }
 .plan-downloads { margin-top: 2px; }
 .plan-error:empty { display: none; }
-.plan-error { padding: 3px 4px; background: #ffffe1; border: 1px solid #000; }
+.plan-error { padding: 3px 4px; background: #ffffe1; border: 1px solid #000; white-space: pre-line; }
 #route-plan.busy { cursor: progress; }
 
 /* centre */
@@ -92,6 +110,7 @@ body.phone .plan-ci-row, body.phone .plan-legend { padding-left: 100px; margin-l
 body.phone .plan-target { width: 96px; }
 body.phone .plan-num { width: 72px; }
 body.phone .plan-technical { font-size: 16px; }
+body.phone .plan-wk-text, body.phone .plan-wk-gutter { font-size: 16px; line-height: 20px; height: 160px; }
 
 .routes.phone .splits { max-height: none; }
 body.phone .plan-metrics { flex-wrap: nowrap; overflow-x: auto; }

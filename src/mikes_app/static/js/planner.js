@@ -1,14 +1,14 @@
 // Pacing Plan panel: pacing settings in the side tab; metrics, strips and splits in the centre under the profile.
 // Every number shown comes from POST /routes/{rid}/plan; the panel only sends settings and draws the reply.
 
-import { h, clear, load, save, saveBlob, messageBox, promptBox, scrollHint, fullscreenButton } from './ui.js';
+import { h, clear, load, save, saveBlob, messageBox, promptBox, confirmBox, debounce, scrollHint, fullscreenButton } from './ui.js';
 import { chart, VGA } from './chart.js';
 import { curvesDialog, importCurve, currentIn } from './curves.js';
 
 const DEFAULTS = {
   target: null, hold: 'gap', fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
   technical_unit: null, technical_reversed: null, as_searched: false, reverse: false, split_mode: 'distance',
-  level: 68, step_averages: false, overlay: false, colour: 'none',
+  level: 68, step_averages: false, overlay: false, colour: 'none', workout: null,
 };
 
 const STRIPS = [
@@ -38,6 +38,7 @@ const HOLDS = [
   { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch in proportion to its effort by the grade adjustment' },
   { value: 'tap', label: 'TAP', tip: 'Even terrain-adjusted pace: even GAP, with trail slower by δ so that its heart rate matches flat road' },
 ];
+const WORKOUT_TIP = 'Held to a workout, each step sets its own pace: fatigue and split are not used.';
 // A strip's lines in order: the plan, the recording, the recording's TAP
 const LINES = [VGA.navy, VGA.red, VGA.green];
 
@@ -93,7 +94,13 @@ export function mount(el, ctx) {
   const targetIn = {}, targetCi = {}, targetUnit = {}, targetRow = {};
   const targetRows = TARGETS.map((t) => {
     const input = h('input', { type: 'text', size: 8, class: 'plan-target', name: t.field, autocomplete: 'off', spellcheck: false });
-    input.addEventListener('change', () => {
+    input.addEventListener('change', async () => {
+      if (settings.workout) {
+        const ok = await confirmBox('A target replaces the workout the plan is held to. Clear the workout?', { title: 'Target' });
+        if (!ok) return (input.value = last?.targets?.[t.field]?.text ?? '');
+        settings.workout = null;
+        wkOpen = false;
+      }
       settings.target = { field: t.field, text: input.value };
       run();
     });
@@ -122,6 +129,86 @@ export function mount(el, ctx) {
       return [r, holdLabel[o.value]];
     }));
 
+  // Hold to a workout: its steps set the time in place of the target. The text is checked as typed; only a workout
+  // that can pace the route replans.
+  const wkLink = h('button', { type: 'button', class: 'plan-workout-open', title: "Hold the plan's pace, GAP or TAP to a workout's steps, written as on the Predict tab, instead of a target" }, 'Hold to a workout…');
+  const wkLinkRow = h('div', { class: 'field-row' }, wkLink);
+  const wkGutter = h('div', { class: 'plan-wk-gutter', 'aria-hidden': 'true' });
+  const wkText = h('textarea', { class: 'plan-wk-text', name: 'workout', id: id('wk'), spellcheck: false, autocomplete: 'off', wrap: 'off', rows: 6, placeholder: '2mi easy\n5x\n  1km @ 5k\n  2min jog' });
+  const wkErrors = h('ul', { class: 'plan-wk-errors' });
+  const wkNote = h('p', { class: 'plan-note plan-workout-note' });
+  const wkClear = h('button', { type: 'button', title: 'Back to the target' }, 'Clear');
+  const wkBox = h('div', { class: 'plan-workout', hidden: true },
+    h('div', { class: 'field-row plan-row' }, h('label', { for: wkText.id, class: 'plan-label' }, 'Workout'), wkClear),
+    h('div', { class: 'plan-wk-editor' }, wkGutter, wkText), wkErrors, wkNote);
+  let wkOpen = false; // shown: the plan is held to a workout, or one is being written
+  let wkSeq = 0;
+  function showWorkout() {
+    wkBox.hidden = !wkOpen;
+    wkLinkRow.hidden = wkOpen;
+  }
+  const gutterScroll = () => (wkGutter.scrollTop = wkText.scrollTop);
+  function wkGutterOf(errors) {
+    const n = Math.max(1, wkText.value.split('\n').length);
+    const bad = new Map(errors.map((e) => [e.line, e.message]));
+    clear(wkGutter, Array.from({ length: n }, (_, i) =>
+      h('div', { class: bad.has(i + 1) ? 'bad' : null, title: bad.get(i + 1) || null }, bad.has(i + 1) ? '!' + (i + 1) : String(i + 1))));
+    gutterScroll();
+  }
+  function wkShowErrors(errors) {
+    wkGutterOf(errors);
+    clear(wkErrors, errors.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
+  }
+  const checkWorkout = debounce(async () => {
+    const text = wkText.value;
+    const my = ++wkSeq;
+    if (!rid || !text.trim()) return wkShowErrors([]);
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p(`/routes/${rid}/plan/workout`), { text }, { quiet: true });
+    } catch (e) {
+      if (my === wkSeq) clear(wkErrors, h('li', {}, e.message));
+      return;
+    }
+    if (my !== wkSeq) return;
+    wkShowErrors(r.errors);
+    if (r.ok && text !== settings.workout) {
+      settings.workout = text;
+      run();
+    }
+  }, 300);
+  wkText.addEventListener('input', () => {
+    wkGutterOf([]);
+    checkWorkout();
+  });
+  wkText.addEventListener('scroll', gutterScroll);
+  wkText.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab') return; // indent, for repeats
+    ev.preventDefault();
+    const { selectionStart: a, selectionEnd: b, value } = wkText;
+    wkText.value = value.slice(0, a) + '  ' + value.slice(b);
+    wkText.selectionStart = wkText.selectionEnd = a + 2;
+    wkText.dispatchEvent(new Event('input'));
+  });
+  wkLink.addEventListener('click', () => {
+    wkOpen = true;
+    wkText.value = '';
+    wkShowErrors([]);
+    showWorkout();
+    wkText.focus();
+  });
+  wkClear.addEventListener('click', () => {
+    wkOpen = false;
+    wkSeq++;
+    wkText.value = '';
+    wkShowErrors([]);
+    showWorkout();
+    if (settings.workout) {
+      settings.workout = null;
+      run();
+    }
+  });
+
   const num = (name, attrs) => {
     const input = h('input', { type: 'number', name, ...attrs });
     input.addEventListener('change', () => {
@@ -134,6 +221,8 @@ export function mount(el, ctx) {
   };
   const fatigue = num('fatigue_pct', { min: 0, max: 50, step: 0.5, class: 'plan-num' });
   const splitPct = num('split_pct', { min: -50, max: 100, step: 1, class: 'plan-num' });
+  const fatigueRow = labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h'));
+  const splitRow = labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)'));
 
   const slider = (name, attrs, fmt) => {
     const input = h('input', { type: 'range', name, ...attrs });
@@ -291,10 +380,9 @@ export function mount(el, ctx) {
   const form = h('div', { class: 'plan-form' },
     error,
     searchedBox,
-    h('fieldset', {}, h('legend', {}, 'Target'), targetRows, holdRow, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
+    h('fieldset', {}, h('legend', {}, 'Target'), targetRows, holdRow, wkLinkRow, wkBox, h('div', { class: 'field-row' }, defaultBtn, driverNote)),
     h('fieldset', {}, h('legend', {}, 'Effort'),
-      labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h')),
-      labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)')),
+      fatigueRow, splitRow,
       biasRow, biasNote),
     h('fieldset', {}, h('legend', {}, 'Model and grade adjustment'),
       labelled('Model', modelSel),
@@ -346,10 +434,11 @@ export function mount(el, ctx) {
       if (el.firstChild !== form) clear(el, form);
       // Back to the last good settings, so the rejected value is not sent again with the next change; the
       // technical-sections text stays as typed so it can be corrected.
-      const typed = technical.value;
+      const typed = technical.value, typedWk = wkText.value;
       if (last) settings = { ...last.settings };
       fillForm();
       technical.value = typed;
+      wkText.value = typedWk;
       showError(e.message);
       return false;
     } finally {
@@ -444,6 +533,19 @@ export function mount(el, ctx) {
     holdIn.tap.disabled = !!hold?.tap_why;
     holdLabel.tap.title = hold?.tap_why || HOLDS[2].tip;
     bias.input.disabled = s.hold === 'pace';
+    const held = !!s.workout;
+    if (held) wkOpen = true;
+    if (document.activeElement !== wkText && (held || !wkOpen)) {
+      wkText.value = s.workout || '';
+      wkGutterOf([]);
+    }
+    showWorkout();
+    defaultBtn.disabled = held;
+    for (const [row, input] of [[fatigueRow, fatigue], [splitRow, splitPct]]) {
+      input.disabled = held;
+      row.classList.toggle('plan-off', held);
+      row.title = held ? WORKOUT_TIP : '';
+    }
     biasRow.title = s.hold === 'pace' && hold?.bias_why ? hold.bias_why : BIAS_TIP;
     fatigue.value = String(s.fatigue_pct);
     splitPct.value = String(s.split_pct);
@@ -484,6 +586,7 @@ export function mount(el, ctx) {
     levelRow.title = res.levels.includes(95) ? '' : res.levels.length ? '95 % needs at least 200 grade-adjustment draws' : 'This grade adjustment has no draws';
     modelNote.textContent = res.notes.model || '';
     biasNote.textContent = res.notes.bias || '';
+    wkNote.textContent = res.notes.workout || '';
     supportNote.textContent = res.notes.support;
     uncNote.textContent = res.notes.uncertainty;
     overlay.el.hidden = !res.has_times;
@@ -693,6 +796,9 @@ export function mount(el, ctx) {
     rangeX = null;
     last = null;
     splitSort = splitAt = null;
+    wkOpen = false;
+    wkSeq++;
+    wkShowErrors([]);
     showError('');
     if (!rid) return clearOutputs();
     const want = rid;
