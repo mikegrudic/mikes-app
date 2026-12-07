@@ -681,7 +681,7 @@ export async function mount(el, ctx) {
     // where the map labels put the run, as the fit models it, in a thin band under the grade
     const ribbon = (s.surface_band || []).map(([a, b, k]) => [a, b, SURFACE_COLOURS[k]]);
     const bandKey = ribbon.length ? h('span', { class: 'm-surfkey', title: SURFACE_TIP },
-      keys(Object.entries(SURFACE_COLOURS).map(([k, c]) => [k, c]))) : null;
+      keys(Object.entries(SURFACE_COLOURS).map(([k, c]) => [k, c, 'ribbon']))) : null;
     if (in2) clear(in2.head, h('span', { class: 'm-plottitle' }, grade.label), bandKey);
     else {
       charts.get('in2')?.destroy();

@@ -82,6 +82,29 @@ def test_look_up_agrees_and_labels(seeded):
     expect(seeded.get_by_role("menuitem", name="Look up trail maps after imports")).to_be_visible()
 
 
+def test_a_labelled_routes_profile_keys_its_band(app, tmp_path, private_map_cache):
+    """The band's colours are named over the elevation profile while the route has one."""
+    from mikes_app.core.gpx import Track, write_gpx
+    from mikes_app.jobs.kinds import surface_labels as label_job
+    from mikes_app.store import routes as R
+
+    root = tmp_path / "data"
+    sl.seed_cache(private_map_cache)
+    for name, legs in (("Mapped", sl.TRAIL_LEGS), ("Off the map", ((20000, 0), (20800, 0)))):
+        lat, lon, _ = sl.track(*legs, step=40.0, wobble=0.0)
+        R.add_route(root, "me", write_gpx(Track(lat=lat, lon=lon, ele=np.full(len(lat), 300.0),
+                                                time=np.full(len(lat), np.nan), name=name)))  # fmt: skip
+    assert label_job.run(sl.Ctx(root))["routes"] == 2
+    app.reload()
+    key = app.locator(".route-surfkey")
+    app.locator("#route-list tbody tr", has_text="Mapped").click()
+    expect(key).to_be_visible()
+    for k in ("road", "trail", "dirt"):
+        expect(key).to_contain_text(k)
+    app.locator("#route-list tbody tr", has_text="Off the map").click()
+    expect(key).to_be_hidden()
+
+
 def test_sessions_show_the_surface_band(app, tmp_path, private_map_cache):
     """Under a joint fit with the trail offset, a run that switches surface shows where; a road run nothing."""
     from mikes_app.jobs.kinds import fit as fit_kind

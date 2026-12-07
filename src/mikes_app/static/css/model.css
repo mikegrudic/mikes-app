@@ -68,6 +68,7 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-swatch.line { height: 0; border: 0; border-top: 2px solid var(--c); }
 .m-swatch.dash { height: 0; border: 0; border-top: 1px dashed var(--c); }
 .m-swatch.dot { width: 5px; height: 5px; background: var(--c); }
+.m-swatch.ribbon { height: 4px; border: 0; background: var(--c); }
 .m-swatch.band68 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 50%) 0 0 / 2px 2px; }
 .m-swatch.band95 { border-color: var(--c); background: repeating-conic-gradient(var(--c) 0 25%, #fff 0 100%) 0 0 / 4px 4px; }
 .m-swatch.hatch, .m-badmark { border: 1px solid var(--shadow); background: repeating-linear-gradient(135deg, var(--shadow) 0 1px, #fff 1px 4px); }
