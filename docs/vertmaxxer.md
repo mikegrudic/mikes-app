@@ -23,6 +23,12 @@ shows on the map as a pin marked S, which you can drag; a right-click on the map
 **Time at GAP pace**
 : A time (H:MM) at a grade-adjusted pace (M:SS): climbs cost more time, so a hillier route is shorter.
 
+**Time at TAP**
+: A time at a [terrain-adjusted pace](pacing-plan.md#average-tap): roads at that GAP, trail slower by the
+  model's $\delta$, so that it is as hard by heart rate as flat road at the TAP. The search scores trail with its
+  grade adjustment times $u / (u - \delta)$, $u$ the TAP's speed, at the TAP's $\delta$. It needs a
+  [model](#options) with road and trail grade curves; otherwise it is greyed, and hovering it says why.
+
 **Time at pace**
 : A time at a plain pace, which sets the distance.
 
@@ -77,8 +83,8 @@ allowed on roads (0.1 when empty).
 
 **Minimize (flattest route)**
 : The route with the least climbing instead of the most. So that it is not simply short, it must cover at least
-  98 % of the budget: of the distance, or with **Time at GAP pace**, of the grade-adjusted distance the time
-  allows. When no route that long turns up quickly, the longest one found sets the minimum instead. Not with a
+  98 % of the budget: of the distance, or with **Time at GAP pace** or **Time at TAP**, of the grade-adjusted
+  distance the time allows. When no route that long turns up quickly, the longest one found sets the minimum instead. Not with a
   climb target or the repeat shape. It works best for loops and road routes; elsewhere it starts from a hilly
   route and works down, so give it a longer **Time limit**.
 
@@ -88,9 +94,16 @@ allowed on roads (0.1 when empty).
 **Time limit**
 : Seconds to search: 120 when empty, 600 for figure-8, dumbbell and double-lollipop.
 
+**Model**
+: The run fit the search follows, as in the [Pacing Plan](pacing-plan.md#model): **Current** with the fit's
+  name and ★ by default, or a fit you pin. Its own grade curves are the default grade adjustments, and its trail
+  offset gives **Time at TAP**. Without a run fit the list shows **No run fit**.
+
 **Road grade adjustment**, **Trail grade adjustment**
-: The grade adjustments the search scores roads and trails with; **Current** takes the profile's current ones
-  (see [Pacing Plan](pacing-plan.md#grade-adjustment)). The search reads each as a table from −60 % to +60 % (Strava's
+: The grade adjustments the search scores roads and trails with. **The model's**, the default, takes the model's
+  own curves: a fit with separate road and trail curves gives each its own, a fit with one curve gives it to both.
+  Without a run fit the first entry is **Current**, the profile's current ones (see
+  [Pacing Plan](pacing-plan.md#grade-adjustment)). The search reads each as a table from −60 % to +60 % (Strava's
   over its own grades) and carries it on in a straight line past that.
 
 **Advanced…**
@@ -117,7 +130,9 @@ Elapsed
 **Stop** keeps the best route so far; pressed again (it then reads **Kill**), or before there is any route, it
 ends the search at once without one. The route found joins the route list, named by its shape, distance and
 gain, and is selected; **Info** lists the search's settings and result. A search still running when you reload
-the page, or open the app in another window, is picked up where it is.
+the page, or open the app in another window, is picked up where it is. The route is first planned as the search
+scored it, under its model (see [Routes from a search](pacing-plan.md#routes-from-a-search)), so the plan's time
+is the time the search budgeted.
 
 ## Summit side trips
 

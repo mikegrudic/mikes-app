@@ -1,6 +1,6 @@
 # Pacing Plan
 
-The Pacing Plan paces the selected route at an even effort. Its settings are in the side tab; the numbers, the
+The Pacing Plan paces the selected route at an even pace, GAP or TAP. Its settings are in the side tab; the numbers, the
 plots and the splits are in the centre, under the map. Every change replans at once, and each route keeps its
 own settings.
 
@@ -15,13 +15,28 @@ factor of flat running, f(grade). An even-effort plan spends time on each stretc
 it is slower on climbs and on steep descents and faster on gentle descents. The route's length weighted by the
 factor is its **flat-equivalent distance**, and the time over it is the **grade-adjusted pace (GAP)**.
 
+Two settings make a plan. The **target** sets its level, the total time. **Hold constant** sets its shape, how
+that time is shared out along the route: at an even GAP as above, at an even pace, or at an even
+[TAP](#average-tap), which runs trail slower so that it is as hard as road by heart rate. Any target goes with any
+hold.
+
 ## Target
 
 **Total time**, **Average GAP**, **Average pace**, **Average TAP**
 : Type any one, the time as h:mm:ss or a pace as m:ss; the others follow from the plan. The one you typed is the
-  target and shows in bold. When the grade adjustment has uncertainty, the others show an interval. Average TAP
-  is there only when the plan's [model](#model) has road and trail grade curves ([below](#average-tap));
-  otherwise it is greyed, and hovering it says why.
+  target and shows in bold. It sets the total time: Total time directly; Average pace over the distance; Average
+  GAP over the flat-equivalent distance; Average TAP as the time an even TAP at it takes (road at the TAP, trail
+  slower by $\delta$). When the grade adjustment has uncertainty, the others show an interval. Average TAP is
+  there only when the plan's [model](#model) has road and trail grade curves ([below](#average-tap)); otherwise it
+  is greyed, and hovering it says why.
+
+**Hold constant**
+: What the plan keeps even. **GAP**, the default: each stretch takes time in proportion to its effort by the grade
+  adjustment. **Pace**: every stretch at the same pace, climbs and descents alike, technical sections still
+  slower; the up/down bias has nothing to act on, so it is greyed and set aside. **TAP**: an even GAP with trail
+  slowed by $\delta$ ([below](#average-tap)); like Average TAP it needs a model with road and trail grade curves,
+  and is greyed otherwise. Changing it replans with the target as typed. The note under the targets says both,
+  for example *Even TAP, set from total time*.
 
 **Default**
 : Back to the default target: the time a recording took, for a route recorded with times; otherwise twice the
@@ -41,9 +56,10 @@ road at the TAP. On road the TAP is the GAP. Under a fit with **Threshold p_d**,
 below $p_{\mathrm{d}}$, and where the two paces straddle it, $\delta$ is solved on the fit's steady state
 exactly.
 
-An Average TAP target plans an even effort in heart rate across road and trail: every stretch at the TAP, trail
-slowed by $\delta$, fatigue and bias as for any target. The other targets still plan an even GAP; their Average TAP
-is the TAP that would take the same time. Where the plan is trail:
+Held constant, the TAP gives an even effort in heart rate across road and trail: every stretch at the TAP, trail
+slowed by $\delta$, fatigue and bias as for any hold. Under any hold and target, the plan's Average TAP is the TAP
+whose even plan takes the same time, and an Average TAP target is the time such a plan takes. Where the plan is
+trail:
 
 - for a route a search found, the trail the search found, stretch by stretch, planned as searched or ordinarily;
 - for an imported route, the trail OpenStreetMap shows, stretch by stretch (see
@@ -53,9 +69,9 @@ is the TAP that would take the same time. Where the plan is trail:
   current trail adjustment only);
 - otherwise nowhere: then TAP is GAP.
 
-With a TAP target the intervals also take in $\delta$'s uncertainty: each grade-adjustment draw (or the adjustment
-itself, without draws) is paired with a draw of the fit, which carries its own $\Delta_{\mathrm{t}}$, or else with
-a bootstrap replicate of the time-matched offset.
+With a TAP target or the TAP held, the intervals also take in $\delta$'s uncertainty: each grade-adjustment draw (or
+the adjustment itself, without draws) is paired with a draw of the fit, which carries its own
+$\Delta_{\mathrm{t}}$, or else with a bootstrap replicate of the time-matched offset.
 
 Two cautions. The match is in heart rate, which is not metabolic cost: running trail at its TAP is as hard as road
 by the heart-rate model, not necessarily by energy or by the legs. And the offset is whatever lifts trail runs'
@@ -67,16 +83,18 @@ little where the drift crosses $p_{\mathrm{d}}$.
 ## Effort
 
 **Fatigue** (% / h)
-: How much the GAP slows per hour. The plan starts faster and ends slower, with the same total time.
+: How much the pace held constant (pace, GAP or TAP) slows per hour. The plan starts faster and ends slower, with
+  the same total time.
 
 **Split** (%)
-: The final GAP over the initial GAP, less one: 5 means the end is 5 % slower than the start. Overrides fatigue
-  when it is not zero.
+: The final held pace over the initial one, less one: 5 means the end is 5 % slower than the start. Overrides
+  fatigue when it is not zero.
 
 **Up/down bias**
 : From −0.05 to +0.05, added to the grade factor per % of grade when the time is shared out. A positive bias runs
   the climbs easier and the descents harder; a negative one the reverse. GAP figures are still measured with the
   unbiased grade adjustment, so the bias shows as a slower or faster GAP on the climbs than on the descents.
+  Holding the pace constant leaves it nothing to act on: it is greyed, and a note says it is not used.
 
 ## Model
 
@@ -136,10 +154,12 @@ are still the search's. A grade adjustment chosen from the list plans the whole 
 ### Routes from a search
 
 A route [Vertmaxxer](vertmaxxer.md) found is first planned as searched: on the search's own elevation, with its
-road and trail grade adjustments, and for a time budget with the budget's GAP or pace as the target, so the
-plan's time is the time the search budgeted. In the **Elevation and grade adjustments** box, **Plan ordinarily**
-changes to the route's smoothed elevation and the grade adjustment in the list, and **Plan as searched** changes
-back. Average TAP and the heart-rate strip come from the plan's model either way.
+road and trail grade adjustments (the model's own curves, rebuilt from that fit, when the search used them), and
+under the search's [model](#model), pinned. For a time budget, the budget's pace, GAP or TAP is the target and
+also what the plan holds constant; a distance or climb budget holds the GAP. So the plan's time is the time the
+search budgeted, even after another fit becomes current. In the **Elevation and grade adjustments** box, **Plan
+ordinarily** changes to the route's smoothed elevation and the grade adjustment in the list, and **Plan as
+searched** changes back. Average TAP and the heart-rate strip come from the plan's model either way.
 
 ## Course
 
@@ -187,8 +207,8 @@ Grade range
 Average GAP
 : The time over the flat-equivalent distance.
 
-Initial GAP, Final GAP
-: Where the fatigue trend starts and ends. Without fatigue both are the average GAP.
+Initial and Final GAP, pace or TAP
+: Where the fatigue trend of the held pace starts and ends. Without fatigue both are its average.
 
 Average TAP, Trail δ
 : Under a fit with road and trail curves: the average TAP, and $\delta$ at it in m/s with its interval over the
@@ -218,7 +238,7 @@ Effort
 
 Pace, Elapsed, Vert. speed, GAP
 : The plan along the route. Pace and Elapsed carry a band when the grade adjustment has uncertainty (or, with a
-  TAP target, the trail offset).
+  TAP target or the TAP held, the trail offset).
 
 Heart rate
 : The [Predict](predict.md) tab's forecast for this plan under its [model](#model), with the trend baseline
@@ -226,8 +246,8 @@ Heart rate
   adjustment is a trail one (made for trail, a fit's trail curve, or the current trail adjustment only), else on
   road, on that surface's baseline trend. For a route with road and trail from a search or map labels, each
   stretch is on the surface the search found or the map shows, with one baseline: the road runs' trend, the trail
-  offset added on trail, as for Average TAP (a fit's own $\Delta_{\mathrm{t}}$, which its model adds). A TAP
-  target's strip is then level across road and trail once the slow stage has settled. Off until ticked, and
+  offset added on trail, as for Average TAP (a fit's own $\Delta_{\mathrm{t}}$, which its model adds). With the
+  TAP held constant the strip is then level across road and trail once the slow stage has settled. Off until ticked, and
   computed only while shown.
 
 Actual (GPX times)

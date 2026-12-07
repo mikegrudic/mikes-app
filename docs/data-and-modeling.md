@@ -230,8 +230,9 @@ rules**. **Clear ticks** clears them.
 
 **Result** lists the stored fits, newest first, each with its number of sessions, held-out error and date; ★
 marks the current fit of its sport. A sport's first fit becomes current by itself. The current fit is the one
-Predict and the Pacing Plan use by default (in the plan: its grade adjustment, Average TAP and heart-rate strip;
-see [Model](pacing-plan.md#model)), and the one new sessions are forecast with.
+Predict, the Pacing Plan and Vertmaxxer use by default (in the plan: its grade adjustment, Average TAP and
+heart-rate strip, see [Model](pacing-plan.md#model); in a search: its grade curves and Time at TAP, see
+[Options](vertmaxxer.md#options)), and the one new sessions are forecast with.
 
 **Set as current**, **Rename…** (an empty name gives back the automatic one) and **Delete** act on the selected
 fit. A fit made with another grade window or speed source than the profile's settings says so in the list (see
