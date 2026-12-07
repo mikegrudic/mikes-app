@@ -162,7 +162,8 @@ $$
 $$
 
 with $[\text{trail}]$ 1 on a trail stretch and 0 on road. Dirt (tracks, unpaved roads, gravel paths) counts as
-trail. Where the map shows no way within about 25 m, or has no data, a trail run stays trail. Road runs are road
+trail. Where the map shows no way within about 25 m, or has no data, a short gap between two stretches of one
+surface counts as that surface, and any other as trail, the run's own. Road runs are road
 throughout, whatever the map says of their park paths. A run's own surface, from the FIT file or **Surface…**,
 stays what it is everywhere else: in the library, the selection rules, each surface's typical baseline and trend,
 and the forecasts of new sessions. Each grade curve's table counts the samples on its surface, so a trail run's

@@ -927,16 +927,11 @@ def session(pid: str, fid: str, aid: str, request: Request):
     return NumpyJSONResponse(out)
 
 
-BAND = {S.ROAD: "road", S.TRAIL: "trail", S.DIRT: "dirt"}
-
-
 def surface_band(rec: dict, t) -> list[list]:
-    """[[from_min, to_min, "road" | "trail" | "dirt"], ...]: where a run's map labels put it, for a band under its
-    plots; stretches the map says nothing about (off every way, or outside the map data) are left out."""
+    """[[from_min, to_min, "road" | "trail" | "dirt", assumed], ...]: where a trail run's map labels put it, for a
+    band under its plots, gaps in the map as the fit counts them (``core.surface.band``, the run's own surface trail)."""
     t = np.asarray(t, float)
-    runs = S.runs_of(S.expand(rec["stretches"], t), t)
-    ends = [r[0] for r in runs[1:]] + [float(t[-1])] if len(t) else []
-    return [[t0 / 60, end / 60, BAND[k]] for (t0, k), end in zip(runs, ends) if k in BAND]
+    return S.band(S.expand(rec["stretches"], t), S.expand(rec["counted"], t), t / 60, S.TRAIL)
 
 
 def pair(a: str, b: str) -> str:

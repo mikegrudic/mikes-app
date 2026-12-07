@@ -127,25 +127,25 @@ def display_track(track: dict, units: str) -> dict:
 
 
 def surface_out(root, pid: str, rid: str, units: str) -> list[list] | None:
-    """[[from, to, "road" | "trail" | "dirt"], ...] in display distance: where the route's map labels put it (none
-    for a route a search found, or one not labelled yet); stretches the map says nothing about are left out."""
+    """[[from, to, "road" | "trail" | "dirt", assumed], ...] in display distance: where the route's map labels put
+    it, gaps in the map as a plan counts them (``core.surface.band``); None for a route a search found, or one not
+    labelled yet."""
     lab = labels.route_labels(root, pid, rid)
-    if lab is None:
+    if lab is None or not (lab < S.OFF).any():
         return None
     lat, lon = labels.route_track(root, pid, rid)
-    d = labels.track_distance(lat, lon) / UNIT_M["mi" if units == "imperial" else "km"]
-    runs = S.runs_of(lab, d)
-    ends = [r[0] for r in runs[1:]] + [float(d[-1])]
-    names = {S.ROAD: "road", S.TRAIL: "trail", S.DIRT: "dirt"}
-    return [[x0, x1, names[k]] for (x0, k), x1 in zip(runs, ends) if k in names and x1 > x0]
+    m = labels.track_distance(lat, lon)
+    cnt = labels.route_labels(root, pid, rid, n=len(lat), counted=True)
+    return S.band(lab, cnt, m / UNIT_M["mi" if units == "imperial" else "km"], S.own_of(lab, m))
 
 
 def surface_str(stretches) -> str | None:
-    """``trail 77 %, road 23 %``: the shares of a route's labelled distance."""
+    """``trail 77 %, road 23 %``: the shares of a route's distance the map labels."""
+    stretches = [s for s in stretches or () if not s[3]]
     if not stretches:
         return None
     by = {}
-    for a, b, k in stretches:
+    for a, b, k, _ in stretches:
         k = "trail" if k == "dirt" else k
         by[k] = by.get(k, 0.0) + b - a
     total = sum(by.values())

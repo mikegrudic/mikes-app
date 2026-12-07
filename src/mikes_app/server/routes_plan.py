@@ -352,14 +352,14 @@ class Ctx:
             cid = s.curve or curve_store.get_current(root, pid)["road"]
             n, what = self._use({"road": curve_store.load_curve(root, pid, cid)}, {"road": cid})
         target = parse_target(s.target, self.unit) if s.target else None
-        # map labels where the map knows; elsewhere the surface of most of the labelled route
-        self.road = self.labels = None
+        # map labels, short gaps filled; elsewhere the surface of most of the labelled route
+        self.road = self.labels = self.counted = None
         if lab is not None:
-            seg = np.diff(labels_store.track_distance(np.asarray(track.lat, float), np.asarray(track.lon, float)))
-            known = lab[:-1] < surface_core.OFF
-            own = seg[known & (lab[:-1] == surface_core.ROAD)].sum() >= seg[known].sum() / 2
-            self.road = np.where(lab < surface_core.OFF, lab == surface_core.ROAD, own)
-            self.labels = lab
+            cnt = labels_store.route_labels(root, pid, rid, n=len(track.lat), counted=True)
+            d = labels_store.track_distance(np.asarray(track.lat, float), np.asarray(track.lon, float))
+            self.own = surface_core.own_of(lab, d)
+            self.road = np.where(cnt < surface_core.OFF, cnt == surface_core.ROAD, self.own == surface_core.ROAD)
+            self.labels, self.counted = lab, cnt
         elif flags is not None:
             self.road = flags
         by_search = self.searched is not None or flags is not None
@@ -949,20 +949,17 @@ def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
 
 
 def surface_out(c: Ctx) -> list[list] | None:
-    """[[from, to, "road" | "trail" | "dirt"], ...]: where a route's map labels put it, in the plan's direction and
-    display units; None without labels. Stretches the map says nothing about are left out."""
+    """[[from, to, "road" | "trail" | "dirt", assumed], ...]: where a route's map labels put it, in the plan's
+    direction and display units, gaps in the map as the plan counts them (``core.surface.band``); None without
+    labels."""
     if c.labels is None:
         return None
     d = labels_store.track_distance(np.asarray(c.points.lat, float), np.asarray(c.points.lon, float))
     total = float(d[-1])
-    runs = surface_core.runs_of(c.labels, d)
-    ends = [r[0] for r in runs[1:]] + [total]
-    names = {surface_core.ROAD: "road", surface_core.TRAIL: "trail", surface_core.DIRT: "dirt"}
     out = []
-    for (a, k), b in zip(runs, ends):
-        if k in names and b > a:
-            a, b = (total - b, total - a) if c.settings.reverse else (a, b)
-            out.append([a / c.unit_m, b / c.unit_m, names[k]])
+    for a, b, k, assumed in surface_core.band(c.labels, c.counted, d, c.own):
+        a, b = (total - b, total - a) if c.settings.reverse else (a, b)
+        out.append([a / c.unit_m, b / c.unit_m, k, assumed])
     return out
 
 

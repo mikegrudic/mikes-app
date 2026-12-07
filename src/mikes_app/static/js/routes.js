@@ -10,10 +10,12 @@ const GROUP = 'route'; // cursor-sync group for the profile and any strips under
 // Where a route's OpenStreetMap labels put it: a thin band under its elevation profile.
 const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
 const SURFACE_TIP = 'By OpenStreetMap, shown as a band along the bottom of the elevation profile: gray road, green trail, '
-  + 'brown dirt (counted as trail). Where there is no band the map shows no way.';
-const ribbonOf = (surface) => (surface || []).map(([a, b, k]) => [a, b, SURFACE_COLOURS[k]]);
+  + 'brown dirt (counted as trail). A thin band where the map shows no way or has no data yet, in the colour the plan '
+  + 'counts it as: a short gap between two stretches of one surface as that surface, else as most of the route.';
+const ribbonOf = (surface) => (surface || []).map(([a, b, k, assumed]) => [a, b, SURFACE_COLOURS[k], assumed]);
 const surfaceKey = () => h('span', { class: 'm-keys route-surfkey', title: SURFACE_TIP, hidden: true },
-  Object.entries(SURFACE_COLOURS).map(([k, c]) => h('span', { class: 'm-key' }, h('i', { class: 'm-swatch ribbon', style: `--c: ${c}` }), k)));
+  [...Object.entries(SURFACE_COLOURS).map(([k, c]) => h('span', { class: 'm-key' }, h('i', { class: 'm-swatch ribbon', style: `--c: ${c}` }), k)),
+    h('span', { class: 'm-key' }, h('i', { class: 'm-swatch ribbon thin', style: `--c: ${VGA.gray}` }), 'not on the map')]);
 
 // The selected route's files. The timed ones GET the plan the route's saved settings give, which is the plan the
 // Pacing Plan panel shows, so they work with any side tab open.

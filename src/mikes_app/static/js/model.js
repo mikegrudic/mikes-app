@@ -20,7 +20,8 @@ const SEND_TIP = 'Add this activity to the route list on Routes and Planning: it
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
 const SURFACE_TIP = 'The band along the bottom: where OpenStreetMap puts this trail run, as the fit models it. Dirt counts as '
-  + 'trail; where there is no band the map shows no way, and the run counts as trail.';
+  + 'trail. A thin band where the map shows no way or has no data yet, in the colour the fit counts it as: a short gap '
+  + 'between two stretches of one surface as that surface, else as trail, the run\'s own surface.';
 const STEEP_TIP = 'The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so it grows linearly on '
   + 'steep grades instead of ever faster. Off: the quadratic at every grade, as fits made before the option.';
 const RUN_PD_TIP = 'Fit p_d, the speed below which the slow stage does not build, as run fits made before the option did. '
@@ -679,9 +680,9 @@ export async function mount(el, ctx) {
     clear(in1.head, want.length === 1 ? h('span', { class: 'm-plottitle' }, want[0].label) : keys(in1Series.map(keyOf)));
     const in2 = grade ? strip('m-s-grade', plotBox('m-in')) : null;
     // where the map labels put the run, as the fit models it, in a thin band under the grade
-    const ribbon = (s.surface_band || []).map(([a, b, k]) => [a, b, SURFACE_COLOURS[k]]);
+    const ribbon = (s.surface_band || []).map(([a, b, k, assumed]) => [a, b, SURFACE_COLOURS[k], assumed]);
     const bandKey = ribbon.length ? h('span', { class: 'm-surfkey', title: SURFACE_TIP },
-      keys(Object.entries(SURFACE_COLOURS).map(([k, c]) => [k, c, 'ribbon']))) : null;
+      keys([...Object.entries(SURFACE_COLOURS).map(([k, c]) => [k, c, 'ribbon']), ['not on the map', VGA.gray, 'ribbon thin']])) : null;
     if (in2) clear(in2.head, h('span', { class: 'm-plottitle' }, grade.label), bandKey);
     else {
       charts.get('in2')?.destroy();

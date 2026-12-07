@@ -177,3 +177,25 @@ def test_viterbi_is_the_cheapest_path():
 
     brute = min(itertools.product(range(3), repeat=7), key=lambda p: cost(np.array(p)))
     assert cost(best) == pytest.approx(cost(np.array(brute)))
+
+
+def test_a_short_gap_between_two_stretches_of_one_surface_takes_it():
+    R, T, D, O, U = S.ROAD, S.TRAIL, S.DIRT, S.OFF, S.UNCOVERED
+    lab = np.array([R, R, O, U, R, T, O, D, D, R, O, T, O, O], np.int8)
+    d = np.arange(len(lab)) * 100.0
+    assert S.fill_gaps(lab, d).tolist() == [R, R, R, R, R, T, T, D, D, R, O, T, O, O]  # road-trail and the end stay
+    far = np.arange(len(lab)) * 1100.0  # the same gaps, each longer than FILL_M
+    assert S.fill_gaps(lab, far).tolist() == lab.tolist()
+
+
+def test_the_band_shows_gaps_as_they_count():
+    R, T, O = S.ROAD, S.TRAIL, S.OFF
+    lab = np.array([R, R, O, R, T, O, O, T, O], np.int8)
+    d = np.arange(len(lab)) * 100.0
+    cnt = S.fill_gaps(lab, d)
+    assert S.own_of(lab, d) == R  # three road steps, two trail
+    assert S.band(lab, cnt, d, T) == [
+        [0.0, 200.0, "road", False], [200.0, 300.0, "road", True], [300.0, 400.0, "road", False],
+        [400.0, 500.0, "trail", False], [500.0, 700.0, "trail", True], [700.0, 800.0, "trail", False],
+    ]  # the last sample, a gap at the end, counts as own (trail) but spans no distance
+    assert S.band(lab, cnt, d, R)[-1] == [700.0, 800.0, "trail", False]

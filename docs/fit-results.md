@@ -75,8 +75,9 @@ Error
 Inputs
 : For runs, pace and GAP, and grade; for rides, the power and cadence the model reads. Under a fit with
   **Trail offset Δ**, a trail run's grade plot carries a thin band along its bottom: grey where OpenStreetMap puts
-  the run on road, green on trail, brown on dirt (counted as trail), and none where the map shows no way, so the
-  run counts as trail. GAP takes each stretch's curve.
+  the run on road, green on trail, brown on dirt (counted as trail), and half as tall where the map shows no way or
+  has no data, in the colour the fit counts it as (see
+  [Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)). GAP takes each stretch's curve.
 
 Beside the plots, **Activity** gives the session's own numbers: distance, moving and elapsed time, pace and GAP
 under the selected fit, gain and loss, heart rate, heart-rate source and surface (for rides, power and work),

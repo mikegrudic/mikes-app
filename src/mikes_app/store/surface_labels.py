@@ -3,10 +3,13 @@
 A trail run's labels are ``profiles/<pid>/cache/surface/<aid>.json``, a route's ``routes/<rid>/surface.json``::
 
     {"classifier": VERSION, "file": [size, mtime_ns], "map": [...], "box": [s, w, n, e], "need": [tile keys],
-     "stretches": [[start, label], ...], "m": {"road": metres, "trail": ..., "dirt": ..., "off": ..., "uncovered": ...}}
+     "stretches": [[start, label], ...], "counted": [[start, label], ...],
+     "m": {"road": metres, "trail": ..., "dirt": ..., "off": ..., "uncovered": ...}}
 
 A run's stretches start at seconds from its first record, a route's at indices of its track points (route.gpx as
-read), labels being ``core.surface``'s ROAD, TRAIL, DIRT, OFF and UNCOVERED. "map" is the signature of the map data
+read), labels being ``core.surface``'s ROAD, TRAIL, DIRT, OFF and UNCOVERED. "stretches" are the map's labels,
+"counted" the same with short gaps filled (``core.surface.fill_gaps``): what the fit and the plan use, a gap left in
+them taking the run's or route's own surface. "map" is the signature of the map data
 in the box (``MapData.signature``): a record whose classifier, file or map data changed is stale, and the labelling
 job (``jobs/kinds/surface_labels.py``) labels it again. "need" lists the tiles not yet fetched under its uncovered
 stretches. A file that cannot be labelled gets a record with "error" and no stretches.
@@ -142,7 +145,7 @@ def label_track(maps: O.MapData, lat, lon, dist, dense: bool = False) -> dict:
     step = np.clip(np.diff(dist, prepend=dist[0]), 0, STEP_M)
     metres = {n: float(step[labels == k].sum()) for k, n in enumerate(S.NAMES)}
     return {"classifier": S.VERSION, "map": maps.signature(box), "box": box, "need": need, "labels": labels,
-            "m": metres}  # fmt: skip
+            "counted": S.fill_gaps(labels, dist), "m": metres}  # fmt: skip
 
 
 def activity_track(root: Path, pid: str, aid: str):
@@ -175,6 +178,7 @@ def label_run(root: Path, pid: str, aid: str, maps: O.MapData) -> dict:
         rec = {"classifier": S.VERSION, "error": str(e)}
     else:
         rec["stretches"] = S.runs_of(rec.pop("labels"), t)
+        rec["counted"] = S.runs_of(rec.pop("counted"), t)
     rec["file"] = key
     write_json(run_path(root, pid, aid), rec)
     return rec
@@ -201,6 +205,7 @@ def label_route(root: Path, pid: str, rid: str, maps: O.MapData) -> dict:
         rec = {"classifier": S.VERSION, "error": str(e)}
     else:
         rec["stretches"] = S.runs_of(rec.pop("labels"), np.arange(len(lat)))
+        rec["counted"] = S.runs_of(rec.pop("counted"), np.arange(len(lat)))
     rec["file"] = key
     write_json(route_path(root, pid, rid), rec)
     return rec
@@ -272,21 +277,22 @@ def run_labels(root: Path, pid: str, aid: str) -> dict | None:
 
 
 def trail_channel(rec: dict, t) -> np.ndarray:
-    """A trail run's "trail" channel at times ``t`` from its record: 0 on road, 1 on trail and dirt, and where the
-    map says nothing (off every way, or outside the map data) 1, the run's own surface."""
-    return (S.expand(rec["stretches"], t) != S.ROAD).astype(float)
+    """A trail run's "trail" channel at times ``t`` from its record's counted labels: 0 on road, 1 on trail and
+    dirt, and in a gap the map leaves (off every way, or outside the map data) 1, the run's own surface."""
+    return (S.expand(rec["counted"], t) != S.ROAD).astype(float)
 
 
 def digest(rec: dict | None) -> str | None:
     """A short fingerprint of a record's labels, for caches of what depends on them."""
     if not rec or "stretches" not in rec:
         return None
-    return hashlib.sha256(json.dumps(rec["stretches"]).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([rec["stretches"], rec.get("counted")]).encode()).hexdigest()[:16]
 
 
-def route_labels(root: Path, pid: str, rid: str, n: int | None = None) -> np.ndarray | None:
-    """Label per track point of a route whose record is of its file as it is and of this classifier; else None.
-    ``n``: the number of track points, when the caller has read them."""
+def route_labels(root: Path, pid: str, rid: str, n: int | None = None, counted=False) -> np.ndarray | None:
+    """Label per track point of a route whose record is of its file as it is and of this classifier, the map's or
+    (``counted``) with short gaps filled; else None. ``n``: the number of track points, when the caller has read
+    them."""
     from mikes_app.store import routes as R
 
     try:
@@ -298,4 +304,4 @@ def route_labels(root: Path, pid: str, rid: str, n: int | None = None) -> np.nda
         return None
     if n is None:
         n = len(route_track(root, pid, rid)[0])
-    return S.expand(rec["stretches"], np.arange(n))
+    return S.expand(rec["counted" if counted else "stretches"], np.arange(n))

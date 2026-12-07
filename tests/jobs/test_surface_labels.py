@@ -284,6 +284,14 @@ def test_routes_tiles_come_first_and_routes_are_labelled_before_the_runs_tiles(r
     assert read_json(L.route_path(root, "me", r))["need"] == [] and record(root, "1")["need"] == []
 
 
+def test_the_fit_reads_the_counted_labels():
+    """A gap the map leaves between two road stretches counts as road in a trail run's channel; others as trail."""
+    rec = {"stretches": [[0, S.ROAD], [10, S.OFF], [20, S.ROAD], [30, S.OFF]],
+           "counted": [[0, S.ROAD], [30, S.OFF]]}  # fmt: skip
+    ch = L.trail_channel(rec, np.arange(40.0))
+    assert np.all(ch[:30] == 0) and np.all(ch[30:] == 1)
+
+
 def test_a_failed_download_ends_the_job_and_keeps_the_labels(root, private_map_cache, monkeypatch):
     add(root, ("1_ACTIVITY.fit", run_fit(0, TRAIL_LEGS)))
     L.set_consent(root, "me", True)

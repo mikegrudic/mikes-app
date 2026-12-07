@@ -74,7 +74,10 @@ How
   Steps take the class around them. Every 5 m of the run, the distance to the nearest way of each class gives each
   class a cost; the cheapest sequence, each change of surface costing extra, picks the label, so a stretch changes
   surface at a junction, not wherever another way passes near. With no way within about 25 m the run is off the
-  map's ways, and where the map data does not reach it is unlabelled: either way a trail run counts as trail there.
+  map's ways, and where the map data does not reach it is unlabelled. Such a gap up to 2 km long between two
+  stretches of one surface counts as that surface (road between roads, trail between trail or dirt), so a road
+  mapped a little off its line, or a tile not downloaded yet, does not break a stretch; any other gap counts as
+  trail, a trail run's own surface.
 
 When
 : Once per activity, after each sync or import, after a run's surface is set to trail, and for everything not yet

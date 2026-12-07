@@ -99,7 +99,7 @@ def test_a_labelled_routes_profile_keys_its_band(app, tmp_path, private_map_cach
     key = app.locator(".route-surfkey")
     app.locator("#route-list tbody tr", has_text="Mapped").click()
     expect(key).to_be_visible()
-    for k in ("road", "trail", "dirt"):
+    for k in ("road", "trail", "dirt", "not on the map"):
         expect(key).to_contain_text(k)
     app.locator("#route-list tbody tr", has_text="Off the map").click()
     expect(key).to_be_hidden()

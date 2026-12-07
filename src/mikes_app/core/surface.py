@@ -19,7 +19,7 @@ are UNCOVERED. Each sample takes the label of the last anchor at or before it.
 import numpy as np
 from scipy.spatial import cKDTree
 
-VERSION = 1  # of classify and match together: labels stored under another version are recomputed
+VERSION = 2  # of classify, match and fill_gaps together: labels stored under another version are recomputed
 
 ROAD, TRAIL, DIRT, OFF, UNCOVERED = range(5)  # labels
 STEPS = 3  # a way class only: steps take their surroundings' label
@@ -31,6 +31,7 @@ SIGMA_M = 10.0
 CAP_M = 40.0
 OFF_M = 25.0
 SWITCH = 8.0
+FILL_M = 2000.0  # a gap in the labels up to this long between two stretches of one surface counts as that surface
 K = 8  # nearest pieces examined per anchor and class
 REACH_M = CAP_M + PIECE_M / 2 + 5.0  # a piece nearer than CAP_M has its midpoint within this
 EARTH_R = 6371000.0
@@ -213,6 +214,46 @@ def match(lat, lon, dist, index: Index, covered) -> np.ndarray | None:
     path[~cov] = UNCOVERED
     k = np.clip(np.searchsorted(an, np.arange(len(lat)), "right") - 1, 0, len(an) - 1)
     return path[k]
+
+
+def fill_gaps(labels, dist) -> np.ndarray:
+    """``labels`` with each gap (OFF or UNCOVERED samples in a row) at most FILL_M long, between two stretches of
+    one surface, given that surface: ROAD between roads, TRAIL between trail or dirt. A road mapped a little off its
+    line, or a tile not yet downloaded, then does not break a stretch. Other gaps are left for the caller's own
+    surface."""
+    labels = np.asarray(labels, np.int8)
+    dist = np.asarray(dist, float)
+    out = labels.copy()
+    gap = np.r_[False, labels >= OFF, False]
+    starts, ends = np.flatnonzero(np.diff(gap.astype(int)) == 1), np.flatnonzero(np.diff(gap.astype(int)) == -1)
+    for i0, i1 in zip(starts, ends):  # samples i0 .. i1 - 1
+        if i0 == 0 or i1 == len(labels) or dist[i1] - dist[i0 - 1] > FILL_M:
+            continue
+        a, b = labels[i0 - 1], labels[i1]
+        if a == ROAD and b == ROAD:
+            out[i0:i1] = ROAD
+        elif a in (TRAIL, DIRT) and b in (TRAIL, DIRT):
+            out[i0:i1] = TRAIL
+    return out
+
+
+def own_of(labels, dist) -> int:
+    """ROAD or TRAIL: the surface of most of the labelled distance (dirt counting as trail), road on a tie."""
+    labels, seg = np.asarray(labels)[:-1], np.diff(np.asarray(dist, float))
+    known = labels < OFF
+    return ROAD if seg[known & (labels == ROAD)].sum() >= seg[known].sum() / 2 else TRAIL
+
+
+def band(labels, counted, at, own) -> list[list]:
+    """[[from, to, "road" | "trail" | "dirt", assumed], ...] at positions ``at`` (ascending): the map's labels
+    where it has them, and each gap as it counts, ``counted``'s filled surface or else ``own``, with assumed true."""
+    labels, counted, at = np.asarray(labels), np.asarray(counted), np.asarray(at, float)
+    if not len(at):
+        return []
+    shown = np.where(counted < OFF, counted, own).astype(int)
+    runs = runs_of(shown * 2 + (labels >= OFF), at)
+    ends = [r[0] for r in runs[1:]] + [float(at[-1])]
+    return [[a, b, NAMES[k // 2], bool(k % 2)] for (a, k), b in zip(runs, ends) if b > a]
 
 
 def runs_of(values, at) -> list[list]:
