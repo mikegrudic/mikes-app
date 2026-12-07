@@ -11,9 +11,11 @@ from pydantic import BaseModel
 from mikes_app.server import fmt
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_places import start_lookup
+from mikes_app.server.routes_surfaces import start_labels
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store import places as P
+from mikes_app.store import surface_labels as L
 from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
@@ -147,11 +149,16 @@ def forecast_out(rec: dict) -> dict:
 def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
     """FIT files (or zips of them). New sessions of a sport with a current fit get their forecast error
     recorded; ``refit`` offers the fit request that would absorb them. Their places are looked up when the user
-    has agreed to that (``places_job``); ``ask_places`` says whether to ask, when the profile was never asked."""
+    has agreed to that (``places_job``); ``ask_places`` says whether to ask, when the profile was never asked. New
+    trail runs are labelled road or trail (``surfaces_job``), with map tiles downloaded when the user has agreed to
+    that; ``ask_surfaces`` says whether to ask."""
     root, units = request.app.state.root, _units(request, pid)
+    runner = request.app.state.runner
     out = A.add_files(root, pid, [(f.filename or "upload.fit", f.file.read()) for f in files])
     arr = F.on_arrival(root, pid, [r["id"] for r in out["added"]]) if out["added"] else {"forecasts": [], "refit": None}
-    places_job = start_lookup(root, request.app.state.runner, pid, auto=True) if out["added"] else None
+    places_job = start_lookup(root, runner, pid, auto=True) if out["added"] else None
+    trail = [r for r in out["added"] if L.wanted(r)]
+    surfaces_job = start_labels(root, runner, pid, fetch=True) if trail else None
     return NumpyJSONResponse({
         "added": [activity_out(r, units) for r in out["added"]],
         "skipped": out["skipped"],
@@ -159,6 +166,8 @@ def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
         "refit": arr["refit"],
         "places_job": places_job,
         "ask_places": P.should_ask(root, pid, out["added"]),
+        "surfaces_job": surfaces_job,
+        "ask_surfaces": L.should_ask(root, pid, out["added"]),
     })  # fmt: skip
 
 
@@ -173,7 +182,10 @@ def annotate(pid: str, aid: str, body: ActivityPatch, request: Request):
         kw["surface"] = body.surface
     if body.bad is not None:
         kw["bad"] = body.bad
-    row = A.annotate(request.app.state.root, pid, aid, **kw)
+    root = request.app.state.root
+    row = A.annotate(root, pid, aid, **kw)
+    if "surface" in kw and L.wanted(row):  # a run now on trail gets its labels
+        start_labels(root, request.app.state.runner, pid, fetch=True)
     return NumpyJSONResponse(activity_out(row, _units(request, pid)))
 
 

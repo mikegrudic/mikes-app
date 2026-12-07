@@ -32,7 +32,7 @@ ACTIVE = ("queued", "running")
 PUBLIC_KEYS = ("id", "kind", "status", "created", "started", "finished", "error", "n_events", "progress")
 KILL_GRACE_S = 3.0
 POLL_S = 0.2
-LIGHT_KINDS: frozenset[str] = frozenset({"garmin_sync", "place_lookup"})
+LIGHT_KINDS: frozenset[str] = frozenset({"garmin_sync", "place_lookup", "surface_labels"})
 
 _KIND_RE = re.compile(r"[a-z][a-z0-9_]*")
 

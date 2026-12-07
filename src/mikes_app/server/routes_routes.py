@@ -10,14 +10,17 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from mikes_app.core import surface as S
 from mikes_app.core.gpx import write_gpx
 from mikes_app.core.pacing import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.display import thin
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_activities import date_str, type_str
+from mikes_app.server.routes_surfaces import start_labels
 from mikes_app.store import activities
 from mikes_app.store import routes as store
+from mikes_app.store import surface_labels as labels
 from mikes_app.store.profiles import get_profile, get_settings
 
 router = APIRouter()
@@ -84,6 +87,7 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
         fallback_name=fallback or "Route",
         file_format="fit" if fit else "gpx",
     )
+    start_labels(request.app.state.root, request.app.state.runner, pid, fetch=True)  # where it is on road
     return summary(route, units)
 
 
@@ -102,6 +106,7 @@ def route_from_activity(pid: str, body: FromActivity, request: Request):
     info = [{"label": "From activity", "value": f"{when} {type_str(row)}"}]
     route = store.add_route(root, pid, write_gpx(replace(track, name=name)), name=name, source="activity",
                             metadata={"activity": body.aid, "info": info})  # fmt: skip
+    start_labels(root, request.app.state.runner, pid, fetch=True)
     return {**summary(route, units), "existing": False}
 
 
@@ -121,6 +126,32 @@ def display_track(track: dict, units: str) -> dict:
     return thin(out, len(track["dist_m"]))
 
 
+def surface_out(root, pid: str, rid: str, units: str) -> list[list] | None:
+    """[[from, to, "road" | "trail" | "dirt"], ...] in display distance: where the route's map labels put it (none
+    for a route a search found, or one not labelled yet); stretches the map says nothing about are left out."""
+    lab = labels.route_labels(root, pid, rid)
+    if lab is None:
+        return None
+    lat, lon = labels.route_track(root, pid, rid)
+    d = labels.track_distance(lat, lon) / UNIT_M["mi" if units == "imperial" else "km"]
+    runs = S.runs_of(lab, d)
+    ends = [r[0] for r in runs[1:]] + [float(d[-1])]
+    names = {S.ROAD: "road", S.TRAIL: "trail", S.DIRT: "dirt"}
+    return [[x0, x1, names[k]] for (x0, k), x1 in zip(runs, ends) if k in names and x1 > x0]
+
+
+def surface_str(stretches) -> str | None:
+    """``trail 77 %, road 23 %``: the shares of a route's labelled distance."""
+    if not stretches:
+        return None
+    by = {}
+    for a, b, k in stretches:
+        k = "trail" if k == "dirt" else k
+        by[k] = by.get(k, 0.0) + b - a
+    total = sum(by.values())
+    return ", ".join(f"{k} {100 * v / total:.0f} %" for k, v in sorted(by.items(), key=lambda kv: -kv[1]))
+
+
 @router.get("/api/p/{pid}/routes/{rid}")
 def route_detail(pid: str, rid: str, request: Request):
     root, units = request.app.state.root, _units(request, pid)
@@ -131,6 +162,8 @@ def route_detail(pid: str, rid: str, request: Request):
         "track": display_track(store.get_track(root, pid, rid, smoothing), units),
         "waypoints": route["waypoints"],
         "info": route.get("metadata", {}).get("info", []),
+        "surface": (surface := surface_out(root, pid, rid, units)),
+        "surface_str": surface_str(surface),
     })  # fmt: skip
 
 

@@ -26,6 +26,7 @@ from mikes_app.server import (
     routes_predict,
     routes_routes,
     routes_share,
+    routes_surfaces,
     routes_update,
     routes_workouts,
 )
@@ -100,6 +101,7 @@ def create_app(data_root=None) -> FastAPI:
         routes_predict,
         routes_geocode,
         routes_places,
+        routes_surfaces,
         routes_share,
         routes_update,
     ):

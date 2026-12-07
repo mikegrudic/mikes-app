@@ -18,7 +18,8 @@ Events besides ``progress``: ``{"type": "found", "sport", "found", "new"}`` per 
 ``{"type": "downloaded", "id", "sport"}`` per file. Result: {"downloaded": {sport: n}, "found": {sport: n}, "n_new",
 "present": n, "skipped": n, "dates": [first, last] | null, "library_was_empty": bool (no activity, synced or
 imported, before this sync), "recent": {sport: n new within RECENT_DAYS}, "fit_note": str | null (see ``fit_note``),
-"summary": str, "ask_places": bool (``places.should_ask``), "forecasts": [...], "refit": {sport: fit request} | null}.
+"summary": str, "ask_places": bool (``places.should_ask``), "ask_surfaces": bool (``surface_labels.should_ask``),
+"forecasts": [...], "refit": {sport: fit request} | null}.
 """
 
 import fcntl
@@ -32,6 +33,7 @@ from mikes_app.jobs import JobError
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store import places as P
+from mikes_app.store import surface_labels as L
 
 SEARCH = {"run": ("running", None), "ride": ("cycling", "virtual_ride")}  # (activity type, type key)
 NOUN = {"run": ("run", "runs"), "ride": ("virtual ride", "virtual rides")}
@@ -301,6 +303,7 @@ def run(ctx):
         "fit_note": fit_note(n_present == 0, downloaded, recent),
         "summary": text,
         "ask_places": P.should_ask(root, pid, [rows[a] for a in new_ids if a in rows]),
+        "ask_surfaces": L.should_ask(root, pid, [rows[a] for a in new_ids if a in rows]),
         **arrival,
     }
 
