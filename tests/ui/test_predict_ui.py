@@ -156,6 +156,8 @@ def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
     app.locator(".pred-hr-plot canvas").first.wait_for()
     assert app.locator(".pred-steps tbody tr").count() == 8
     assert app.locator(".pred-keys .pred-key.band").all_inner_texts() == ["68 %", "95 %"]
+    expect(app.locator(".pred-record-key")).to_be_hidden()  # nothing would break a record
+    assert app.locator(".pred-hr-plot").evaluate("el => el.chart.spans()") == []
     assert "heat, altitude" in app.locator(".pred-excluded").inner_text()
     first = app.locator(".pred-steps tbody tr").first.locator("td").all_inner_texts()
     assert first[1] == "10min easy" and "(" in first[-2] and "–" in first[-1]
@@ -222,6 +224,7 @@ def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
     # both repetitions hatched on the result's charts
     for plot in (".pred-intensity-plot", ".pred-hr-plot"):
         assert app.locator(plot).evaluate("el => el.chart.spans()") == [[0, 5, "#808000"], [10, 15, "#808000"]]
+    expect(app.locator(".pred-record-key")).to_be_visible()
 
     # a slower step: nothing flagged
     type_workout(app, "5min easy\n2x\n  5min @ 9:00/mi\n  2min jog\n")
@@ -267,6 +270,22 @@ def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp
     box = plot.locator(".u-over").bounding_box()
     tip = plot.locator(".chart-tip")
     app.mouse.move(box["x"] + box["width"] * 11.25 / 17.5, box["y"] + box["height"] / 2)
-    expect(tip).to_have_text(re.compile(r"^11:\d\d\nPace \(/mi\) \d:\d\d /mi\n  Faster than your best 2:\d\d$"))
+    name = r"2:\d\d at \d:\d\d /mi GAP: faster than your best 2:\d\d, \d:\d\d /mi"
+    expect(tip).to_have_text(re.compile(rf"^11:\d\d\nPace \(/mi\) \d:\d\d /mi\n  {name}$"))
     app.mouse.move(box["x"] + box["width"] * 5 / 17.5, box["y"] + box["height"] / 2)
     expect(tip).to_have_text(re.compile(r"^\d:\d\d\nPace \(/mi\) 10:00 /mi$"))
+
+    # and on the heart-rate forecast's timeline, with a note under it
+    app.locator(".pred-base-value").filter(has_text="±").wait_for()
+    app.get_by_role("button", name="Predict", exact=True).click()
+    hr = app.locator(".pred-hr-plot")
+    hr.locator(".u-over").wait_for()
+    assert hr.evaluate("el => el.chart.spans()") == [[10, 12.5, "#808000"]]
+    expect(app.locator(".pred-record-key")).to_be_visible()
+    expect(app.locator(".pred-record-key")).to_have_text(re.compile("windows that would break a record"))
+    box = hr.locator(".u-over").bounding_box()
+    tip = hr.locator(".chart-tip")
+    app.mouse.move(box["x"] + box["width"] * 11.25 / 17.5, box["y"] + box["height"] / 2)
+    expect(tip).to_have_text(re.compile(rf"^11:\d\d\nMedian \d+ bpm \(.*\)\n  {name}$"))
+    app.mouse.move(box["x"] + box["width"] * 14 / 17.5, box["y"] + box["height"] / 2)
+    expect(tip).not_to_have_text(re.compile("faster than"))

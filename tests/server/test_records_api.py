@@ -89,8 +89,9 @@ def test_a_step_faster_than_the_best_for_its_duration_is_flagged(seeded):
     r = parse(seeded, f"3x\n  5min @ {mmss(fast)}/mi\n  5min rest\n5min @ {mmss(slow)}/mi\n")
     best = f"faster than your best 5:00 ({fmt.pace(pace / MI, 'imperial')}, {on})"
     text = f"5:00 from 0:00 to 5:00 (line 2) at {mmss(fast)} /mi GAP: {best}"
+    name = f"5:00 at {mmss(fast)} /mi GAP: faster than your best 5:00, {fmt.pace(pace / MI, 'imperial')}"
     (w,) = personal(r)
-    assert w == {"kind": "personal", "text": text, "name": "Faster than your best 5:00", "lines": [2],
+    assert w == {"kind": "personal", "text": text, "name": name, "lines": [2],
                  "steps": [0, 2, 4], "window": [0.0, 5.0], "spans": [[0.0, 5.0], [10.0, 15.0], [20.0, 25.0]]}  # fmt: skip
     # the rows as executed: each repetition of the step
     assert [bool(s["records"]) for s in r["steps"]] == [True, False, True, False, True, False, False]

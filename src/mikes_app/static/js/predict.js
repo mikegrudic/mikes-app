@@ -178,6 +178,8 @@ export function mount(el, ctx) {
   const intensityPlot = h('div', { class: 'pred-intensity-plot' });
   const hrHead = h('div', { class: 'strip-head' }, h('span', {}, 'Heart rate (bpm)'), h('span', { class: 'pred-keys' }));
   const hrPlot = h('div', { class: 'pred-hr-plot' });
+  const recordKey = h('p', { class: 'pred-record-key', hidden: true }, h('span', { class: 'pred-key hatch' }, h('i')),
+    'Hatched: windows that would break a record, listed under the workout. The tooltip names the record.');
   const excluded = h('p', { class: 'pred-excluded' });
   const thresholdIn = h('input', { type: 'number', class: 'pred-num', min: 60, max: 230, step: 1, value: load('predict-threshold', '') });
   const thresholdOut = h('span', { class: 'pred-threshold-out' });
@@ -192,7 +194,7 @@ export function mount(el, ctx) {
   const resultBody = h('div', { class: 'pred-result-body', hidden: true },
     resultHead,
     h('div', { class: 'strip pred-intensity' }, intensityHead, intensityPlot),
-    h('div', { class: 'strip pred-hr' }, hrHead, hrPlot),
+    h('div', { class: 'strip pred-hr' }, hrHead, hrPlot, recordKey),
     excluded,
     h('div', { class: 'field-row pred-row pred-threshold' }, h('label', { for: (thresholdIn.id = id('thr')) }, 'Time above'),
       thresholdIn, h('span', {}, 'bpm:'), thresholdOut, wholeOut),
@@ -535,6 +537,7 @@ export function mount(el, ctx) {
     }
     clear(hrHead.lastChild, keys);
     resultCharts.push(chart(hrPlot, { group, zoom: true, series, bands, data, spans: recordSpans(warnings), x: { label: xLabel, format: c.x_format }, y: { format: c.y_format } }));
+    recordKey.hidden = !warnings.some((w) => w.spans.length);
 
     excluded.textContent = r.excluded;
     thresholdOut.textContent = r.threshold ? r.threshold.str : '—';

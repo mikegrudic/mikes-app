@@ -143,22 +143,22 @@ def _lines_str(written: list[int], lines: list[int]) -> str:
 
 
 def _warning(f: R.Flag, of: list[int], lines: list[int], units: str) -> dict:
-    """A flag as the UI shows it: ``text`` in full, ``name`` for a chart's tooltip, the ``lines`` and executed
-    ``steps`` its spans touch, its ``window`` and ``spans`` in minutes."""
-    dur = fmt.duration(f.duration_s)
+    """A flag as the UI shows it: ``text`` in full, ``name`` without the times and lines for a chart's tooltip, the
+    ``lines`` and executed ``steps`` its spans touch, its ``window`` and ``spans`` in minutes."""
+    dur, gap = fmt.duration(f.duration_s), f"{fmt.pace(1.0 / f.gap, units)} GAP"
     where = _lines_str(sorted({of[j] for j in f.steps}), lines)
-    head = (f"{dur} from {fmt.duration(f.start_s)} to {fmt.duration(f.start_s + f.duration_s)} ({where}) at "
-            f"{fmt.pace(1.0 / f.gap, units)} GAP")  # fmt: skip
+    at = f"from {fmt.duration(f.start_s)} to {fmt.duration(f.start_s + f.duration_s)} ({where})"
     if f.kind == "personal":
-        name = f"faster than your best {dur}"
-        text = f"{head}: {name} ({fmt.pace(1.0 / f.speed, units)}, {f.on.isoformat()})"
+        what, rec = f"faster than your best {dur}", fmt.pace(1.0 / f.speed, units)
+        text = f"{dur} {at} at {gap}: {what} ({rec}, {f.on.isoformat()})"
     else:
-        name = f"faster than the world record for {fmt.distance(f.distance_m, units)}" + " on the flat" * f.graded
-        text = f"{head}: {name} ({fmt.duration(f.wr_s)})"
+        what = f"faster than the world record for {fmt.distance(f.distance_m, units)}" + " on the flat" * f.graded
+        rec = fmt.duration(f.wr_s)
+        text = f"{dur} {at} at {gap}: {what} ({rec})"
     return {
         "kind": f.kind,
         "text": text,
-        "name": name[0].upper() + name[1:],
+        "name": f"{dur} at {gap}: {what}, {rec}",
         "lines": sorted({lines[of[j]] for j in f.span_steps}),
         "steps": list(f.span_steps),
         "window": [f.start_s / 60.0, (f.start_s + f.duration_s) / 60.0],
