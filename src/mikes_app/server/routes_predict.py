@@ -394,9 +394,10 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     """The Predict tab's forecast with its defaults (current run fit, today, trend baseline) along the plan these
     settings give, against distance. A fit that cannot predict comes back as ok false with the reason.
 
-    Under a joint fit, a plan on one surface is Predict's on that surface. A searched route is each surface where
-    the search found it, on one baseline: the road runs' trend, with the trail offset (``core.offset``, under each
-    draw a bootstrap replicate) added on trail, as Average TAP has it."""
+    Under a joint fit, a plan on one surface is Predict's on that surface. A route with road flags (a search's, or
+    map labels) is each surface where they put it, on one baseline: the road runs' trend, with the trail offset
+    added on trail as Average TAP has it: a fit's own delta_t, which its model adds, else the time-matched offset
+    (``core.offset``, under each draw a bootstrap replicate)."""
     root = request.app.state.root
     c = Ctx(root, pid, rid, body)
     if _fits().get_current(root, pid, "run") is None:
@@ -408,7 +409,8 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
             session, _ = pr.plan_from_route(c.plan, trail=c.tap.trail_mask(c.plan.profile))
             K, on = len(fc.fit.ensemble.draws), session.channels["trail"]
             offs = c.tap.draws[:, 0] if c.tap.n_draws == K else np.full(K, c.tap.offset)
-            base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn(), extra=np.outer(offs, on))
+            extra = None if c.tap.fitted else np.outer(offs, on)  # the model adds its delta_t on trail itself
+            base, pred = forecast_hr(fc, session, dt.date.today(), BaselineIn(), extra=extra)
         else:
             session, _ = pr.plan_from_route(c.plan)
             fc = FitCtx(root, pid, "run", surface=plan_surface(c, root, pid))
@@ -427,9 +429,12 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     ]
     if mixed:
         pct = 100 * c.plan.trail_m / c.plan.distance_m
-        notes.insert(2, f"Run on trail on {pct:.0f} % of the route, road elsewhere, as the search found it: each "
-                        f"surface's grade curve, and the road runs' baseline trend with the trail offset "
-                        f"({c.tap.offset:+.1f} bpm, time-matched) added on trail.")  # fmt: skip
+        found = "the search found it" if c.searched is not None else "OpenStreetMap shows it"
+        off = "the fit's trail offset Δ" if c.tap.fitted else "the trail offset"
+        how = "" if c.tap.fitted else ", time-matched"
+        notes.insert(2, f"Run on trail on {pct:.0f} % of the route, road elsewhere, as {found}: each surface's grade "
+                        f"curve, and the road runs' baseline trend with {off} ({c.tap.offset:+.1f} bpm{how}) added on "
+                        "trail.")  # fmt: skip
     elif fc.joint:
         on = fc.surface
         notes.insert(2, f"Run on {on}, as the plan's grade adjustment is: the fit's {on} grade curve, and the trend "

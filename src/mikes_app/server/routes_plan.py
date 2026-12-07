@@ -28,6 +28,7 @@ from hrmodel.sessions import GAP_S
 from pydantic import BaseModel, Field
 
 from mikes_app.core import pacing
+from mikes_app.core import surface as surface_core
 from mikes_app.core.curves import for_search
 from mikes_app.core.fit_course import course_fit
 from mikes_app.core.gpx import Track, read_gpx, write_gpx
@@ -39,6 +40,7 @@ from mikes_app.server.routes_curves import curve_out, support_str
 from mikes_app.store import curves as curve_store
 from mikes_app.store import profiles as profile_store
 from mikes_app.store import routes as route_store
+from mikes_app.store import surface_labels as labels_store
 from mikes_app.store.fs import NotFound
 from mikes_app.store.profiles import get_profile
 
@@ -168,17 +170,22 @@ def _tap_of(d: str, mtime: float) -> tuple[pacing.Tap | None, str | None]:
     model = fs.model_for(fit)
     if not fs.is_joint(model):
         return None, "the current run fit has one grade curve; Road + trail with Separate grade curves gives TAP"
-    off = O.of_fit(fit, fs.fit_surfaces(read_json(f"{d}/meta.json")))
-    if off is None:
-        return None, "the current run fit has runs of one surface only, so no trail offset"
 
     def params(th):
         k, _, dd, p_d, tau_w = th[:5]
         return [k, dd * tau_w, p_d]
 
     ens = fit.ensemble
+    have = ens is not None and len(ens.draws)
+    if "delta_t" in fit.free:  # the fit's own offset on trail stretches, under each of its draws
+        j = fit.names.index("delta_t")
+        draws = np.array([[th[j], *params(th)] for th in ens.draws], float) if have else None
+        return pacing.Tap(float(fit.theta[j]), *params(fit.theta), draws=draws, fitted=True), None
+    off = O.of_fit(fit, fs.fit_surfaces(read_json(f"{d}/meta.json")))
+    if off is None:
+        return None, "the current run fit has runs of one surface only, so no trail offset"
     draws = None
-    if ens is not None and len(ens.draws):
+    if have:
         offs = off.draws[np.arange(len(ens.draws)) % len(off.draws)]
         draws = np.array([[o, *params(th)] for o, th in zip(offs, ens.draws)], float)
     return pacing.Tap(off.value, *params(fit.theta), draws=draws), None
@@ -200,10 +207,16 @@ def tap_source(root, pid) -> tuple[pacing.Tap | None, str | None]:
 def plan_surface(c, root, pid) -> str:
     """The surface a plan is for, as a joint fit reads it: trail when its grade adjustment is a trail one (stored
     for trail, a joint fit's trail curve, or the current trail adjustment and not also the current road one) or,
-    planned as searched, when most of the route is trail; else road."""
-    if c.searched is not None:
+    planned with the route's road flags (as searched, or by its map labels), when most of the route is trail; else
+    road."""
+    if c.plan.profile.road is not None:
         ds = np.diff(c.plan.profile.distance)
         return "trail" if ds[~c.plan.profile.road].sum() > ds.sum() / 2 else "road"
+    return curve_surface(c, root, pid)
+
+
+def curve_surface(c, root, pid) -> str:
+    """plan_surface by the grade adjustment alone."""
     cur = curve_store.get_current(root, pid)
     trail = c.curve_info["surface"] == "trail" or c.curve.meta.get("fit_curve") == "trail"
     return "trail" if trail or c.curve_id == cur["trail"] != cur["road"] else "road"
@@ -247,10 +260,19 @@ class Ctx:
             self.curve_info = curve_store.describe(self.curve_id, self.curve)
             n, what = self.curve_info["n_draws"], self.curve_info["name"]
         target = parse_target(s.target, self.unit) if s.target else None
-        # TAP: trail where the search found it, else where the grade adjustment says
+        # an imported route's road and trail by its map labels, where the map knows; elsewhere the plan's own surface
+        self.road = self.labels = None
+        if self.searched is None and self.searchable is None:
+            lab = labels_store.route_labels(root, pid, rid)
+            if lab is not None and len(lab) == len(track.lat) and np.any(lab < surface_core.OFF):
+                own = curve_surface(self, root, pid) == "road"
+                self.road = np.where(lab < surface_core.OFF, lab == surface_core.ROAD, own)
+                self.labels = lab
+        # TAP: trail where the search found it or the map shows it, else where the grade adjustment says
         tap, self.tap_why = tap_source(root, pid)
         if tap is not None:
-            tap = dataclasses.replace(tap, surface="segments" if self.searched else plan_surface(self, root, pid))
+            mixed = self.searched is not None or self.road is not None
+            tap = dataclasses.replace(tap, surface="segments" if mixed else curve_surface(self, root, pid))
         self.tap = tap
         self.interval_label = INTERVAL_LABEL
         if target and target[0] == "tap":
@@ -288,7 +310,9 @@ class Ctx:
             level=s.level / 100.0,
         )
         curve = (self.curves["road"], self.curves["trail"]) if self.searched else self.curve
-        self.plan = pacing.plan(track, curve, self.settings, waypoints, searched=self.searched, tap=self.tap)
+        self.plan = pacing.plan(
+            track, curve, self.settings, waypoints, searched=self.searched, tap=self.tap, road=self.road
+        )
         self.points = track
         self.waypoints = waypoints
 
@@ -401,13 +425,15 @@ def tap_delta_str(c: Ctx) -> str:
 def tap_delta_tip(c: Ctx) -> str:
     p, t = c.plan, c.tap
     u = 1.0 / p.avg_tap_s_per_m
-    where = {"segments": "on the trail the search found", "trail": "on all of it: its grade adjustment is a trail "
-             "one", "road": "nowhere: its grade adjustment is a road one"}[t.surface]  # fmt: skip
+    found = "the search found" if c.searched is not None else "OpenStreetMap shows"
+    where = {"segments": f"on the trail {found}", "trail": "on all of it: its grade adjustment is a trail one",
+             "road": "nowhere: its grade adjustment is a road one"}[t.surface]  # fmt: skip
     trail_gap = fmt.pace(1.0 / (u - p.tap_delta), c.units) if u > p.tap_delta else fmt.MISSING
-    lvl = f" Interval: {round(100 * c.settings.level)} % over the fit's draws and the offset's bootstrap." if (
-        p.tap_delta_ci) else ""  # fmt: skip
+    over = "the fit's draws" if t.fitted else "the fit's draws and the offset's bootstrap"
+    lvl = f" Interval: {round(100 * c.settings.level)} % over {over}." if p.tap_delta_ci else ""
+    off = "trail offset Δ, fitted on trail stretches" if t.fitted else "trail offset"
     return (f"How much slower trail runs than the TAP, in flat-equivalent speed, for the same steady heart rate: the "
-            f"current run fit's trail offset, {t.offset:+.1f} bpm, over its heart rate per unit of effort at this "
+            f"current run fit's {off}, {t.offset:+.1f} bpm, over its heart rate per unit of effort at this "
             f"pace. Trail GAP at the average TAP: {trail_gap}. This plan counts trail {where}.{lvl}")  # fmt: skip
 
 
@@ -792,6 +818,24 @@ def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
     return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}
 
 
+def surface_out(c: Ctx) -> list[list] | None:
+    """[[from, to, "road" | "trail" | "dirt"], ...]: where a route's map labels put it, in the plan's direction and
+    display units; None without labels. Stretches the map says nothing about are left out."""
+    if c.labels is None:
+        return None
+    d = labels_store.track_distance(np.asarray(c.points.lat, float), np.asarray(c.points.lon, float))
+    total = float(d[-1])
+    runs = surface_core.runs_of(c.labels, d)
+    ends = [r[0] for r in runs[1:]] + [total]
+    names = {surface_core.ROAD: "road", surface_core.TRAIL: "trail", surface_core.DIRT: "dirt"}
+    out = []
+    for (a, k), b in zip(runs, ends):
+        if k in names and b > a:
+            a, b = (total - b, total - a) if c.settings.reverse else (a, b)
+            out.append([a / c.unit_m, b / c.unit_m, names[k]])
+    return out
+
+
 def as_searched_out(c: Ctx) -> dict | None:
     """What the panel says about an as-searched plan; None for an ordinary one."""
     if not c.searched:
@@ -845,6 +889,7 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
         "default_target": {"field": "time", "text": hms(p.default_time_s)},
         "metrics": metrics(c, body.overlay),
         "notes": notes(c, body),
+        "surface": surface_out(c),
         "track": thin({
             "lat": prof.lat,
             "lon": prof.lon,

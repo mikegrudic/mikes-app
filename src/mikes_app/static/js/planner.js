@@ -524,7 +524,7 @@ export function mount(el, ctx) {
     clear(colourLegend, res.map_colour ? res.map_colour.legend.map((l) =>
       h('span', { class: 'plan-swatch' }, h('i', { style: { background: l.color } }), l.label)) : null);
 
-    ctx.showTrack?.(res.track, res.map_colour);
+    ctx.showTrack?.(res.track, res.map_colour, res.surface);
     renderMetrics(res);
     renderStrips(res);
     renderSplits(res);
@@ -732,6 +732,9 @@ export function mount(el, ctx) {
   });
   ctx.bus.on('settings-changed', () => {
     if (rid && last) run();
+  });
+  ctx.bus.on('route-surfaces-changed', (r) => {
+    if (r === rid && last) run(); // its map labels arrived: TAP and the HR strip read them
   });
   const fitsChanged = () => {
     hr.key = null; // a new fit can change the forecast, a renamed one its note

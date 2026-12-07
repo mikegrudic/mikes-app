@@ -189,8 +189,9 @@ def _speed_at(y, k, slow, p_d):
 @dataclass(eq=False)
 class Tap:
     """What TAP needs from a joint road + trail fit: the trail offset (bpm) and the steady state's k, slow = d tau_w
-    and p_d, at the estimate and under ``draws`` (K, 4) in that order; and ``surface``, where the plan is trail:
-    "road" (nowhere), "trail" (everywhere) or "segments" (a searched route's flags)."""
+    and p_d, at the estimate and under ``draws`` (K, 4) in that order; ``fitted``, whether the offset is the fit's
+    own delta_t (else matched by date from its baselines); and ``surface``, where the plan is trail: "road"
+    (nowhere), "trail" (everywhere) or "segments" (the route's own road flags: a search's, or map labels)."""
 
     offset: float
     k: float
@@ -198,6 +199,7 @@ class Tap:
     p_d: float
     draws: np.ndarray | None = None
     surface: str = "road"
+    fitted: bool = False
 
     @property
     def n_draws(self) -> int:
@@ -597,7 +599,7 @@ def _interval(values, level):
 # ---------------------------------------------------------------- plan
 
 
-def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap=None):
+def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap=None, road=None):
     """Even-effort pacing plan for ``track`` (a gpx.Track) under ``curve`` (a curves.GradeCurve).
 
     With curve draws, every draw goes through the same allocation and the plan carries intervals:
@@ -612,13 +614,16 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     Each draw allocates time by its own biased factor and measures its GAP figures by its own unbiased one.
 
     ``tap`` (a Tap) adds the average TAP and allows a TAP target, whose draws pair the curve's with the Tap's by
-    index (a curve without draws gives its best estimate in each)."""
+    index (a curve without draws gives its best estimate in each).
+
+    ``road`` (per track point) flags road points of an ordinary plan, for a Tap on "segments" (a searched route
+    carries its own)."""
     s = settings
     s.validate()
     if searched is None:
         if isinstance(curve, tuple):
             raise ValueError("a (road, trail) pair of curves needs the route's surfaces (searched)")
-        profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse)
+        profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse, road=road)
     else:
         road_curve, trail_curve = curve if isinstance(curve, tuple) else (curve, curve)
         as_scored = SimpleNamespace(lat=track.lat, lon=track.lon, ele=searched.elevation, time=track.time)

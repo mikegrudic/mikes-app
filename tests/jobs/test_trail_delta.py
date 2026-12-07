@@ -1,6 +1,6 @@
 """Joint fits with the trail offset Δ (trail_delta): trail runs' map labels per sample, Δ fitted from the runs that
-switch surface, requests without the option keeping their old meaning, and the rolling cache. Synthetic runs along
-the made-up map of tests/core/test_surface.py."""
+switch surface, requests without the option keeping their old meaning, the rolling cache, and Average TAP and the
+plan of a labelled route reading Δ. Synthetic runs along the made-up map of tests/core/test_surface.py."""
 
 import importlib.util
 import json
@@ -18,8 +18,10 @@ from mikes_app.jobs.kinds import fit as fit_kind
 from mikes_app.jobs.kinds import rolling_fit
 from mikes_app.jobs.kinds import surface_labels as label_job
 from mikes_app.server.app import create_app
+from mikes_app.server.routes_plan import tap_source
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
+from mikes_app.store import routes as R
 from mikes_app.store import surface_labels as L
 from mikes_app.store.fs import write_json
 from mikes_app.store.profiles import create_profile
@@ -224,3 +226,38 @@ def test_parameters_view_shows_delta_and_the_remainder(lib, fits):
         assert r"\Delta_{\mathrm{t}}" in s["equations"]["latex"]
         o = c.get(f"/api/p/me/fits/{old}").json()
         assert "delta_t" not in [p["name"] for p in o["params"]] and "trail_offset" in {d["key"] for d in o["derived"]}
+
+
+def test_average_tap_uses_delta(lib, fits):
+    root, _, cache = lib
+    new, old = fits
+    F.set_current(root, "me", "run", new)
+    f = F.load_fit(root, "me", new)
+    j = f.names.index("delta_t")
+    tap, why = tap_source(root, "me")
+    assert why is None and tap.fitted and tap.offset == pytest.approx(f.theta[j])
+    assert np.array_equal(tap.draws[:, 0], f.ensemble.draws[:, j]) and tap.n_draws == 32
+    F.set_current(root, "me", "run", old)
+    tap, _ = tap_source(root, "me")
+    assert not tap.fitted and tap.offset != pytest.approx(f.theta[j], abs=1e-6)
+
+
+def test_a_labelled_route_plans_trail_where_the_map_shows_it(lib, fits):
+    root, _, cache = lib
+    new, _ = fits
+    F.set_current(root, "me", "run", new)
+    rid = R.add_route(root, "me", sl.route_gpx(((-800, 0), (0, 0), (0, 1400)), step=20.0))["id"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(vcore, "CACHE_DIR", cache)
+        mp.setenv("VERTMAXXER_CACHE", str(cache))
+        assert label_job.run(sl.Ctx(root))["routes"] == 1
+    with TestClient(create_app(root)) as c:
+        p = c.post(f"/api/p/me/routes/{rid}/plan", json={"target": {"field": "tap", "text": "10:00"}}).json()
+        assert {r["key"] for r in p["metrics"]} >= {"tap", "delta"}
+        assert p["surface"][0][2] == "road" and p["surface"][-1][2] in ("trail", "dirt")  # the track at the end
+        delta = next(r for r in p["metrics"] if r["key"] == "delta")
+        assert "OpenStreetMap shows" in delta["tip"] and "Δ" in delta["tip"]
+        hr = c.post(f"/api/p/me/routes/{rid}/plan/hr", json={}).json()
+        assert hr["ok"] and any("as OpenStreetMap shows it" in n for n in hr["notes"])
+        d = c.get(f"/api/p/me/routes/{rid}").json()
+        assert d["surface"] and d["surface_str"].startswith("trail")
