@@ -79,15 +79,15 @@ WHERE = {
 STEEP_LABEL = "Linear on steep grades"  # the Fit form's name for hrmodel's grade form "quad_linear"
 STEEP_Q = r"\begin{cases} g^2 & |g| < 0.25 \\ 0.5\,|g| - 0.0625 & |g| \ge 0.25 \end{cases}"  # in place of g^2
 STEEP_NOTE = (
-    "Linear on steep grades: the grade factor is the quadratic up to ±25 % and its tangent line beyond, "
-    "so past ±25 % it rises by a + 0.5 b per unit of grade uphill and by 0.5 c − a per unit of descent, "
-    "not ever faster. b and c are its curvature on the flat, as without the option."
+    "Linear on steep grades: the grade factor is the quadratic up to ±25 % and its tangent line beyond. "
+    "Past ±25 % it rises by a + 0.5 b per unit of grade uphill and by 0.5 c − a per unit of descent, "
+    "instead of ever faster. b and c are its curvature on the flat, as without the option."
 )
 
 DELTA_NOTE = (
-    "Δ_t raises the equilibrium on trail: [trail] is 1 where the run is on trail by the OpenStreetMap labels "
-    "(on a trail run, also where the map shows no way) and 0 on road, so a trail run's road stretches take "
-    "the road curve f and no Δ_t."
+    "Δ_t raises the equilibrium on trail. [trail] is 1 where the map labels put the run on trail (on a trail "
+    "run, also where the map shows no way) and 0 on road, so a trail run's road stretches take the road curve "
+    "f and no Δ_t."
 )
 TAU_HR_NOTE = ("τ is the fast time constant at 145 bpm, β_τ its change per 10 bpm on a log scale: τ(HR) = τ · "
                "exp(β_τ (HR − 145) / 10), for rising and falling heart rate alike, with HR the modeled heart rate.")
@@ -272,12 +272,12 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
     notes = [
         (
             f"h: one baseline per {per}, {n_seg} in all ({bpm(min(hs))} to {bpm(max(hs))} bpm by session). Listed is "
-            "the typical one, their weighted median, as the derived quantities and the response use; Trends plots "
-            "them all and their trend."
+            "the typical one, their weighted median, which the derived quantities and the response use. Trends "
+            "plots them all, with their trend."
             + (
-                " Trail runs' baselines run higher: the derived quantities are given on road at the road runs' "
-                "typical baseline and on trail the trail offset above it, each trail run measured against the road "
-                "trend at its date."
+                " Trail runs' baselines run higher. The derived quantities are given on road at the road runs' "
+                "typical baseline, and on trail at the trail offset above it; the offset measures each trail run "
+                "against the road trend at its date."
                 if fit.model_name == "run_gap_surfaces"
                 else ""
             )

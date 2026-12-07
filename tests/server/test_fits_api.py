@@ -235,7 +235,7 @@ def test_trends_and_parameters_agree_on_the_newest_window(tmp_path):
         del old["bands_version"]
         write_json(rj, old)
         note = c.get(f"/api/p/me/fits/{fid}/trends").json()["rolling"]["note"]
-        assert "rerun" in note and "Until 2026-09-11" in note and "From 2026-09-10" in note
+        assert "rerun" in note and "Through 2026-09-11" in note and "From 2026-09-10" in note
 
 
 def test_bootstrap_intervals_are_the_draws_percentiles(tmp_path):

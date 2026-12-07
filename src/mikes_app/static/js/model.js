@@ -16,15 +16,15 @@ const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
 const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
 const DEFAULT_DAYS = { run: 90, ride: 120 };
-const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
+const SEND_TIP = "Add this activity's GPS track, with its recorded times, to the route list on Routes and Planning, to plan, export or compare against";
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
 const SURFACE_TIP = 'The band along the bottom: where OpenStreetMap puts this trail run, as the fit models it. Dirt counts as '
-  + 'trail. A thin band where the map shows no way or has no data yet, in the colour the fit counts it as: a short gap '
-  + 'between two stretches of one surface as that surface, else as trail, the run\'s own surface.';
+  + 'trail. The band is thin where the map shows no way or has no data yet, in the colour the fit counts that stretch as. '
+  + 'A short gap between two stretches of one surface counts as that surface, any other gap as trail, the run\'s own surface.';
 const STEEP_TIP = 'The grade factor is the quadratic up to ±25 % grade and its tangent line beyond, so it grows linearly on '
   + 'steep grades instead of ever faster. Off: the quadratic at every grade, as fits made before the option.';
-const RUN_PD_TIP = 'Fit p_d, the speed below which the slow stage does not build, as run fits made before the option did. '
+const RUN_PD_TIP = 'Fit p_d, the effort below which the slow stage does not build, as run fits made before the option did. '
   + 'Off: p_d = 0, so the slow stage builds from any effort.';
 const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
@@ -34,7 +34,7 @@ const DEFAULTS = {
   libSort: { key: 'date_str', dir: -1 },
 };
 const FILTER_TIP = 'Show only the activities whose date, type, place, heart-rate source or exclusion reason contain every '
-  + 'word typed here. Hidden activities stay ticked. Esc clears it.';
+  + 'word typed here. Hidden activities stay ticked. Esc clears the filter.';
 const JOB_KINDS = new Set(['fit', 'rolling_fit', 'garmin_sync']);
 const SESSION_GROUP = 'model-session';
 const TREND_GROUP = 'model-trends';
@@ -234,7 +234,7 @@ export async function mount(el, ctx) {
   const daysIn = input('days', { type: 'number', min: 1, step: 'any', class: 'm-num', placeholder: '91' });
   const untilIn = input('until', { type: 'date', class: 'm-date' });
   const fromIn = input('from', { type: 'date', class: 'm-date' });
-  fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling: one window length after the first session). '
+  fromIn.title = 'Fit: only sessions from this date on are eligible. Rolling fit: the first window\'s end; each window still weights the sessions its kernel covers, which may be earlier. Blank: no lower bound (rolling fit: the first window ends one window length after the first session). '
     + "A rolling fit's checks (cross-validation, comparison, bootstrap) run on its newest window as a fit with no From date.";
   untilIn.title = 'The last day of the window (rolling: the last window end). Blank: today.';
   // a date input has no clear control in every browser; × empties it, restoring the default
@@ -253,8 +253,8 @@ export async function mount(el, ctx) {
   const separateBox = check('separate_curves', 'Separate grade curves', { onchange: () => syncForm() });
   separateBox.title = 'A grade curve for road runs and one for trail runs, the rest of the model shared. Off: one grade curve for every run.';
   const deltaBox = check('trail_delta', 'Trail offset Δ');
-  deltaBox.title = 'Road and trail by stretch, from OpenStreetMap: a trail run’s road stretches take the road curve, and trail '
-    + 'stretches a fitted offset Δ, which the runs that switch surface determine. Off: each run is one surface throughout, '
+  deltaBox.title = 'Road and trail by stretch, from OpenStreetMap. A trail run’s road stretches take the road curve; its trail stretches '
+    + 'take the trail curve and a fitted offset Δ, which the runs that switch surface determine. Off: each run is one surface throughout, '
     + 'as fits made before the option.';
   const bothOpts = h('div', { class: 'm-row' }, separateBox, deltaBox);
   const rideOpts = h('div', { class: 'm-row' }, lab('Cadence'), select('cad_form', CAD_FORMS), check('threshold', 'Threshold p_d'));
@@ -274,8 +274,8 @@ export async function mount(el, ctx) {
   let strapNote = '';
   const strapOn = () => st.strap_only ?? strapDefault;
   const STRAP_TIP = 'Fit only runs whose heart rate is from the chest strap (“strap” in the Src column); the others are still scored '
-    + 'out-of-sample. A selection rule: ticked activities are fitted whatever their source.';
-  const strapTitle = () => `${STRAP_TIP}\n${strapNote}${st.strap_only == null ? '' : ' Your own choice here holds instead.'}`;
+    + 'out-of-sample. It is a selection rule: ticked activities are fitted whatever their source.';
+  const strapTitle = () => `${STRAP_TIP}\n${strapNote}${st.strap_only == null ? '' : ' Your choice here overrides it.'}`;
   const strapBox = check('strap_only', 'Chest strap only', { onchange: () => { strapBox.title = strapTitle(); } });
   strapBox.title = STRAP_TIP;
   async function refreshStrapDefault() {
@@ -955,8 +955,8 @@ export async function mount(el, ctx) {
   // ---- Best efforts ----
   // Which sessions: all dates, the fit's date range, exactly the fit's sessions, or typed dates (editing a date
   // makes them custom); optionally a second set to compare.
-  const sessSel = h('select', { 'aria-label': 'Sessions', title: "Fit's date range: the dates the selected fit covers, as a date filter only; "
-    + 'the Surface choice still applies, and sessions in those dates that the fit left out for other reasons are included.\n'
+  const sessSel = h('select', { 'aria-label': 'Sessions', title: "Fit's date range: the dates the selected fit covers, as a date filter only. "
+    + 'The Surface choice still applies, and sessions in those dates that the fit left out are included.\n'
     + "Only the fit's sessions: exactly those it was fitted to, whatever their dates and surface." },
   EFFORT_SESSIONS.map(([v, l]) => h('option', { value: v }, l)));
   sessSel.addEventListener('change', () => {

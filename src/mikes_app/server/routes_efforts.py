@@ -40,12 +40,12 @@ MONO_STR = ("The monotone curve takes, at each duration, the best effort held fo
 SESSIONS = ("", "all", "range", "fit", "custom")  # all dates, the fit's dates, the fit's sessions, typed dates
 SURFACE_STR = {"road": "road runs", "trail": "trail runs", "all": "all runs"}
 BEYOND_STR = "population shape only"
-CAP_STR = ("The capability estimate, the fastest pace you could hold for each duration, is the median of curve "
+CAP_STR = ("The capability estimate is the fastest pace you could hold for each duration: the median of curve "
            "shapes from a population of runners, each lowered until it touches your best efforts from 1 min, with "
-           "bands from resampling the runs: solid where an effort comes within 5 % of it, dashed where none does, "
-           "and past your longest run resting on the population's shape alone. It assumes the effort that sets its "
-           "level (named in the key) was near all-out; if that effort was easier, the whole curve is too slow by as "
-           "much.")  # fmt: skip
+           "bands from resampling the runs. It is solid where an effort comes within 5 % of it and dashed where "
+           "none does; past your longest run it rests on the population's shape alone. It assumes the effort that "
+           "sets its level (named in the key) was near all-out; if that effort was easier, the whole curve is too "
+           "slow by as much.")  # fmt: skip
 
 
 def _day(value: str, what: str) -> date | None:
@@ -260,14 +260,14 @@ def race_rows(lines: list[SE.Line], labels: list[str], cols: np.ndarray, units: 
             r["cmp_pace"] = pace_cell(ct / dist, units) if ok else ""
         rows.append(r)
     note = (
-        "Flat-equivalent, not race results: the record is where the monotone curve's grade-adjusted pace first "
-        "covers each distance, interpolated between its durations, and a session's longest stretch counts whole "
-        "where it ends between them; it is not extrapolated past the longest effort. "
+        "Flat-equivalent, not race results. The record is where the monotone curve's grade-adjusted pace first "
+        "covers each distance, interpolated between its durations; a session's longest stretch counts whole "
+        "where it ends between them. It is not extrapolated past the longest effort. "
         f"{MONO_STR}"
     )
     if cap:
-        note += (" The estimate is where the capability estimate covers it, from 1 min to 12 h; it is as fast as the "
-                 "effort that sets its level was hard.")  # fmt: skip
+        note += (" The estimate is where the capability estimate covers the distance, from 1 min to 12 h; it is as "
+                 "fast as the effort that sets its level was hard.")  # fmt: skip
     title = "Grade-adjusted distance covered: records from the monotone curve" + (", and estimates" if cap else "")
     return {"title": title, "columns": columns, "rows": rows, "note": note, "unit": unit, "banded": banded,
             "cmp_label": cmp_label, "estimate": bool(cap)}  # fmt: skip
@@ -483,19 +483,19 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     gw, sp = F.grade_window(src.params), F.run_speed(src.params)
     mono = (
         "The thick line is monotone: at each duration, the best effort held for that long or longer, since "
-        "a longer effort was also held for every shorter time; the thin dotted line is the observed best. "
+        "a longer effort was also held for every shorter time. The thin dotted line is the observed best. "
         if monotone
         else "The lines are the observed bests, as recorded. "
     )
     rules = ("Windows never span a pause, a recording gap or a stretch flagged as bad data or found automatically "
              f"(heart rate outside {A.HR_MIN_BPM:.0f}–{A.HR_MAX_BPM:.0f} bpm"
-             + (f", speed over {A.MAX_RUN_SPEED:g} m/s, grade steeper than {A.MAX_GRADE_PCT:.0f} % or climbing faster "
+             + (f", speed over {A.MAX_RUN_SPEED:g} m/s, grade steeper than {A.MAX_GRADE_PCT:.0f} %, climbing faster "
                 f"than {A.MAX_CLIMB:g} m/s or descending faster than {A.MAX_DESCENT:g} m/s vertically" if run else "")
-             + f", with {A.AUTO_MARGIN_S:.0f} s either side); excluded activities are left out. ")  # fmt: skip
+             + f", with {A.AUTO_MARGIN_S:.0f} s either side). Excluded activities are left out. ")  # fmt: skip
     if run:
-        note = ("Grade-adjusted pace: speed × the fit's grade factor f(grade), past the grades its data cover too, "
-                "as its published curve and the heart-rate model have it; with its grade window "
-                f"(±{gw:g} m) and {SPEED_STR[sp]}. The factor comes from heart rate at training paces, so on a hill "
+        note = ("Grade-adjusted pace is speed × the fit's grade factor f(grade), with the fit's grade window "
+                f"(±{gw:g} m) and {SPEED_STR[sp]}. Past the grades its data cover, the factor is as its published "
+                "curve and the heart-rate model have it. It comes from heart rate at training paces, so on a hill "
                 f"the shortest durations extrapolate it in intensity. {mono}{rules}")  # fmt: skip
         if ens is not None and any(ln["bands"] for ln in out_lines):
             note += (f"Bands from the fit's {len(ens.draws)} parameter draws, each evaluated on the windows that are "

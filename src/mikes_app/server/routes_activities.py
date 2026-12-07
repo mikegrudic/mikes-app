@@ -94,7 +94,7 @@ PLACE_TIP = {
     "none": "No place: the file has no GPS position at the start (indoor and virtual activities never do).",
     "pending": "Place not looked up yet: Garmin > Look up places…",
     "empty": "OpenStreetMap has no named place near the start.",
-    "failed": "The place lookup failed; it is tried again on a later lookup.",
+    "failed": "The place lookup failed; the next lookup tries again.",
 }
 
 

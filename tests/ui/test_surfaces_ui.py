@@ -56,7 +56,7 @@ def test_not_now_is_kept(seeded):
     msg = sync_message(seeded)
     ask = msg.locator(".message-ask")
     expect(ask).to_contain_text(QUESTION)
-    expect(ask).to_contain_text("in map tiles about 4 km square, never the runs themselves")
+    expect(ask).to_contain_text("in map tiles about 4 km square. Nothing about the runs is sent.")
     ask.get_by_role("button", name="Not now").click()
     expect(ask).to_contain_text("No map tiles will be downloaded")
     assert consent(seeded) is False

@@ -6,7 +6,7 @@ import { h, clear, confirmBox, messageBox } from './ui.js';
 
 const TITLE = 'Look up trail maps';
 const QUESTION = 'Find where your trail runs are on road and where on trail? This downloads OpenStreetMap’s roads ' +
-  'and trails around them from Overpass (overpass-api.de), in map tiles about 4 km square, never the runs themselves.';
+  'and trails around them from Overpass (overpass-api.de), in map tiles about 4 km square. Nothing about the runs is sent.';
 let asked = false; // the question shows at most once per page load
 const followed = new Set();
 const handled = new Set();
@@ -49,7 +49,7 @@ async function start(ctx, quiet = false) {
 export async function lookUp(ctx) {
   if (!(await agree(ctx))) return null;
   const job = await start(ctx);
-  if (!job) messageBox('Every trail run and route is labelled, with the map data it needs.', { title: TITLE });
+  if (!job) messageBox('Every trail run and route is already labelled and has the map data it needs.', { title: TITLE });
   return job;
 }
 

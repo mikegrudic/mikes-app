@@ -102,5 +102,5 @@ def test_an_explicit_untick_is_kept(app, tmp_path):
     expect(strap_box(app).locator("input")).not_to_be_checked()
     app.reload()
     open_model(app)
-    expect(strap_box(app)).to_have_attribute("title", re.compile("Your own choice here holds instead"))
+    expect(strap_box(app)).to_have_attribute("title", re.compile("Your choice here overrides it"))
     assert not strap_box(app).locator("input").is_checked()

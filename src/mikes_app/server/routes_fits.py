@@ -41,7 +41,7 @@ from mikes_app.store.profiles import get_profile, get_settings
 
 router = APIRouter()
 
-APPROX = "Bands are approximate: with a few dozen sessions their width is itself uncertain by 15-20 %."
+APPROX = "Bands are approximate: with a few dozen sessions their width is itself uncertain by 15–20 %."
 DELTA_STR = "delta method, centred on the estimate"  # how a jackknife's derived intervals are made
 LABELS = {
     "HR_10": ("Steady HR at 10:00 /mi GAP", "bpm"),
@@ -80,7 +80,7 @@ BY_DATE_LABEL = "Trail offset: typical trail baseline − typical road baseline"
 REMAINDER_LABEL = "↳ beyond Δ, by the day: trail runs' baselines − the road trend at their dates"
 DELTA_NOTE = (
     "Δ is the trail offset on trail stretches, fitted from the runs that switch between road and trail on "
-    "the map; the line under it is what trail runs' baselines add beyond Δ, a day-level remainder. "
+    "the map. The line under it is what trail runs' baselines add beyond Δ, a day-level remainder. "
 )
 Z = {68: 1.0, 95: 1.959964}
 ROAD_KEYS = ("HR_10", "HR_8", "rise", "fast", "f_up5", "f_dn5", "f_up10", "f_dn10")
@@ -624,8 +624,8 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
             span = meta["window"]
             note = ("Jackknife bands, drawn only where a window holds at least 10 effective sessions. The derived "
                     "quantities' bands are the draws' percentiles, made before they were centred on each window's "
-                    f"estimate; rerun the rolling fit with From {span.get('from')} and Until {span['until']} to "
-                    "refresh them (every window then comes from the cache). ")  # fmt: skip
+                    f"estimate. To refresh them, rerun the rolling fit with From {span.get('from')} and Through "
+                    f"{span['until']}; every window then comes from the cache. ")  # fmt: skip
         if any("trail_offset" in w["derived"] for w in wins):
             note += ("The trail offset's band is a bootstrap over sessions. " if rj.get("offset_matched") else
                      "The trail offset here is the difference of the typical baselines; rerun the rolling fit for the "
@@ -953,8 +953,8 @@ def watts(v) -> str:
 
 def stats_rows(st: dict, units: str) -> list[dict]:
     """The activity box of the Sessions view: label, value and tooltip of each row."""
-    moving = (f"Recording time without pauses (a gap of more than {GAP_S:.0f} s between records, as the model "
-              "takes one) and without the stretches flagged as bad data or found automatically.")  # fmt: skip
+    moving = ("Recording time without pauses and without the stretches flagged as bad data or found automatically. "
+              f"A pause is a gap of more than {GAP_S:.0f} s between records, as in the model.")  # fmt: skip
     rows = []
     if st["place_state"] not in (None, "none"):  # an activity with no GPS start has no row, as without distance
         rows.append({"label": "Place", "value": st["place"] or fmt.MISSING, "tip": place_tip(st)})
@@ -980,7 +980,7 @@ def stats_rows(st: dict, units: str) -> list[dict]:
             {"label": "Avg GAP", "value": fmt.pace(1 / gap if gap else None, units), "tip": gap_tip},
             {"label": "Gain / loss",
              "value": pair(fmt.elevation(st["gain_m"], units), fmt.elevation(st["loss_m"], units)),
-             "tip": "From the recorded altitude the grade is computed from, over the moving time. A climb or descent "
+             "tip": "From the same recorded altitude as the grade, over the moving time. A climb or descent "
                     f"counts once the altitude turns back by {SS.GAIN_THRESHOLD_M:g} m, so smaller wobbles (altimeter "
                     "noise) do not add up."},
         ]  # fmt: skip
