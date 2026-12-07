@@ -2,23 +2,24 @@
 
 The views beside the fit form show the fit chosen under **Result**. Their charts show the values under the
 cursor in a tooltip, with the interval where a band is drawn. A drag across a chart zooms to that stretch (in
-Sessions, a menu offers it), and a double-click shows everything again.
+Sessions, a menu offers it), and a double-click shows everything again. [The model](models.md) defines the terms
+used here: baseline, effort, grade factor, trail offset, held-out error.
 
 ## Parameters
 
 **Model equations**
 : The fitted model's equations, beside each parameter's symbol, fitted value, 68 % interval and unit. Each
   parameter keeps one colour here, in the tables and in [Trends](#trends); hovering a symbol in the equations
-  names its parameter. The notes under them give the model's units, how many baselines there are and their
-  range, and which parameters were held rather than fitted. Shown for the built-in models, and for a model file
-  that gives its equations (see [Writing your own model](models.md#writing-your-own-model)). The ▼ button folds
-  the panel.
+  names its parameter. The notes under the equations give the model's units, how many baselines there are and
+  their range, and which parameters were held rather than fitted. Shown for the built-in models, and for a model
+  file that gives its equations (see [Writing your own model](models.md#writing-your-own-model)). The ▼ button
+  folds the panel.
 
 **Fit**
 : What the fit was: its model, sport and surface, window, grade window and speed source (runs), heart-rate
-  source rule, sessions and their dates, effective number of sessions (the weights' worth), loss, parameters held
-  fixed, the ensemble behind the bands (bootstrap or jackknife, and how many draws), the held-out error, and any
-  check a Stop cut short.
+  source rule, sessions and their dates, effective number of sessions (what the window's weights are worth in
+  equal sessions), loss, parameters held fixed, the ensemble behind the bands (its parameter draws: from the
+  bootstrap or the jackknife, and how many), the held-out error, and any check a Stop cut short.
 
 **Held-out error against fixed grade adjustments** (runs)
 : Cross-validated errors of the fitted model beside the same model with Strava's, Garmin's or no grade
@@ -28,17 +29,19 @@ Sessions, a menu offers it), and a double-click shows everything again.
 
 **Parameters**
 : Each parameter's value, standard deviation and 68 % interval. [The model](models.md#parameters) says what each
-  one means. With **Trail offset Δ**, the trail offset on trail stretches $\Delta_{\mathrm{t}}$ is a parameter
-  like the others, its interval from the bootstrap; the line under it, in grey, is what trail runs' baselines add
+  one means. With **Trail offset Δ**, $\Delta_{\mathrm{t}}$, the trail offset on trail stretches, is a parameter
+  like the others, with its interval from the bootstrap. The grey line under it is what trail runs' baselines add
   beyond it, matched by date as below (see [the model](models.md#trail-stretches-and-the-trail-offset)).
 
 **Derived quantities**
-: Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
-  at 10:00 and 8:00 per mile GAP, the rise between them, the share of that rise on the fast timescale, and the
-  grade factor at ±5 % and ±10 %; for rides, the steady heart rate at 150, 200 and 250 W, the rise from 200 to
-  250 W and its fast share. A fit with separate grade curves gives the run quantities on road, at the road runs'
-  typical baseline, and on trail, the **trail offset** above it, and the offset itself: each trail run's baseline
-  minus the road runs' trend at its date, their weighted median, with a bootstrap interval (see
+: Numbers that are easier to read than the parameters, at the typical baseline (the weighted median of the
+  sessions' baselines). For runs: the steady heart rate at 10:00 and 8:00 per mile GAP, the rise between them, the
+  share of that rise on the fast timescale, and the grade factor at ±5 % and ±10 %. For rides: the steady heart
+  rate at 150, 200 and 250 W, the rise from 200 to 250 W and its fast share.
+
+  A fit with separate grade curves gives the run quantities twice: on road, at the road runs' typical baseline,
+  and on trail, the **trail offset** above it. It also gives the offset itself: the weighted median of each trail
+  run's baseline minus the road runs' trend at its date, with a bootstrap interval (see
   [the model](models.md#road-and-trail-together)). A note under the table says how it was found. With
   $\Delta_{\mathrm{t}}$, trail's quantities include it, and the offset moves to the line under
   $\Delta_{\mathrm{t}}$ among the parameters.
@@ -75,8 +78,8 @@ Error
 Inputs
 : For runs, pace and GAP, and grade; for rides, the power and cadence the model reads. Under a fit with
   **Trail offset Δ**, a trail run's grade plot carries a thin band along its bottom: grey where OpenStreetMap puts
-  the run on road, green on trail, brown on dirt (counted as trail), and half as tall where the map shows no way or
-  has no data, in the colour the fit counts it as (see
+  the run on road, green on trail and brown on dirt (counted as trail). Where the map shows no way or has no data,
+  the band is half as tall, in the colour of the surface the fit counts it as (see
   [Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)). GAP takes each stretch's curve.
 
 Beside the plots, **Activity** gives the session's own numbers: distance, moving and elapsed time, pace and GAP
@@ -85,12 +88,12 @@ leaving flagged stretches out. **Send to routes** puts the activity on the route
 its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle folds this column away.
 
 **Share image…** (a run, under a run fit) saves a picture of the run to post, 1080 by 1350 pixels and named after
-its date and place: the numbers from **Activity**, the model's error on the run and the fit, and three plots against
-distance. They are:
+its date and place. It holds the numbers from **Activity**, the model's error on the run, the fit's name, and three
+plots against distance:
 
 - heart rate, measured and modeled (the held-out line where cross-validation made one). The axis leaves out the climb
-  from resting heart rate at the start: it covers the heart rate from the first time it reaches its 10th percentile,
-  or from 2 minutes if later, from its 1st to its 99.5th percentile;
+  from resting heart rate at the start. It spans the 1st to the 99.5th percentile of the heart rate, counted from the
+  first time it reaches its 10th percentile, or from 2 minutes if later;
 - elevation;
 - pace and GAP, each averaged over a minute of moving time, so that stops leave no dip. The axis covers the bulk of
   each, and a walking break or a sprint may run off it.
@@ -111,10 +114,10 @@ after each. A fit records the stretches it left out, so one of its sessions whos
 marked **flags differ** until you refit.
 
 Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
-outside 30 to 250 bpm, and on a run a speed over 12.5 m/s, a grade steeper than 100 %, or a vertical speed (speed
-times grade) over 1 m/s climbing or 1.5 m/s descending, which an altitude jump gives and no runner does (the vertical
-kilometre record climbs at about 0.6 m/s). They are hatched in maroon and listed as automatic, with the value that
-gave them away; they cannot be removed.
+outside 30 to 250 bpm and, on a run, a speed over 12.5 m/s, a grade steeper than 100 %, or a vertical speed (speed
+times grade) over 1 m/s climbing or 1.5 m/s descending. An altitude jump gives such a vertical speed and no runner
+does: the vertical kilometre record climbs at about 0.6 m/s. These samples are hatched in maroon and listed as
+automatic, with the value that gave them away; they cannot be removed.
 
 ## Trends
 
@@ -127,42 +130,46 @@ them, and **All** or a double-click shows everything.
 
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
-  ticked (drawn in the parameter's colour); a fit with separate grade curves includes the trail offset, each
+  ticked (drawn in the parameter's colour). A fit with separate grade curves includes the trail offset, each
   window's from its own runs. With **Trail offset Δ**, $\Delta_{\mathrm{t}}$ is among the raw parameters, with a
-  jackknife band, and the derived trail offset is the remainder beyond it. The band list chooses 68 %, 95 % or both. Bands come from the jackknife (the trail
-  offset's from its bootstrap) and are drawn only where a window holds at least 10 effective sessions. A rolling fit
-  made before the offset was matched by date shows the old one, the difference of the typical baselines, until it
-  is run again.
+  jackknife band, and the derived trail offset is the remainder beyond it. The band list chooses 68 %, 95 % or
+  both. Bands come from the jackknife (the trail offset's from its bootstrap) and are drawn only where a window
+  holds at least 10 effective sessions. A rolling fit made before the offset was matched by date shows the old
+  offset, the difference of the typical baselines, until it is run again.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The
   bandwidth is a number of days, or **auto** to choose it by maximum likelihood (**Apply**, **Auto**). The note
   gives the timescale, the scatter of single sessions about the trend, and the forecast for today, which Predict
   uses as its default baseline. A fit with separate grade curves draws its road and trail baselines apart, in the
-  Grade adjustment view's colours, each surface with its own trend (and timescale, under **auto**) and its own
+  Grade adjustment view's colours. Each surface has its own trend (and timescale, under **auto**) and its own
   line in the note; a surface with fewer than three sessions shows its points only.
 
 ## Grade adjustment
 
-For a model with a grade factor (the built-in running model): the fitted factor against grade with 68 % and 95 %
-bands, beside Strava's, Garmin's and Minetti's, over the grades your data cover; and the minutes of moving data at
-each grade. Your data cover a grade when at least 20 minutes of moving time (anything faster than standing still,
-hiking included) lie within ±2 % of it, at it and at every grade between it and flat. Older fits counted only
-time faster than 1 m/s and no grade past ±30 %; fit again for the support your steep hiking gives. A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each
-over the grades its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail
-curve…**).
+For a model with a grade factor (the built-in running model), the view shows the fit's grade curve: the fitted
+factor against grade with 68 % and 95 % bands, beside Strava's, Garmin's and Minetti's, over the grades your data
+cover. It also shows the minutes of moving data at each grade.
+
+Your data cover a grade when it, and every grade between it and flat, has at least 20 minutes of moving time
+within ±2 % of it. Moving time is anything faster than standing still, hiking included. Older fits counted only
+time faster than 1 m/s and no grade past ±30 %; fit again for the support your steep hiking gives.
+
+A fit with separate grade curves draws its road curve in black and its trail curve in maroon, each over the grades
+its own runs cover, and publishes each one on its own (**Publish road curve…**, **Publish trail curve…**).
 
 **Publish…**
-: Stores the fitted factor, with its parameter draws, as a grade adjustment named as you like, for a surface or
-  none, optionally making it the current one for that surface. The [Pacing Plan](pacing-plan.md) and
-  [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals. Each published copy is listed
-  with **Set current road** and **Set current trail**. The adjustment is the fit's own factor from −60 % to
-  +60 % and its formula past that, so it agrees with the heart-rate model at every grade; past the grades your
-  data cover it is extrapolated, and its bands widen. The formula is the fit's own: the quadratic, or with
-  [Linear on steep grades](models.md#linear-on-steep-grades) the quadratic up to ±25 % and a straight line beyond,
-  which the view notes beside the grades your data cover. Its support is the grades your data cover. An
-  adjustment published before it held the formula takes it from its fit while the fit exists, else from a
-  quadratic fitted to its table.
+: Stores the fitted factor, with its parameter draws, as a grade adjustment: a grade curve you can plan with. You
+  name it, give it a surface or none, and can make it the current one for that surface. The
+  [Pacing Plan](pacing-plan.md) and [Vertmaxxer](vertmaxxer.md) can then use it, and plans with it get intervals.
+  Each published copy is listed with **Set current road** and **Set current trail**.
+
+  The adjustment is the fit's own factor from −60 % to +60 % and its formula past that, so it agrees with the
+  heart-rate model at every grade. Past the grades your data cover it is extrapolated, and its bands widen. The
+  formula is the fit's own: the quadratic, or with [Linear on steep grades](models.md#linear-on-steep-grades) the
+  quadratic up to ±25 % and a straight line beyond, which the view notes beside the grades your data cover. Its
+  support is the grades your data cover. An adjustment published before adjustments held the formula takes it from
+  its fit while the fit exists, else from a quadratic fitted to its table.
 
 ## Best efforts
 
@@ -170,12 +177,13 @@ curve…**).
 :alt: Best efforts: the best grade-adjusted pace by duration, and the race-distance table
 ```
 
-The best sustained effort against duration, up to the longest you recorded: for runs from 5 s, the best
-grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws; for rides from
-1 s, the power curve. The
-grade factor is the fit's at every grade, extrapolated past the grades its data cover as in the published
-adjustment, and it grows fast there: a false steep grade from an altitude glitch too small for the automatic
-vertical-speed check can set a short record, to be flagged.
+The best sustained effort against duration, up to the longest you recorded. For runs, from 5 s: the best
+grade-adjusted pace under the selected fit's grade factor, with bands from its parameter draws. For rides, from
+1 s: the power curve.
+
+The grade factor is the fit's at every grade, extrapolated past the grades its data cover as in the published
+adjustment, and it grows fast there. A false steep grade can therefore set a short record, when it comes from an
+altitude glitch too small for the automatic vertical-speed check. Flag such a record.
 
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.
@@ -203,15 +211,16 @@ flagged.
 The capability estimate is the fastest grade-adjusted pace you could hold for each duration from 1 min to 12 h,
 including durations you never ran hard. Curve shapes drawn from a population of runners (a Riegel-like power law,
 with a faster short end and an extra slowdown past about 4 h) are each lowered until they touch the monotone curve
-from 1 min up; the estimate is their median, and its bands come from resampling the runs. It is solid where an
-effort comes within 5 % of it, dashed where none does, and past your longest run its band is grey: there it rests
-on the population's shape alone, least known past about 4 h. The key names the effort that sets its level, where
-most shapes touch. The estimate assumes that effort was near all-out: if it was easier, the whole curve is too
-slow by as much, and the band does not show it; a bogus record that sets the level lifts it instead. On simulated
-runners it came within about 6 % (one standard deviation) at durations never run hard, and 8 % past the longest
-run.
+from 1 min up. The estimate is their median, and its bands come from resampling the runs. It is solid where an
+effort comes within 5 % of it and dashed where none does. Past your longest run its band is grey: there it rests
+on the population's shape alone, least known past about 4 h.
 
-The table, from the monotone curve, gives for runs the time and pace in which you covered standard race
+The key names the effort that sets the estimate's level, where most shapes touch. The estimate assumes that effort
+was near all-out. If it was easier, the whole curve is too slow by as much, and the band does not show it. A bogus
+record that sets the level lifts the curve instead. On simulated runners the estimate came within about 6 % (one
+standard deviation) at durations never run hard, and 8 % past the longest run.
+
+The table comes from the monotone curve. For runs it gives the time and pace in which you covered standard race
 distances (the record), grade-adjusted: flat-equivalent efforts, not race results, and nothing past your longest
 effort. With the capability estimate it adds the estimate's time for each distance and its 68 % range. For
 rides it gives the best power at standard durations. A row opens the session that set it; **Save CSV…** saves the
