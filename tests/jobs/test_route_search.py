@@ -101,7 +101,7 @@ def root(tmp_path, monkeypatch):
 def fake_find(monkeypatch):
     """Replace find_route: ``n`` improving routes on one network, then the final one."""
     calls = []
-    plan = {"n": 3, "raise": None, "stop_after": None, "networks": 1, "ctx": None}
+    plan = {"n": 3, "raise": None, "stop_after": None, "networks": 1, "ctx": None, "turn": None}
 
     def find_route(start, distance_mi=None, topology="lollipop", **kw):
         calls.append({"start": start, "distance_mi": distance_mi, "topology": topology, **kw})
@@ -112,12 +112,14 @@ def fake_find(monkeypatch):
         for net in range(plan["networks"]):
             edges = network(offset=1e-4 * net)
             for k in range(plan["n"]):
-                on_route(edges, m, 100.0 + 10 * k, 300.0 - 10 * k, 0.1 * k, 0)
+                score = {} if plan["turn"] is None else {"score_m": 100.0 + 10 * k - plan["turn"]}
+                on_route(edges, m, 100.0 + 10 * k, 300.0 - 10 * k, 0.1 * k, 0, **score)
                 if plan["stop_after"] == k:
                     plan["ctx"].stop = True
                 if stop():
                     break
-        on_route(edges, np.array([1, 1, 1]), 240.0, 260.0, 1.0, 0, final=True)
+        score = {} if plan["turn"] is None else {"score_m": 240.0 - plan["turn"]}
+        on_route(edges, np.array([1, 1, 1]), 240.0, 260.0, 1.0, 0, final=True, **score)
         return synthetic_route(proven=False)
 
     monkeypatch.setattr(vm, "find_route", find_route)
@@ -140,7 +142,7 @@ def test_search_streams_network_and_routes_and_stores_the_result(root, fake_find
     assert routes[0]["gain_str"] == "328 ft" and routes[0]["bound_str"] == "984 ft" and routes[0]["unit"] == "ft"
     assert routes[-1]["final"] and routes[-1]["edges"] == [0, 1, 2]
     assert sum(len(r["trace"]) for r in routes) == plan["n"] + 1  # every improvement reaches the chart
-    assert routes[-1]["trace"][-1][1:] == [round(240 / 0.3048, 1), round(260 / 0.3048, 1)]
+    assert routes[-1]["trace"][-1][1:] == [round(240 / 0.3048, 1), round(260 / 0.3048, 1), None]  # no score
     assert any(e["type"] == "progress" and "bound" in e["message"] for e in ctx.events)
 
     rid = result["route_id"]
@@ -159,6 +161,21 @@ def test_search_streams_network_and_routes_and_stores_the_result(root, fake_find
     kw = calls[0]
     assert kw["start"] == [list(START)] and kw["distance_mi"] == 5 and kw["topology"] == "loop"
     assert kw["stop"] == ctx.should_stop
+
+
+def test_a_search_with_turnarounds_reports_the_score_its_bound_is_on(root, fake_find):
+    """With turnaround costs the bound is on the score, gain less those costs: the trace, the readout and the info
+    say so."""
+    _, plan = fake_find
+    plan["turn"] = 9.144  # 30 ft
+    ctx = FakeCtx(root, search_params(root))
+    result = route_search.run(ctx)
+    routes = ctx.of("route")
+    assert routes[0]["score_str"] == "298 ft" and routes[0]["trace"][0][3] == round(90.856 / 0.3048, 1)
+    assert routes[-1]["score_m"] == 240.0 - 9.144
+    assert any(e["type"] == "progress" and "score 757 ft" in e["message"] for e in ctx.events)
+    info = {r["label"]: r["value"] for r in route_store.get_route(root, "me", result["route_id"])["metadata"]["info"]}
+    assert "bound 853 ft is on its score 757 ft, the gain less the turnaround costs" in info["Gain"]
 
 
 def test_gap_model_is_always_two_explicit_tables(root, fake_find):

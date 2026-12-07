@@ -125,12 +125,19 @@ data, then draws the trail network and the best route so far as it improves.
 Gain
 : The climbing of the best route so far.
 
+Score
+: Shown for a shape with turnarounds (an out-and-back's, a lollipop's stem): the gain less a small cost for each
+  turnaround, which is what the solver maximises (with Minimize, the gain plus it). For any other shape the score is
+  the gain.
+
 Bound
-: The most climbing the solver has not yet ruled out (with Minimize, the least). When the gain reaches it, no
-  route does better. A climb-target search gives its bound, a distance, in the line under the chart.
+: The highest score the solver has not yet ruled out (with Minimize, the lowest). When the score reaches it, no
+  route does better: with turnarounds the gain then stands above the bound by their cost. A climb-target search
+  gives its bound, a distance, in the line under the chart.
 
 Elapsed
-: The search's time so far; the chart shows gain and bound over time.
+: The search's time so far; the chart shows gain, score and bound over time, fitted to their range (the first
+  bound, a loose one, may run off the top).
 
 **Stop** keeps the best route so far; pressed again (it then reads **Kill**), or before there is any route, it
 ends the search at once without one. The route found joins the route list, named by its shape, distance and

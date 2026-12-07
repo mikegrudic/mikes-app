@@ -16,11 +16,13 @@ Events besides ``progress``:
 - ``{"type": "network", "n": k, "file": "network-k.json", "n_edges": E}`` whenever the searched network changes.
   The file holds ``{"edges": [{"lat": [...], "lon": [...], "kind": "road" | "trail"}], "bbox": {"lat": [s, n],
   "lon": [w, e]}}``; route events index into it.
-- ``{"type": "route", "network": k, "edges": [i, ...], "runs": [1 | 2, ...], "gain_m", "bound_m", "gain_str",
-  "bound_str", "elapsed_s", "elapsed_str", "final", "status", "trace": [[elapsed_s, gain, bound], ...], "unit"}``
-  for the best route so far, at most every ``EVERY`` seconds and always the final one. ``trace`` holds every
-  improvement since the previous route event, gain and bound in ``unit`` (ft or m); ``bound`` is null when the
-  search has none (a climb target's bound is a distance, shown in ``status``).
+- ``{"type": "route", "network": k, "edges": [i, ...], "runs": [1 | 2, ...], "gain_m", "bound_m", "score_m",
+  "gain_str", "bound_str", "score_str", "elapsed_s", "elapsed_str", "final", "status",
+  "trace": [[elapsed_s, gain, bound, score], ...], "unit"}`` for the best route so far, at most every ``EVERY``
+  seconds and always the final one. ``trace`` holds every improvement since the previous route event, in ``unit``
+  (ft or m). The bound is on the score, what the search maximises: the gain less the turnaround costs, the gain
+  itself where a shape has none. ``bound`` is null when the search has none (a climb target's bound is a distance,
+  shown in ``status``), ``score`` when vertmaxxer does not report one.
 """
 
 import dataclasses
@@ -65,7 +67,7 @@ class Live:
         self.pending = None
         self.trace = []
         self.last_emit = -np.inf
-        self.gain_m = self.bound_m = None
+        self.gain_m = self.bound_m = self.score_m = None
         self.n_routes = 0
         self.t0 = time.monotonic()
         self._done = threading.Event()
@@ -96,13 +98,14 @@ class Live:
         self.ctx.emit({"type": "network", "n": self.k, "file": name, "n_edges": len(edges)})
         self.ctx.emit({"type": "progress", "message": f"searching {len(edges):,} trail and road sections"})
 
-    def __call__(self, edges, m, gain_m, bound_m, elapsed_s, start=None, final=False, status=None):
+    def __call__(self, edges, m, gain_m, bound_m, elapsed_s, start=None, final=False, status=None, score_m=None):
         with self.lock:
             if edges is not self.edges:
                 self._network(edges)
             t = time.monotonic() - self.t0
-            self.trace.append([round(t, 2), self._disp(gain_m), self._disp(bound_m)])
+            self.trace.append([round(t, 2), self._disp(gain_m), self._disp(bound_m), self._disp(score_m)])
             self.gain_m, self.bound_m = float(gain_m), None if bound_m is None else float(bound_m)
+            self.score_m = None if score_m is None else float(score_m)
             self.n_routes += 1
             m = np.asarray(m)
             used = np.flatnonzero(m > 0)
@@ -113,8 +116,10 @@ class Live:
                 "runs": m[used],
                 "gain_m": self.gain_m,
                 "bound_m": self.bound_m,
+                "score_m": self.score_m,
                 "gain_str": fmt.elevation(self.gain_m, self.units),
                 "bound_str": fmt.elevation(self.bound_m, self.units),
+                "score_str": fmt.elevation(self.score_m, self.units),
                 "elapsed_s": round(t, 2),
                 "elapsed_str": fmt.duration(t),
                 "final": bool(final),
@@ -129,7 +134,8 @@ class Live:
         self.pending, self.trace = None, []
         self.last_emit = time.monotonic() - self.t0 if t is None else t
         self.ctx.emit(ev)
-        msg = ev["status"] or f"gain {ev['gain_str']}, bound {ev['bound_str']}"
+        scored = ev["score_m"] is not None and abs(ev["score_m"] - ev["gain_m"]) > 0.05
+        msg = ev["status"] or f"gain {ev['gain_str']}, {f'score {ev["score_str"]}, ' if scored else ''}bound {ev['bound_str']}"
         self.ctx.emit({"type": "progress", "message": msg})
 
     def _flusher(self):
@@ -158,9 +164,9 @@ def _legs(legs, min_m=50.0):
 
 
 def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: float, stopped: bool,
-              plain=None) -> list[dict]:  # fmt: skip
+              plain=None, score_m=None) -> list[dict]:  # fmt: skip
     """``plain``: for a time-at-TAP search, the route under its tables without the trail scaling, which give its
-    flat-equivalent distance."""
+    flat-equivalent distance. ``score_m``: the score the bound is on, when it differs from the gain."""
     from vertmaxxer.core import MI_TO_M
 
     tap, plain = plain is not None, r if plain is None else plain
@@ -172,6 +178,9 @@ def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: f
     gain = fmt.elevation(r.gain_m, units)
     if r.proven:
         add("Gain", f"{gain}, proven the best possible")
+    elif bound_m is not None and score_m is not None and abs(score_m - r.gain_m) > 0.05:
+        add("Gain", f"{gain}, not proven the best: the search's bound {fmt.elevation(bound_m, units)} is on its "
+                    f"score {fmt.elevation(score_m, units)}, the gain less the turnaround costs")
     elif bound_m is not None:
         add("Gain", f"{gain}; the search's bound {fmt.elevation(bound_m, units)}, not proven")
     else:
@@ -227,7 +236,7 @@ def run(ctx):
     if tap:
         road_t, (g, f) = (core.gap_table(path) for path in gap_model)
         plain = dataclasses.replace(r, gap_tables=(road_t, (g, f / tap["s"])))
-    rows = info_rows(r, live.bound_m, units, p.get("settings", []), kwargs, elapsed, stopped, plain)
+    rows = info_rows(r, live.bound_m, units, p.get("settings", []), kwargs, elapsed, stopped, plain, live.score_m)
     meta = add_route(
         ctx.data_root,
         ctx.pid,

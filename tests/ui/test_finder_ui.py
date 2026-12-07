@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from playwright.sync_api import expect
 from conftest import PNG, TILE_HOSTS
 
 GPX = Path(__file__).parent.parent / "data" / "Escarpment_Race.gpx"
@@ -212,6 +213,22 @@ def test_search_draws_network_and_improving_route_then_stop_keeps_it(app):
     find.locator(".finder-stop").click()
     app.wait_for_function("document.querySelector('#route-find .finder-stop').textContent === 'Kill'")
     assert fake.posted(f"/jobs/{JID}/stop") == [None] and not fake.posted(f"/jobs/{JID}/kill")
+
+
+def test_a_search_with_turnarounds_shows_the_score_its_bound_is_on(app):
+    fake = FakeSearch(app)
+    find = open_find(app)
+    fill_basic(find)
+    find.get_by_role("button", name="Search").click()
+    fake.release(EVENTS)
+    app.wait_for_function("window.mikesApp.map._data.network.features.length === 60")
+    progress = find.locator(".finder-progress")
+    expect(progress.locator("tr", has_text="Score")).to_be_hidden()
+    ev = route_event(2, [0, 1, 2, 3], 870, 840, [[2.5, 870.0, 840.0, 840.0]])
+    fake.release([{**ev, "score_m": 840 * 0.3048, "score_str": "840 ft"}])
+    expect(progress.locator("tr", has_text="Score")).to_contain_text("840 ft")
+    data = app.evaluate("() => document.querySelector('#route-find .finder-chart').chart.u.data[3]")
+    assert data == [840.0]
 
 
 def test_stop_before_the_first_route_kills(app):

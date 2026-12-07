@@ -309,20 +309,23 @@ export async function mount(el, ctx) {
   const searchBtn = button('Search', () => search(), { class: 'default finder-search' });
   const stopBtn = button('Stop', () => stop(), { class: 'finder-stop', hidden: true });
   const goRow = h('div', { class: 'button-row finder-go' }, searchBtn, stopBtn);
-  const gainEl = h('td'), boundEl = h('td'), elapsedEl = h('td');
+  const gainEl = h('td'), boundEl = h('td'), elapsedEl = h('td'), scoreEl = h('td');
+  // The bound is on the score, what the search maximises: the gain less the turnaround costs. Shown where they differ.
+  const SCORE_TIP = 'What the search maximises, and what its bound is on: the gain less the turnaround costs';
+  const scoreRow = h('tr', { hidden: true, title: SCORE_TIP }, h('th', {}, 'Score'), scoreEl);
   const statusEl = h('p', { class: 'finder-status' });
   const chartEl = h('div', { class: 'finder-chart' });
   const progBox = h('fieldset', { class: 'finder-progress', hidden: true }, h('legend', {}, 'Search'),
     h('table', { class: 'kv' }, h('tbody', {},
-      h('tr', {}, h('th', {}, 'Gain'), gainEl), h('tr', {}, h('th', {}, 'Bound'), boundEl), h('tr', {}, h('th', {}, 'Elapsed'), elapsedEl))),
+      h('tr', {}, h('th', {}, 'Gain'), gainEl), scoreRow, h('tr', {}, h('th', {}, 'Bound'), boundEl), h('tr', {}, h('th', {}, 'Elapsed'), elapsedEl))),
     chartEl, statusEl);
   let job = null, gotRoute = false, stopping = false, clock = null;
-  let nets = {}, latestNet = 0, pendingRoute = null, trace = [[], [], []];
+  let nets = {}, latestNet = 0, pendingRoute = null, trace = [[], [], [], []];
   // The y range fits the gains and the bound after its first value: the search's first bound is a loose one, often
   // ten times the gain, and its line may run off the top. Not from zero.
   const yRange = () => {
     const bounds = trace[2].filter((v) => v != null);
-    const vals = [...trace[1], ...(bounds.length > 1 ? bounds.slice(1) : bounds)].filter(Number.isFinite);
+    const vals = [...trace[1], ...trace[3], ...(bounds.length > 1 ? bounds.slice(1) : bounds)].filter(Number.isFinite);
     if (!vals.length) return [0, 1];
     const lo = Math.min(...vals), hi = Math.max(...vals);
     const pad = Math.max(0.08 * (hi - lo), 0.01 * hi, 1);
@@ -330,7 +333,8 @@ export async function mount(el, ctx) {
   };
   const plot = chart(chartEl, {
     height: 110,
-    series: [{ label: 'Gain', color: VGA.navy, step: 'after', width: 2 }, { label: 'Bound', color: VGA.maroon, step: 'after', dash: [4, 3] }],
+    series: [{ label: 'Gain', color: VGA.navy, step: 'after', width: 2 }, { label: 'Bound', color: VGA.maroon, step: 'after', dash: [4, 3] },
+      { label: 'Score', color: VGA.teal, step: 'after' }],
     x: { label: 'seconds', format: schema.chart?.x_format },
     y: { label: u.climb, format: schema.chart?.y_format, range: () => yRange() },
   });
@@ -383,9 +387,10 @@ export async function mount(el, ctx) {
     nets = {};
     latestNet = 0;
     pendingRoute = null;
-    trace = [[], [], []];
+    trace = [[], [], [], []];
     plot.setData(trace);
-    gainEl.textContent = boundEl.textContent = '—';
+    gainEl.textContent = boundEl.textContent = scoreEl.textContent = '—';
+    scoreRow.hidden = true;
     statusEl.textContent = j.kind === 'spurify' ? 'Adding side trips…' : 'Starting…';
     statusEl.classList.remove('error-text');
     stopBtn.textContent = 'Stop';
@@ -414,11 +419,16 @@ export async function mount(el, ctx) {
       gainEl.textContent = ev.gain_str;
       boundEl.textContent = ev.bound_str;
       if (ev.status) statusEl.textContent = ev.status;
-      for (const [t, g, b] of ev.trace) {
+      // the score only where it differs from the gain (a shape with turnarounds); else no line
+      for (const [t, g, b, sc] of ev.trace) {
         trace[0].push(t);
         trace[1].push(g);
         trace[2].push(b);
+        trace[3].push(sc != null && Math.abs(sc - g) > 0.05 ? sc : null);
       }
+      const scored = ev.score_m != null && Math.abs(ev.score_m - ev.gain_m) > 0.05;
+      scoreRow.hidden = !scored;
+      scoreEl.textContent = scored ? ev.score_str : '';
       plot.setData(trace);
       drawRoute(ev);
     }
