@@ -267,7 +267,8 @@ export function mount(el, ctx) {
     previewChart = chart(previewPlot, {
       height: ctx.phone ? 64 : 70,
       zoom: true,
-      series: [{ label: r.intensity.label, color: VGA.maroon, step: 'after' }],
+      series: [{ label: r.intensity.label, color: VGA.maroon, step: 'after', notes: recordNotes(r.intensity.t, r.warnings) }],
+      spans: recordSpans(r.warnings),
       x: { label: '', format: r.intensity.x_format },
       y: { invert: r.intensity.invert, ticks: r.intensity.ticks || undefined, format: r.intensity.y_format },
       data: [r.intensity.t, r.intensity.y],
@@ -507,15 +508,16 @@ export function mount(el, ctx) {
     intensityHead.firstChild.textContent = it.label;
     const group = 'predict';
     const xLabel = 'Elapsed (min)';
+    const warnings = r.warnings || [];
     resultCharts.push(chart(intensityPlot, {
-      height: ctx.phone ? 60 : 72, group, zoom: true,
-      series: [{ label: it.label, color: VGA.maroon, step: 'after' }],
+      height: ctx.phone ? 60 : 72, group, zoom: true, spans: recordSpans(warnings),
+      series: [{ label: it.label, color: VGA.maroon, step: 'after', notes: recordNotes(it.t, warnings) }],
       x: { label: '', format: it.x_format }, y: { invert: it.invert, ticks: it.ticks || undefined, format: it.y_format },
       data: [it.t, it.y],
     }));
 
     const c = r.chart;
-    const series = [{ label: 'Median', color: VGA.navy, width: 2 }];
+    const series = [{ label: 'Median', color: VGA.navy, width: 2, notes: recordNotes(c.t, warnings) }];
     const data = [c.t, c.median];
     const bands = [];
     const keys = [key('line', 'median', { background: VGA.navy })];
@@ -532,7 +534,7 @@ export function mount(el, ctx) {
       keys.push(key('dash', `${lv} % with scatter`));
     }
     clear(hrHead.lastChild, keys);
-    resultCharts.push(chart(hrPlot, { group, zoom: true, series, bands, data, x: { label: xLabel, format: c.x_format }, y: { format: c.y_format } }));
+    resultCharts.push(chart(hrPlot, { group, zoom: true, series, bands, data, spans: recordSpans(warnings), x: { label: xLabel, format: c.x_format }, y: { format: c.y_format } }));
 
     excluded.textContent = r.excluded;
     thresholdOut.textContent = r.threshold ? r.threshold.str : '—';
@@ -585,6 +587,15 @@ export function mount(el, ctx) {
     loadFits();
     reparse();
   });
+}
+
+// The windows that would break a record, hatched in olive on a chart against elapsed minutes; the cursor's tooltip
+// names the records there. A sample at x stands for the second ending at x.
+const recordSpans = (warnings) => warnings.flatMap((w) => w.spans.map(([a, b]) => [a, b, VGA.olive]));
+function recordNotes(xs, warnings) {
+  const ws = warnings.filter((w) => w.spans.length);
+  if (!ws.length) return undefined;
+  return Array.from(xs, (x) => ws.filter((w) => w.spans.some(([a, b]) => x > a && x <= b)).map((w) => w.name).join('; ') || null);
 }
 
 const HOLD_AS = [['pace', 'Pace'], ['gap', 'GAP'], ['tap', 'TAP']];

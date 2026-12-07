@@ -219,9 +219,54 @@ def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
     cell = rows.nth(0).locator("td").nth(1)
     expect(cell).to_have_css("color", OLIVE)
     expect(cell).to_have_attribute("title", re.compile(r"^5min @ \d+:\d\d/mi: " + text.pattern))
+    # both repetitions hatched on the result's charts
+    for plot in (".pred-intensity-plot", ".pred-hr-plot"):
+        assert app.locator(plot).evaluate("el => el.chart.spans()") == [[0, 5, "#808000"], [10, 15, "#808000"]]
 
     # a slower step: nothing flagged
     type_workout(app, "5min easy\n2x\n  5min @ 9:00/mi\n  2min jog\n")
     app.locator(".pred-totals").filter(has_text="19:00").wait_for()
     expect(gutter).to_have_count(0)
     expect(warnings).to_be_hidden()
+    assert app.locator(".pred-preview-plot").evaluate("el => el.chart.spans()") == []
+
+
+def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp_path):
+    _, fid = model_ui.seed(tmp_path / "data")
+    best = efforts_curve(app, fid)
+    # two minutes, each slower than the best for a minute, with a float between: together, faster than the best
+    # for about 2:30
+    rep = math.ceil(best[60]) + 2
+    target = 1609.344 / (math.floor(best[149]) - 6)  # m/s over the 2:30, a few seconds per mile inside the best
+    flt = math.floor(1609.344 / ((150 * target - 120 * 1609.344 / rep) / 30))
+    app.reload()
+    app.wait_for_selector("#route-list")
+    open_tab(app)
+    type_workout(app, f"10min easy\n1min @ {mmss(rep)}/mi\n30s @ {mmss(flt)}/mi\n1min @ {mmss(rep)}/mi\n5min easy\n")
+    gutter = app.locator(".pred-gutter .warn")
+    expect(gutter).to_have_text(["*2", "*3", "*4"])
+    what = re.compile(r"^2:\d\d from 10:00 to 12:\d\d \(lines 2–4\) at \d:\d\d /mi GAP: faster than your best 2:\d\d ")
+    for k in range(3):
+        expect(gutter.nth(k)).to_have_attribute("title", what)
+    expect(app.locator(".pred-warnings li")).to_have_text([re.compile(r"^\* " + what.pattern[1:])])
+
+    # the window hatched in olive on the pace preview, from 10:00 to 12:30
+    plot = app.locator(".pred-preview-plot")
+    plot.locator(".u-over").wait_for()
+    assert plot.evaluate("el => el.chart.spans()") == [[10, 12.5, "#808000"]]
+    olive = plot.evaluate(
+        """el => { const u = el.chart.u, c = u.ctx, b = u.bbox, y = Math.round(b.top + b.height / 2);
+            const share = (x0, x1) => { let n = 0, k = 0;
+              for (let x = Math.round(u.valToPos(x0, 'x', true)) + 3; x < u.valToPos(x1, 'x', true) - 3; x++, k++) {
+                const [r, g, bl] = c.getImageData(x, y, 1, 1).data; if (r === 128 && g === 128 && bl === 0) n++; }
+              return n / k; };
+            return [share(10.05, 12.45), share(1, 9)]; }"""
+    )
+    assert olive[0] > 0.05 and olive[1] == 0, olive  # hatched inside the window only
+    # the cursor's tooltip names the record there, and not outside the window
+    box = plot.locator(".u-over").bounding_box()
+    tip = plot.locator(".chart-tip")
+    app.mouse.move(box["x"] + box["width"] * 11.25 / 17.5, box["y"] + box["height"] / 2)
+    expect(tip).to_have_text(re.compile(r"^11:\d\d\nPace \(/mi\) \d:\d\d /mi\n  Faster than your best 2:\d\d$"))
+    app.mouse.move(box["x"] + box["width"] * 5 / 17.5, box["y"] + box["height"] / 2)
+    expect(tip).to_have_text(re.compile(r"^\d:\d\d\nPace \(/mi\) 10:00 /mi$"))
