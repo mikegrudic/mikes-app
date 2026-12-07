@@ -283,8 +283,9 @@ def digest(rec: dict | None) -> str | None:
     return hashlib.sha256(json.dumps(rec["stretches"]).encode()).hexdigest()[:16]
 
 
-def route_labels(root: Path, pid: str, rid: str) -> np.ndarray | None:
-    """Label per track point of a route whose record is of its file as it is and of this classifier; else None."""
+def route_labels(root: Path, pid: str, rid: str, n: int | None = None) -> np.ndarray | None:
+    """Label per track point of a route whose record is of its file as it is and of this classifier; else None.
+    ``n``: the number of track points, when the caller has read them."""
     from mikes_app.store import routes as R
 
     try:
@@ -294,5 +295,6 @@ def route_labels(root: Path, pid: str, rid: str) -> np.ndarray | None:
     rec = _read(route_path(root, pid, rid))
     if not current(rec, key):
         return None
-    lat, _ = route_track(root, pid, rid)
-    return S.expand(rec["stretches"], np.arange(len(lat)))
+    if n is None:
+        n = len(route_track(root, pid, rid)[0])
+    return S.expand(rec["stretches"], np.arange(n))

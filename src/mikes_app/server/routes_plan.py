@@ -263,8 +263,8 @@ class Ctx:
         # an imported route's road and trail by its map labels, where the map knows; elsewhere the plan's own surface
         self.road = self.labels = None
         if self.searched is None and self.searchable is None:
-            lab = labels_store.route_labels(root, pid, rid)
-            if lab is not None and len(lab) == len(track.lat) and np.any(lab < surface_core.OFF):
+            lab = labels_store.route_labels(root, pid, rid, n=len(track.lat))
+            if lab is not None and np.any(lab < surface_core.OFF):
                 own = curve_surface(self, root, pid) == "road"
                 self.road = np.where(lab < surface_core.OFF, lab == surface_core.ROAD, own)
                 self.labels = lab
