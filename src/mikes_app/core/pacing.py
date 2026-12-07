@@ -580,8 +580,8 @@ def _outside(curve, grade):
 
 
 def _paired_draws(road_curve, trail_curve, grade, road):
-    """(K, n) raw factors per segment: road and trail draws paired by index, K the fewer of the two; a curve
-    without draws gives its best estimate in every row. None when neither curve has draws."""
+    """(K, n) raw factors at each grade (per segment or per point): road and trail draws paired by index, K the
+    fewer of the two; a curve without draws gives its best estimate in every row. None when neither has draws."""
     r, t = road_curve.draws_at(grade), trail_curve.draws_at(grade)
     if r is None and t is None:
         return None
@@ -607,25 +607,28 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     GAP the total requires gets the interval; with a GAP target each draw's total is gap * its own
     flat-equivalent distance, so bands grow along the route and the finish time gets the interval.
 
-    ``searched`` (a Searched) plans the route as a search scored it, and then ``curve`` may be a (road, trail)
-    pair; settings.smoothing_m is not used. The pair's draws go together by index, up to the shorter set; a curve
-    without draws contributes its best estimate to every draw, and with no draws at all there are no intervals.
+    ``searched`` (a Searched) plans the route as a search scored it; settings.smoothing_m is not used.
+
+    ``road`` (per track point) flags road points of an ordinary plan, for a Tap on "segments" and for a pair of
+    curves (a searched route carries its own flags).
+
+    With ``searched`` or ``road``, ``curve`` may be a (road, trail) pair: each stretch takes its surface's curve.
+    The pair's draws go together by index, up to the shorter set; a curve without draws contributes its best
+    estimate to every draw, and with no draws at all there are no intervals.
 
     Each draw allocates time by its own biased factor and measures its GAP figures by its own unbiased one.
 
     ``tap`` (a Tap) adds the average TAP and allows a TAP target, whose draws pair the curve's with the Tap's by
-    index (a curve without draws gives its best estimate in each).
-
-    ``road`` (per track point) flags road points of an ordinary plan, for a Tap on "segments" (a searched route
-    carries its own)."""
+    index (a curve without draws gives its best estimate in each)."""
     s = settings
     s.validate()
+    pair = isinstance(curve, tuple)
     if searched is None:
-        if isinstance(curve, tuple):
-            raise ValueError("a (road, trail) pair of curves needs the route's surfaces (searched)")
+        if pair and road is None:
+            raise ValueError("a (road, trail) pair of curves needs the route's surfaces (searched or road)")
         profile = build_profile(track, smoothing_m=s.smoothing_m, reverse=s.reverse, road=road)
     else:
-        road_curve, trail_curve = curve if isinstance(curve, tuple) else (curve, curve)
+        road_curve, trail_curve = curve if pair else (curve, curve)
         as_scored = SimpleNamespace(lat=track.lat, lon=track.lon, ele=searched.elevation, time=track.time)
         profile = build_profile(as_scored, smoothing_m=0.0, reverse=s.reverse, road=searched.road)
     dist = profile.distance
@@ -638,10 +641,19 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
             f = _adjust(raw, profile.grade, dist, bias, technical)
             return f, 0.5 * (f[:-1] + f[1:])
 
-        raw = curve(profile.grade)
-        draws = curve.draws_at(profile.grade)
-        lo, hi = curve.support
-        out = ((profile.grade < lo) | (profile.grade > hi)).astype(float)
+        grade = profile.grade
+        if pair:
+            # A point takes the surface of the segment that starts at it (the last point, the last segment's), so a
+            # segment where the surface changes averages the two curves' factors.
+            road_curve, trail_curve = curve
+            road_pt = np.r_[profile.road, profile.road[-1:]]
+            raw = np.where(road_pt, road_curve(grade), trail_curve(grade))
+            draws = _paired_draws(road_curve, trail_curve, grade, road_pt)
+            out = np.where(road_pt, _outside(road_curve, grade), _outside(trail_curve, grade))
+        else:
+            raw = curve(grade)
+            draws = curve.draws_at(grade)
+            out = _outside(curve, grade)
         outside = float(np.sum(0.5 * (out[:-1] + out[1:]) * np.diff(dist)) / D)
     else:
         # factor per segment, at the segment's own grade

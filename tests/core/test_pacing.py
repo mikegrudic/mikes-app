@@ -8,7 +8,7 @@ the same configuration without the bias."""
 import json
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import fields, is_dataclass, replace
 from functools import cache
 from pathlib import Path
 
@@ -495,6 +495,105 @@ def test_as_searched_obeys_the_same_rules(target):
     f = np.maximum(0.01, np.where(searched.road[:-1], road(seg_g), trail(seg_g)) + bias * seg_g)
     close(p.elapsed_s, pacing._elapsed_minutes(f, d, p.time_s / 60.0, 0.0) * 60.0, 1e-12)
     assert not np.allclose(plans[0].elapsed_s, plans[2].elapsed_s)
+
+
+# ---------------------------------------------------------------- a pair of curves by the route's road flags
+
+
+def same(a, b):
+    """Bitwise equality of plans and everything in them."""
+    if is_dataclass(a):
+        return type(a) is type(b) and all(same(getattr(a, f.name), getattr(b, f.name)) for f in fields(a))
+    if isinstance(a, np.ndarray):
+        return isinstance(b, np.ndarray) and np.array_equal(a, b, equal_nan=a.dtype.kind == "f")
+    if isinstance(a, (list, tuple)):
+        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    return a == b or (a != a and b != b)
+
+
+def esc_flags():
+    """Road and trail stretches along the Escarpment route, per track point."""
+    track, _ = track_of(ESC)
+    return np.arange(len(track.lat)) % 400 < 150
+
+
+def plain(k=0, scale=1.0):
+    """A curve on -20..20 % with k draws, or none."""
+    c = wobbly_curve(max(k, 1))
+    return GradeCurve(grade=c.grade, f=c.f * scale, draws=c.draws * scale if k else None)
+
+
+@pytest.mark.parametrize("curve", [wobbly_curve(40), GradeCurve.load("strava")])
+@pytest.mark.parametrize("kw", [dict(target=("time", 6 * 3600.0)), dict(target=("gap", 0.4), reverse=True),
+                                dict(bias=0.02, fatigue_per_h=0.03, technical=((3000.0, 6000.0, 0.25),))])  # fmt: skip
+def test_a_pair_of_one_curve_is_that_curve(curve, kw):
+    track, wps = track_of(ESC)
+    road = esc_flags()
+    one = plan(track, curve, PlanSettings(**kw), wps, road=road)
+    assert same(plan(track, (curve, curve), PlanSettings(**kw), wps, road=road), one)
+    # the flags alone leave a single curve's plan as it was
+    assert same(plan(track, curve, PlanSettings(**kw), wps), replace(one, profile=replace(one.profile, road=None)))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_road_points_take_the_road_curve(reverse):
+    road_c = GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.6, 1.0, 2.2]))
+    trail_c = GradeCurve(grade=np.array([-30.0, 0.0, 30.0]), f=np.array([1.2, 1.4, 3.0]))
+    track = hill()
+    road = np.arange(len(track.lat)) >= 150
+    p = plan(track, (road_c, trail_c), PlanSettings(reverse=reverse), road=road)
+    # A segment takes the flag of its first point as recorded, a point that of the segment it starts.
+    on_road = np.r_[road[::-1][1:], road[0]] if reverse else road
+    g = p.profile.grade
+    assert np.array_equal(p.factor, np.where(on_road, road_c(g), trail_c(g)))
+    assert 0 < on_road.mean() < 1
+    trail_only = plan(track, trail_c, PlanSettings(reverse=reverse), road=road)
+    assert np.array_equal(p.factor[~on_road], trail_only.factor[~on_road])
+    assert not np.array_equal(p.factor[on_road], trail_only.factor[on_road])
+
+
+def test_outside_support_by_each_points_curve():
+    track, wps = track_of(ESC)
+    road = esc_flags()
+    narrow = GradeCurve(grade=np.arange(-5.0, 6.0), f=1.0 + 0.03 * np.arange(-5.0, 6.0))
+    p = plan(track, (plain(0), narrow), PlanSettings(), wps, road=road)
+    g, d = p.profile.grade, p.profile.distance
+    on_road = np.r_[p.profile.road, p.profile.road[-1]]
+    out = np.where(on_road, np.abs(g) > 20.0, np.abs(g) > 5.0).astype(float)
+    assert p.outside_support == pytest.approx(np.sum(0.5 * (out[:-1] + out[1:]) * np.diff(d)) / d[-1], rel=1e-12)
+    assert plan(track, plain(0), PlanSettings(), wps).outside_support < p.outside_support
+
+
+def test_pair_draws_go_by_index_up_to_the_shorter_set():
+    track, wps = track_of(ESC)
+    road = esc_flags()
+    road_c, trail_c = plain(40), plain(60, scale=1.3)
+    p = plan(track, (road_c, trail_c), PlanSettings(target=("time", 6 * 3600.0)), wps, road=road)
+    assert p.n_draws == 40
+    for k in (0, 17, 39):
+        one = (GradeCurve(grade=road_c.grade, f=road_c.draws[k]), GradeCurve(grade=trail_c.grade, f=trail_c.draws[k]))
+        close(p.elapsed_draws[k], plan(track, one, PlanSettings(target=("time", 6 * 3600.0)), wps, road=road).elapsed_s)
+
+
+def test_a_pair_curve_without_draws_gives_its_estimate():
+    track, wps = track_of(ESC)
+    road_c, trail_c = plain(0), plain(60, scale=1.3)
+    gap = ("gap", 0.4)
+    p = plan(track, (road_c, trail_c), PlanSettings(target=gap), wps, road=esc_flags())
+    assert p.n_draws == 60
+    for k in (0, 59):
+        one = (road_c, GradeCurve(grade=trail_c.grade, f=trail_c.draws[k]))
+        close(p.elapsed_draws[k], plan(track, one, PlanSettings(target=gap), wps, road=esc_flags()).elapsed_s)
+    # all road: the trail draws have nothing to act on
+    p = plan(track, (road_c, trail_c), PlanSettings(target=gap), wps, road=np.ones(len(track.lat), bool))
+    assert p.n_draws == 60 and p.flat_ci[0] == pytest.approx(p.flat_ci[1], rel=1e-12)
+    assert p.time_ci[0] == pytest.approx(p.time_s, rel=1e-12)
+
+
+def test_a_pair_needs_the_road_flags():
+    track, wps = track_of(ESC)
+    with pytest.raises(ValueError, match="surfaces"):
+        plan(track, (plain(0), GradeCurve.load("strava")), PlanSettings(), wps)
 
 
 # ---------------------------------------------------------------- settings and plumbing
