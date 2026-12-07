@@ -37,7 +37,12 @@ def test_the_model_list_and_the_models_curves(app, import_route, tmp_path):
     jn, on = (F.read_meta(root, "me", f)["name"] for f in (joint, one))
     app.evaluate("() => window.mikesApp.bus.emit('fits-changed')")
     expect(model).to_be_enabled()
-    expect(model.locator("option")).to_have_text([f"Current: {jn} ★", jn, on])  # newest first
+    fits = httpx.get(f"{app.base}/api/p/me/predict/fits?sport=run").json()["fits"]
+    d = {f["id"]: f["detail"] for f in fits}  # e.g. 12 runs (6 road, 6 trail) · held-out 0.6 bpm · made …
+    assert "(6 road, 6 trail)" in d[joint] and "road" not in d[one]
+    cur = f"Current: {jn} ★ · {d[joint]}"
+    expect(model.locator("option")).to_have_text([cur, f"{jn} · {d[joint]}", f"{on} · {d[one]}"])  # newest first
+    expect(app.locator(".plan-model-detail")).to_have_text(f"{jn}: {d[joint]}")  # the names alone are alike
     expect(chosen).to_have_text("The model's: road and trail curves by stretch")
     expect(note).to_have_text(f"GAP, TAP and heart rate: {jn}, its road curve.")  # no map labels here
     expect(tap).to_be_enabled()
@@ -55,7 +60,7 @@ def test_the_model_list_and_the_models_curves(app, import_route, tmp_path):
     expect(note).to_have_text(f"GAP, TAP and heart rate: {on}.")
     assert httpx.get(url).json()["settings"]["curve"] is None
 
-    model.select_option(label=f"Current: {jn} ★")
+    model.select_option(label=cur)
     expect(note).to_have_text(f"GAP, TAP and heart rate: {jn}, its road curve.")
     assert httpx.get(url).json()["settings"]["fit"] is None
 
@@ -64,5 +69,5 @@ def test_the_model_list_and_the_models_curves(app, import_route, tmp_path):
     expect(note).to_have_text(f"GAP, TAP and heart rate: {on}.")
     assert httpx.delete(f"{app.base}/api/p/me/fits/{one}").status_code == 200
     app.evaluate("() => window.mikesApp.bus.emit('fits-changed')")
-    expect(model.locator("option")).to_have_text([f"Current: {jn} ★", jn])
+    expect(model.locator("option")).to_have_text([cur, f"{jn} · {d[joint]}"])
     expect(note).to_have_text(f"GAP, TAP and heart rate: {jn}, its road curve.")

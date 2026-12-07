@@ -381,7 +381,9 @@ def test_time_at_tap_and_the_model(app, tmp_path):
     fake = FakeSearch(app)
     find = open_find(app)
     expect(tap_opt).to_be_enabled()
-    expect(find.get_by_label("Model").locator("option").first).to_have_text(f"Current: {name} ★")
+    detail = httpx.get(f"{app.base}/api/p/me/predict/fits?sport=run").json()["fits"][0]["detail"]
+    expect(find.get_by_label("Model").locator("option").first).to_have_text(f"Current: {name} ★ · {detail}")
+    expect(find.locator(".finder-model-detail")).to_have_text(f"{name}: {detail}")
     for surface in ("road", "trail"):
         first = find.get_by_label(f"{surface.capitalize()} grade adjustment").locator("option").first
         expect(first).to_have_text("The model's")

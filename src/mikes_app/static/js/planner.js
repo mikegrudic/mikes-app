@@ -263,6 +263,7 @@ export function mount(el, ctx) {
   // The plan's model, a run fit (by default the current one, ★): it gives TAP, the heart-rate strip and, unless
   // the grade adjustment is chosen, the GAP.
   const modelSel = h('select', { name: 'fit', class: 'plan-model' });
+  const modelDetail = h('p', { class: 'plan-note plan-model-detail' }); // the chosen fit in full: names can repeat
   modelSel.addEventListener('change', () => {
     settings.fit = modelSel.value || null;
     settings.level = 68;
@@ -386,6 +387,7 @@ export function mount(el, ctx) {
       biasRow, biasNote),
     h('fieldset', {}, h('legend', {}, 'Model and grade adjustment'),
       labelled('Model', modelSel),
+      modelDetail,
       h('div', { class: 'field-row plan-row' }, curveSel, importBtn, curvesBtn),
       levelRow, modelNote, supportNote, uncNote),
     h('fieldset', {}, h('legend', {}, 'Course'),
@@ -478,7 +480,8 @@ export function mount(el, ctx) {
     fits = (await ctx.api.get(ctx.p('/predict/fits?sport=run'), { quiet: true })).fits;
     const cur = fits.find((f) => f.current);
     clear(modelSel, fits.length
-      ? [h('option', { value: '' }, cur ? `Current: ${cur.name} ★` : 'Current: none'), ...fits.map((f) => h('option', { value: f.id }, f.name))]
+      ? [h('option', { value: '', title: cur?.detail || '' }, cur ? `Current: ${cur.name} ★ · ${cur.detail}` : 'Current: none'),
+        ...fits.map((f) => h('option', { value: f.id, title: f.detail }, `${f.name} · ${f.detail}`))]
       : h('option', { value: '' }, 'No run fit'));
     modelSel.disabled = !fits.length;
     showModel();
@@ -501,6 +504,8 @@ export function mount(el, ctx) {
   // ---- drawing ----
   function showModel() {
     modelSel.value = settings.fit && fits.some((f) => f.id === settings.fit) ? settings.fit : '';
+    const f = fits.find((x) => (modelSel.value ? x.id === modelSel.value : x.current));
+    modelDetail.textContent = f ? `${f.name}: ${f.detail}` : '';
   }
 
   function showCurve() {

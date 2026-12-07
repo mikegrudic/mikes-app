@@ -54,3 +54,4 @@ body.phone .finder input.finder-clock { width: 72px; flex-basis: 72px; }
 body.phone .finder .finder-x { width: 34px; }
 body.phone .finder .field-row > label:first-child:not([for]) { width: 120px; }
 body.phone .finder-chart { height: 120px; }
+.finder-model-detail { margin: 0 0 4px; overflow-wrap: anywhere; }

@@ -191,7 +191,13 @@ export async function mount(el, ctx) {
   // The search's model, a run fit (by default the current one, ★): its own curves are the default grade
   // adjustments, and its TAP gives the time-at-TAP budget.
   const modelSel = h('select', { 'aria-label': 'Model' });
-  modelSel.addEventListener('change', () => { st.fit = modelSel.value; keep(); loadModel(); });
+  const modelDetail = h('p', { class: 'finder-model-detail' }); // the chosen fit in full: names can repeat
+  let fitRows = [];
+  const showModelDetail = () => {
+    const f = fitRows.find((x) => (modelSel.value ? x.id === modelSel.value : x.current));
+    modelDetail.textContent = f ? `${f.name}: ${f.detail}` : '';
+  };
+  modelSel.addEventListener('change', () => { st.fit = modelSel.value; keep(); showModelDetail(); loadModel(); });
   const roadCurve = h('select', { 'aria-label': 'Road grade adjustment' });
   const trailCurve = h('select', { 'aria-label': 'Trail grade adjustment' });
   const advBtn = button('Advanced…', advancedDialog);
@@ -206,6 +212,7 @@ export async function mount(el, ctx) {
     }),
     h('div', { class: 'field-row' }, h('label', {}, 'Time limit'), timeLimit, h('span', {}, 's')),
     h('div', { class: 'field-row' }, h('label', {}, 'Model'), modelSel),
+    modelDetail,
     h('div', { class: 'field-row' }, h('label', {}, 'Road grade adjustment'), roadCurve),
     h('div', { class: 'field-row' }, h('label', {}, 'Trail grade adjustment'), trailCurve),
     h('div', { class: 'button-row' }, advBtn,
@@ -245,11 +252,14 @@ export async function mount(el, ctx) {
     }
     const cur = fits.find((f) => f.current);
     clear(modelSel, fits.length
-      ? [h('option', { value: '' }, cur ? `Current: ${cur.name} ★` : 'Current: none'), ...fits.map((f) => h('option', { value: f.id }, f.name))]
+      ? [h('option', { value: '', title: cur?.detail || '' }, cur ? `Current: ${cur.name} ★ · ${cur.detail}` : 'Current: none'),
+        ...fits.map((f) => h('option', { value: f.id, title: f.detail }, `${f.name} · ${f.detail}`))]
       : h('option', { value: '' }, 'No run fit'));
     modelSel.disabled = !fits.length;
     if (st.fit && !fits.some((f) => f.id === st.fit)) { st.fit = ''; keep(); } // a deleted fit: the current one
     modelSel.value = st.fit;
+    fitRows = fits;
+    showModelDetail();
     await loadModel();
   }
 

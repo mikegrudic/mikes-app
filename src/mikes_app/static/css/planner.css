@@ -125,3 +125,4 @@ body.phone .plan-recorded { overflow-x: auto; }
 .plan-unused label { white-space: nowrap; }
 body.phone .plan-curves { height: 50vh; }
 body.phone .plan-curves table { min-width: 520px; }
+.plan-model-detail { margin: 0 0 4px; overflow-wrap: anywhere; }

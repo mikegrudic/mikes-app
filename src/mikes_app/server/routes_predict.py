@@ -145,6 +145,23 @@ def fit_label(meta: dict) -> str:
     return " · ".join(p for p in parts if p)
 
 
+def fit_detail(meta: dict, joint: bool) -> str:
+    """What tells fits apart in a list: ``45 runs (24 road, 21 trail) · held-out 3.9 bpm · made 2026-12-07 10:12``."""
+    n, sport = meta.get("n_sessions"), meta.get("sport", "run")
+    parts = []
+    if n:
+        what = f"{n} {'run' if sport == 'run' else 'ride'}{'s' * (n != 1)}"
+        surf = list((meta.get("surfaces") or {}).values())
+        if joint and surf:
+            what += f" ({surf.count('road')} road, {surf.count('trail')} trail)"
+        parts.append(what)
+    if meta.get("heldout_rms") is not None:
+        parts.append(f"held-out {meta['heldout_rms']:.1f} bpm")
+    if meta.get("created"):
+        parts.append("made " + str(meta["created"])[:16].replace("T", " "))
+    return " · ".join(parts)
+
+
 def no_fit(sport: str) -> str:
     return f"There is no {sport} fit yet. Fit the model on the Model tab first."
 
@@ -245,7 +262,8 @@ def list_fits(pid: str, request: Request, sport: Literal["run", "ride"] = "run")
                 "name": m.get("name") or fit_label(m),
                 "label": fit_label(m),
                 "current": m["id"] == cur,
-                "joint": fs.is_joint((m.get("model") or {}).get("name")),
+                "joint": (joint := fs.is_joint((m.get("model") or {}).get("name"))),
+                "detail": fit_detail(m, joint),
             }
             for m in rows
         ],
