@@ -38,11 +38,11 @@ uv tool upgrade mikes-app
 
 Or from the app: **Help > About Mike's App…** shows the version and commit you have and how the app is installed.
 **Check for updates** lists the commits on GitHub since yours. **Update** runs `uv tool upgrade mikes-app` as a
-job, shown in the status bar; then **Restart now** closes the window and opens it again on the same port, so the
-interface keeps its preferences, or, in a browser, reloads the page once the server is back. Neither starts while
-a job is queued or running in any profile. After a restart the app runs on detached from the terminal that
-started it, with its output in `restart.log` in the data folder. A development checkout is not updated from the
-app; the dialog says how.
+job, shown in the status bar. **Restart now** then closes the window and opens it again on the same port, so the
+interface keeps its preferences; in a browser, it reloads the page once the server is back. Neither starts while
+a job is queued or running in any profile. After a restart the app is detached from the terminal that started
+it, and its output goes to `restart.log` in the data folder. A development checkout is not updated from the app;
+the dialog says how.
 
 ### macOS and Linux
 
@@ -67,12 +67,12 @@ mikes-app
 ```
 
 This starts the app's server on `127.0.0.1:8765` and opens the app in its own window, which keeps its size and
-position between runs. Closing the window, or quitting, stops the server; jobs already running, such as a fit or
+position between runs. Closing the window, or quitting, stops the server. Jobs already running, such as a fit or
 a route search, carry on, and the next start picks them up.
 
 Running `mikes-app` again while the app is open opens a second window on the same server. If something else
-holds port 8765, the window uses a free port, where the interface's preferences (map view and layers, typed
-workouts, panel layout) start empty, since they are kept per port. `--port` chooses the port.
+holds port 8765, the window uses a free port. The interface's preferences (map view and layers, typed workouts,
+panel layout) are kept per port, so they start empty there. `--port` chooses the port.
 
 In the window:
 

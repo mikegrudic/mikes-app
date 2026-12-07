@@ -17,7 +17,7 @@ local Python server does the work, and the interface opens in a window of its ow
   fatigue, technical sections and a choice of grade adjustment; intervals when the adjustment has uncertainty.
 - **Vertmaxxer**: searches OpenStreetMap trails and roads for the route with the most or the least climbing
   within a distance or time, or the shortest route that climbs a target, drawn live on the map.
-- **Route list**: import GPX; export a route as it is, timed by the plan, or as a course for the watch.
+- **Route list**: import GPX or FIT; export a route as it is, timed by the plan, or as a course for the watch.
 
 ![Pacing Plan: the plan's numbers, elevation, pace, GAP and forecast heart rate](docs/images/pacing-plan.png)
 
@@ -30,9 +30,9 @@ local Python server does the work, and the interface opens in a window of its ow
 - **Parameters**: the fitted model's equations, each parameter with its value and interval.
 - **Sessions**: any session's measured and modeled heart rate; drag across it to flag bad data.
 - **Trends**: baselines and parameters over time, with bands.
-- **Grade adjustment**: your fitted grade factor beside Strava's, Garmin's and Minetti's, published for planning.
-- **Best efforts**: best grade-adjusted pace or power by duration, for runs an estimate of the pace you could
-  hold at any duration, and a table of race distances.
+- **Grade adjustment**: your fitted grade factor beside Strava's, Garmin's and Minetti's; publish it to plan with it.
+- **Best efforts**: best grade-adjusted pace or power by duration; for runs, also an estimate of the pace you
+  could hold at any duration and a table of race distances.
 - **Calibration**: how well the baseline trend forecast each new session.
 
 ![Data and Modeling: the fit form, the library and the Parameters view](docs/images/parameters.png)
@@ -64,11 +64,10 @@ heart rate creeps up through a long effort and lingers after it. Each session ha
 ```
 
 The fast time constant depends on heart rate, rising and falling alike: $\tau$ is its value at 145 bpm and
-$\beta_\tau$ its change per 10 bpm on a log scale. This is the default for new fits (**τ depends on HR**); it cut
+$\beta_\tau$ its change per 10 bpm on a log scale. This is the default for new fits (**τ depends on HR**). It cut
 held-out error on 10 of 12 datasets tested (road runs, trail runs and rides of three people) and tied on the other
-two. Without it
-$\tau$ is a constant, and on rides heart rate then falls with a time constant of its own, $\tau_{\downarrow}$, while
-$\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$.
+two. Without it $\tau$ is a constant, and on rides heart rate then falls with a time constant of its own,
+$\tau_{\downarrow}$, while $\mathrm{HR} > \mathrm{HR}_{\mathrm{eq}}$.
 
 For runs, the effort is speed times a grade factor fitted to your own data, quadratic up to ±25 % grade and
 straight beyond:
@@ -79,18 +78,18 @@ f(g) = \begin{cases} \max(0.1,\ 1 + a\,g + b\,q(g)) & g \ge 0 \\ \max(0.1,\ 1 + 
 \qquad q(g) = \begin{cases} g^2 & |g| < 0.25 \\ 0.5\,|g| - 0.0625 & |g| \ge 0.25 \end{cases}
 ```
 
-A quadratic all the way overshoots on steep pitches, as the cost of running measured on a treadmill rises about
-linearly there; the straight tails predicted held-out trail runs better and road runs as well. This is the default
+A quadratic all the way overshoots on steep pitches, where the cost of running measured on a treadmill rises about
+linearly. The straight tails predicted held-out trail runs better and road runs equally well. This is the default
 for new fits (**Linear on steep grades**); without it $q(g) = g^2$ at every grade.
 
-Fitted on road and trail together, all runs share one grade curve; as an option, trail runs get a grade curve of
-their own, with everything else shared. With it, by default, trail runs are labelled road or trail stretch by
-stretch from OpenStreetMap: their road stretches take the road curve, and trail stretches add a fitted trail offset
-$\Delta_{\mathrm{t}}$ to $\mathrm{HR}_{\mathrm{eq}}$, which the runs that switch surface determine. Held out, that
-cut the error of such runs by 0.2 to 0.3 bpm and left road runs as they were. What trail runs' baselines add
-beyond it is reported as a day-level trail offset.
+Fitted on road and trail together, all runs share one grade curve. As an option, trail runs get a grade curve of
+their own, with everything else shared. With that option, by default, trail runs are labelled road or trail stretch
+by stretch from OpenStreetMap. Their road stretches take the road curve, and their trail stretches add a fitted
+trail offset $\Delta_{\mathrm{t}}$ to $\mathrm{HR}_{\mathrm{eq}}$, which the runs that switch surface determine.
+Held out, that cut the error of such runs by 0.2 to 0.3 bpm and left road runs as they were. What trail runs'
+baselines add beyond it is reported as a day-level trail offset.
 
-For rides, it is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
+For rides, the effort is power plus a cadence term (0 while coasting; quadratic, cubic or none are options):
 
 ```math
 P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{cad} - 80)
@@ -115,8 +114,8 @@ P = (\text{power} + C)\,/\,100\ \mathrm{W}, \qquad C = c_{\mathrm{cad}}\,(\text{
 **Fitted**: $k$, $\tau$, $\beta_\tau$, $d$, $\tau_{\mathrm{w}}$ and the grade or cadence terms
 ($\tau_{\downarrow}$ instead of $\beta_\tau$ for rides fitted without τ(HR)) are shared by the sessions in the
 window; $h$ is fitted per session. $p_{\mathrm{d}}$ is 0, so the slow stage builds from any effort, unless you fit it
-(**Threshold p_d**): on runs, fitting it predicted held-out runs worse over the whole history and no better over 91
-days. Run fits made before the option fitted it. The held-out error comes from cross-validation.
+(**Threshold p_d**). On runs, fitting it predicted held-out runs worse over the whole history and no better over 91
+days. Run fits made before the option existed fitted it. The held-out error comes from cross-validation.
 
 **Uncertainty**: a bootstrap over sessions gives each parameter's interval; rolling windows use a
 delete-one-session jackknife instead.

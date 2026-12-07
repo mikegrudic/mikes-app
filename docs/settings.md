@@ -7,15 +7,15 @@ default; **Defaults** restores them all.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Route elevation smoothing | 30 m | Smooths a route's elevation for the planner (profile, grade, splits) and the gain in the route list. Also the **Smoothing** slider in the Pacing Plan. |
-| Vertmaxxer search smoothing | 50 m | Smooths elevation inside a route search; **Sicko** overrides it with none. Also in Vertmaxxer's **Advanced…** dialog. |
+| Route elevation smoothing | 30 m | Smooths a route's elevation for the Pacing Plan (profile, grade, splits) and the gain in the route list. The Pacing Plan's **Smoothing** slider is the same setting. |
+| Vertmaxxer search smoothing | 50 m | Smooths elevation inside a route search; **Sicko** turns it off. Also set in Vertmaxxer's **Advanced…** dialog. |
 | Model grade window | 20 m | Half-width of the window that turns recorded altitude into grade for the running model. |
 | Running speed source | Distance | Where the running model takes speed from: **Distance**, the change in distance over ±2 s, or **Watch**, the watch's own speed, which lags grade by a few seconds. |
 
-The two smoothings take 0 to 5000 m, the grade window 1 to 1000 m. A stored fit keeps the grade window and
-speed source it was made with; fits made before the choice existed used the watch's speed. A fit made with
-other values than the profile's current ones is marked in the **Result** list, with the details in its tooltip,
-and refitting brings it in line.
+The two smoothings take 0–5000 m, the grade window 1–1000 m. A fit keeps the grade window and speed source it
+was made with; fits made before the speed source could be chosen used the watch's speed. A fit made with values
+other than the profile's current ones is marked in the **Result** list, with the details in its tooltip.
+Refitting brings it in line.
 
 ## Units
 
@@ -32,9 +32,9 @@ adjustments, workouts, settings and Garmin key, in its own folder (see [Data and
 **Grade adjustments…** opens the grade-adjustment library without a route (see
 [Pacing Plan](pacing-plan.md#grade-adjustment), **Manage…**).
 
-**Delete all fits…** deletes every fit of the open profile, runs and rides, once you hold its button down for two
-seconds; letting go sooner does nothing. Published grade adjustments are kept. Plans and searches tied to a fit
-go back to the current one, and there is none until the next fit.
+**Delete all fits…** deletes every run fit and ride fit of the open profile once you hold its button down for
+two seconds; letting go sooner does nothing. Published grade adjustments are kept. Plans and searches tied to a
+fit go back to the current fit, and there is none until the next fit.
 
 ## Interface preferences
 

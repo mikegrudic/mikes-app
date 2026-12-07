@@ -24,8 +24,8 @@ uv run --no-sync pytest                              # likewise: uv run --no-syn
 
 `pyproject.toml` names no local paths, so the project still installs for anyone without those checkouts.
 
-If your shell exports `PYTHONPATH`, run `uv sync`, `uv run` and the tests with `env -u PYTHONPATH`, or the
-packages it names come ahead of the environment's own (pytest itself then fails to import). The installed
+If your shell exports `PYTHONPATH`, run `uv sync`, `uv run` and the tests with `env -u PYTHONPATH`. Otherwise the
+packages it names come ahead of the environment's own, and pytest itself fails to import. The installed
 `mikes-app` ignores other Pythons' site-packages on `PYTHONPATH` by itself.
 
 ## Tests
@@ -44,15 +44,15 @@ such private data and skip without it. Two tests marked `network` query Nominati
 `tests/tools/make_pacing_goldens.py` and `make_model_goldens.py` regenerate regression fixtures from the scripts
 this app replaced.
 
-The tests of **Help > About** point the app at stand-ins through the environment, so nothing reaches GitHub or
-the real installation: `MIKES_APP_DIST_INFO` (the installation to describe), `MIKES_APP_UPDATES_URL` (GitHub's
-API), `MIKES_APP_UPDATES_GIT` (the repository for `git ls-remote`) and `MIKES_APP_UV` (uv).
+The tests of **Help > About Mike's App…** point the app at stand-ins through the environment, so nothing reaches
+GitHub or the real installation: `MIKES_APP_DIST_INFO` (the installation to describe), `MIKES_APP_UPDATES_URL`
+(GitHub's API), `MIKES_APP_UPDATES_GIT` (the repository for `git ls-remote`) and `MIKES_APP_UV` (uv).
 
 ## Screenshots
 
 The images in `docs/images/` come from `tools/screenshots.py`. It starts the app on a temporary data folder with
 synthetic runs, a rolling fit of them, the public Escarpment race route from `tests/data`, and one short route
-search on OpenStreetMap data from the bandstand on the Cold Spring, NY waterfront, and captures each panel in
+search on OpenStreetMap data from the bandstand on the Cold Spring, NY waterfront. It then captures each panel in
 Chromium at 1100 × 780 CSS pixels, device scale 2. Run it after interface changes:
 
 ```
@@ -65,7 +65,7 @@ search's map and elevation data), and takes about a minute.
 
 The held-out figure in [The model](models.md#a-held-out-run) is the one image from real data. It comes from
 `tools/heldout_figure.py`, which draws one run's held-out line, as the Sessions view computes it, from a data
-folder; give it a copy, since the server writes caches into it:
+folder. Give it a copy, since the server writes caches into it:
 
 ```
 uv run python tools/heldout_figure.py --data COPY --date 2026-11-11

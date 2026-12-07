@@ -69,7 +69,7 @@ Copies FIT files, and optionally grade tables, into a profile; the sources are o
 : The data folder, when `--data` is not given.
 
 `MIKES_APP_NOMINATIM`
-: Another Nominatim server, such as one you run yourself, for place lookups and **Go to**.
+: Another Nominatim server, such as one you run yourself, for place lookups and **Go to…**.
 
 `VERTMAXXER_CACHE`
 : Where vertmaxxer keeps downloaded map and elevation data, `~/.cache/vertmaxxer` by default.

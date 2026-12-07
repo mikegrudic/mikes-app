@@ -5,12 +5,12 @@
   and open a new terminal.
 
 The install fails to fetch from GitHub
-: uv fetches the app, hrmodel and vertmaxxer from GitHub with git: install git (`git --version` checks it), and
+: uv fetches the app, hrmodel and vertmaxxer from GitHub with git. Install git (`git --version` checks it), and
   check that this computer can reach github.com.
 
 "pywebview is missing from this installation", or no window opens on Linux
-: The window needs the system's web view: on Linux, install with the `gtk` or `qt` extra (see
-  [Getting started](getting-started.md#macos-and-linux)). `mikes-app serve` works in a browser meanwhile.
+: The window needs the system's web view. On Linux, install with the `gtk` or `qt` extra (see
+  [Getting started](getting-started.md#macos-and-linux)). Meanwhile `mikes-app serve` works in a browser.
 
 The app opens with an empty map view, panels unfolded, and no typed workout
 : Port 8765 was busy, so the window took another port, where its saved preferences do not apply. Close whatever
@@ -30,7 +30,7 @@ A route search fails while downloading
   **Elevation** to `terrarium` (the AWS terrain tiles) in Vertmaxxer's **Advanced…** dialog.
 
 Garmin sync is unavailable, or fails
-: A message says what is wrong: without the `garmin` extra there is no sync; a rejected key needs a new one from
+: A message says what is wrong. Without the `garmin` extra there is no sync. A rejected key needs a new one from
   Garmin Connect > Settings > Personal API token, pasted in **Garmin > Sync…**.
 
 Places stay blank
@@ -39,10 +39,10 @@ Places stay blank
 
 **My location** cannot get a location
 : The desktop window never gets a location from the system: use **Go to…** or **Pick on map**. In a browser,
-  My location works on the computer running the app, with the app opened at `localhost` or `127.0.0.1`, once you
-  allow the browser to share your location.
+  **My location** works on the computer running the app, with the app opened at `localhost` or `127.0.0.1`, once
+  you allow the browser to share your location.
 
-A model file is greyed out in the **Model** list
+A model file is greyed in the **Model** list
 : Its tooltip lists the problems; `hrmodel.models.check_model(MODEL)` gives the same list. Reload the page after
   fixing the file.
 
@@ -56,7 +56,8 @@ A session is marked **flags differ**, or a fit is marked for other settings
 
 A job keeps running after the window closed
 : Fits, syncs and searches run in their own processes and carry on; the next start shows them in the status bar.
-  **Stop** there asks a job to stop and keep what it has; pressed again it reads **Kill** and ends it at once.
+  **Stop** there asks a job to stop and keep what it has. The button then reads **Kill**, which ends the job at
+  once.
 
 Running the tests or `uv run` fails with import errors
 : Your shell probably exports `PYTHONPATH`, which puts other packages ahead of the project's. See
