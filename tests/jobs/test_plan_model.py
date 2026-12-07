@@ -127,6 +127,19 @@ def test_unmapped_stretches_take_the_surface_of_most_of_the_route(env, monkeypat
             assert (c.road[-5:] == road).all() and c.road[n // 2] == road
 
 
+def test_a_fit_without_road_runs_says_so_for_a_road_plan(env, client):
+    """The heart-rate strip of a plan on road needs the fit's road runs' trend: a trail-only joint fit says so."""
+    from mikes_app.store import activities as A
+
+    trail = [r["id"] for r in A.list_activities(env.root, "me", sport="run") if r.get("surface") == "trail"]
+    win = {"kind": "single", "until": jj.UNTIL}
+    fid = fit_kind.run(jj.Ctx(env.root, {**jj.FAST, **jj.SEPARATE, "window": win, "ids": trail}))["fit_id"]
+    s = client.post(f"/api/p/me/routes/{env.plain}/plan/hr", json={"target": GAP, "fit": fid}).json()
+    assert not s["ok"]
+    assert f"three of the fit's road runs, and the fit has none of its {len(trail)}" in s["message"]
+    F.delete_fit(env.root, "me", fid)
+
+
 def test_the_default_follows_the_current_fit(env, client, current):
     p = plan_of(client, env.labelled, target=GAP)
     assert p["model"] == {"id": env.joint, "name": name_of(env, env.joint), "pinned": False, "joint": True}

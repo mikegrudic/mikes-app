@@ -149,6 +149,15 @@ def no_fit(sport: str) -> str:
     return f"There is no {sport} fit yet. Fit the model on the Model tab first."
 
 
+class NoTrend(ValueError):
+    """A joint fit with fewer than three runs on the surface whose baseline trend a forecast needs."""
+
+    def __init__(self, surface, n, total):
+        self.surface, self.n, self.total = surface, n, total
+        super().__init__(f"A baseline forecast on {surface} needs at least three of the fit's {surface} runs, and it "
+                         f"has {n or 'none'} of its {total}; enter the baseline by hand, or fit with {surface} runs")
+
+
 class FitCtx:
     """A stored fit with its model, meta.json and the trend of its baselines: under a joint road + trail fit, of
     the baselines of the runs on ``surface``, which a planned session is then marked with (``mark``)."""
@@ -175,6 +184,7 @@ class FitCtx:
             keep = [i for i, x in enumerate(self.fit.dates) if x is not None]
             dates, h = [self.fit.dates[i] for i in keep], [float(np.mean(self.fit.h[i])) for i in keep]
         self.last = max(dates).date() if dates else None
+        self.n_trend = len(h)
         self.trend = fit_trend(dates, h) if len(h) >= 3 else None
 
     def mark(self, session):
@@ -203,7 +213,9 @@ class FitCtx:
 
     def forecast(self, when: dt.date) -> dict:
         if self.trend is None:
-            raise ValueError("A baseline forecast needs at least three fitted sessions; enter the baseline by hand.")
+            if not self.joint:
+                raise ValueError("A baseline forecast needs at least three fitted sessions; enter the baseline by hand.")
+            raise NoTrend(self.surface, self.n_trend, self.meta.get("n_sessions"))
         mean, var = self.trend.forecast(pr.as_datetime(when))
         days = (when - self.last).days
         ago = f"{days} day{'s' * (days != 1)} after" if days >= 0 else f"{-days} days before"
@@ -428,6 +440,11 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
             session, _ = pr.plan_from_route(c.plan)
             fc = FitCtx(root, pid, "run", c.fit_id, surface=plan_surface(c, root, pid))
             base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
+    except NoTrend as e:
+        return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan: it needs a "
+                                        f"baseline trend from at least three of the fit's {e.surface} runs, and the fit "
+                                        f"has {e.n or 'none'} of its {e.total}. Fit again with {e.surface} runs among "
+                                        f"its sessions, or choose a fit that has them as the plan's Model."}  # fmt: skip
     except ValueError as e:
         why = str(e).rstrip(".")
         return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan. "
