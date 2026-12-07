@@ -238,12 +238,10 @@ def compared(curve: R.Curve | None, best: R.Best | None, sport: str, units: str,
             if at is not None:
                 rec[i] = at[0]
     lines = [{"label": "This workout", "y": y}]
-    about = ("This workout: its best effort of each length, any window of the workout, so a longer window can beat "
-             "a shorter one.")  # fmt: skip
+    about = None
     if best is not None:
         lines.append({"label": "All-time best", "y": rec})
-        about += (f" All-time best: the Best efforts of fit {name!r} over all its sessions, at each length the best "
-                  "held that long or longer.")  # fmt: skip
+        about = f"All-time best: the Best efforts of fit {name!r} over all its sessions"
     out = {"x": d, "x_range": [float(d[0]), float(d[-1])] if len(d) > 1 else None,
            "x_ticks": [[k, v] for k, v in E.TICKS.items() if d[0] <= k <= d[-1]], "x_format": fmt.hint("clock"),
            "lines": lines, "about": about,

@@ -303,7 +303,7 @@ export function mount(el, ctx) {
     compare.hidden = !c;
     if (!c) return;
     compareHead.firstChild.textContent = c.title;
-    compareHead.title = c.about;
+    compareHead.title = c.about || '';
     clear(compareHead.lastChild, c.lines.map((ln, i) => h('span', { class: 'pred-key', style: `--key: ${COMPARE_COLORS[i]}` }, ln.label)),
       c.note ? h('span', { class: 'muted' }, c.note) : null);
     compareChart = chart(comparePlot, {
