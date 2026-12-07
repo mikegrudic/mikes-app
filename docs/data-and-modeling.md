@@ -184,8 +184,8 @@ rules**. **Clear ticks** clears them.
   the quadratic at every grade, as fits made before the option.
 
 **Window**
-: Which sessions count, and how much. **Boxcar**: every session in the last N days counts fully (91 days for
-  runs, 120 for rides when empty). **Exponential**: a session's weight falls off with its age as
+: Which sessions count, and how much. **Boxcar**: every session in the last N days counts fully (90 days for
+  runs, 120 for rides when empty). In a backtest on one runner's 64 runs, forecasting each from the runs before it, every boxcar from 30 to 365 days and every exponential τ from 30 to 180 days forecast within about 0.2 bpm of 90 days: the error is mostly in the baseline's forecast, not the window. **Exponential**: a session's weight falls off with its age as
   exp(−age / τ), with τ of N days, and sessions older than 5 τ are left out. **Every session**: all eligible
   sessions, equally.
 

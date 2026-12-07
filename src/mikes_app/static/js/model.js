@@ -15,7 +15,7 @@ import { ApiError } from './api.js';
 const SPORTS = [['run', 'Runs'], ['ride', 'Rides']];
 const WINDOWS = [['boxcar', 'Boxcar'], ['exp', 'Exponential'], ['single', 'Every session']];
 const CAD_FORMS = [['linear', 'linear'], ['quad', 'quadratic'], ['cubic', 'cubic'], ['none', 'none']];
-const DEFAULT_DAYS = { run: 91, ride: 120 };
+const DEFAULT_DAYS = { run: 90, ride: 120 };
 const SEND_TIP = 'Add this activity to the route list on Routes and Planning: its GPS track with the recorded times, to plan, export or compare against';
 const SHARE_TIP = 'Save an image of this run to post: its numbers, and heart rate (measured and modeled under this fit), elevation, and pace and GAP against distance';
 const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };

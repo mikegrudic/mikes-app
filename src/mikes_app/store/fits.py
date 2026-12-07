@@ -57,7 +57,7 @@ from mikes_app.store.profiles import SETTINGS, get_settings
 
 SPORTS = ("run", "ride")
 WINDOWS = ("single", "boxcar", "exp")
-DEFAULT_DAYS = {"run": 91.0, "ride": 120.0}  # the legacy scripts' windows
+DEFAULT_DAYS = {"run": 90.0, "ride": 120.0}  # runs: within noise of the best window in a forecast backtest
 SPORT_CHANNELS = {"run": ("v", "g"), "ride": ("w", "cad")}
 JOINT = RunGapSurfacesModel.name  # road + trail, one grade curve each; a "both" request with separate_curves
 BUILTIN_NAMES = ("run_gap", "ride_power", JOINT)
