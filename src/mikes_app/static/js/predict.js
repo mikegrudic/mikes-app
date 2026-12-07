@@ -3,6 +3,7 @@
 
 import { h, clear, load, save, debounce, dialog, confirmBox, promptBox, renderTable } from './ui.js';
 import { chart, VGA } from './chart.js';
+import { openRoute } from './routes.js';
 
 const SYNTAX = [
   ['10min easy', 'a duration, then an effort: easy, jog, threshold, rest'],
@@ -103,6 +104,9 @@ export function mount(el, ctx) {
     h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Sport'), sportRun.el, sportRide.el),
     h('div', { class: 'pred-editor' }, gutter, editor),
     errorList, warningList, importNotes, preview, syntax);
+  const useBtn = btn('Use on a route…', () => useOnRoute(ctx, editor.value, sport, load('route:' + ctx.pid) || routeSel.value),
+    "Hold a route's Pacing Plan to this workout, step by step");
+  workoutBox.insertBefore(h('div', { class: 'button-row pred-use' }, useBtn), errorList);
 
   // ---- route ----
   const routeSel = h('select', { class: 'pred-route' });
@@ -579,4 +583,68 @@ export function mount(el, ctx) {
     loadFits();
     reparse();
   });
+}
+
+const HOLD_AS = [['pace', 'Pace'], ['gap', 'GAP'], ['tap', 'TAP']];
+
+// Use on a route…: a route's saved plan settings take a copy of the workout and the hold to read its paces as, the
+// target cleared; then the route's Pacing Plan is shown.
+async function useOnRoute(ctx, text, sport, rid0) {
+  const { routes } = await ctx.api.get(ctx.p('/routes'));
+  const sel = h('select', { class: 'pred-use-route' }, routes.length ? routes.map((r) => h('option', { value: r.id }, `${r.name} · ${r.distance_str}`))
+    : h('option', { value: '' }, '(no routes: import one on the Routes tab)'));
+  if (routes.some((r) => r.id === rid0)) sel.value = rid0;
+  const name = id('hold');
+  const holds = HOLD_AS.map(([v, label]) => radio(name, v, label, v === 'gap'));
+  const tap = holds[2];
+  const errors = h('ul', { class: 'pred-use-errors' });
+  const say = (list) => clear(errors, list.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
+  let check = null;
+  async function refresh() {
+    check = null;
+    const rid = sel.value;
+    if (sport !== 'run') return say([{ message: 'A ride workout cannot pace a route: its steps are power, not pace.' }]);
+    if (!rid) return say([]);
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p(`/routes/${rid}/plan/workout`), { text }, { quiet: true });
+    } catch (e) {
+      if (sel.value === rid) say([{ message: e.message }]);
+      return;
+    }
+    if (sel.value !== rid) return;
+    check = r;
+    tap.input.disabled = !!r.tap_why;
+    tap.el[1].title = r.tap_why || 'Terrain-adjusted pace: trail slower by δ, so that its heart rate matches flat road';
+    if (r.tap_why && tap.input.checked) holds[1].input.checked = true;
+    say(r.errors);
+  }
+  let ready = refresh();
+  sel.addEventListener('change', () => (ready = refresh()));
+  await dialog({
+    title: 'Use on a route',
+    width: 380,
+    body: h('div', { class: 'pred-use-dialog' },
+      row('Route', sel),
+      h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Hold its paces as'), holds.map((x) => x.el)),
+      errors,
+      h('p', { class: 'pred-hint' }, "The route's Pacing Plan takes a copy of the workout, so later edits here do not follow.")),
+    buttons: [{ label: 'OK', value: true, default: true }, { label: 'Cancel', value: false }],
+    onButton: async (ok) => {
+      if (!ok) return true;
+      await ready;
+      if (!check?.ok) return false; // the reasons are listed
+      const rid = sel.value;
+      const hold = holds.find((x) => x.input.checked).input.value;
+      try {
+        const saved = (await ctx.api.get(ctx.p(`/routes/${rid}/plan/settings`), { quiet: true })).settings;
+        await ctx.api.put(ctx.p(`/routes/${rid}/plan/settings`), { ...(saved || {}), workout: text, hold, target: null }, { quiet: true });
+      } catch (e) {
+        say([{ message: e.message }]);
+        return false;
+      }
+      openRoute(ctx, rid, `The Pacing Plan holds the workout's paces as ${HOLD_AS.find(([k]) => k === hold)[1]}.`, 'plan');
+      return true;
+    },
+  }).result;
 }

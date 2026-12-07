@@ -51,6 +51,11 @@
 .pred-syntax summary { cursor: default; }
 .pred-syntax table.kv th { white-space: nowrap; vertical-align: top; }
 .pred-syntax code { font: 11px var(--font); }
+.pred-use { margin-top: 4px; }
+.pred-use-dialog .pred-label { width: 108px; }
+.pred-use-dialog input[type=radio] + label { margin-right: 10px; }
+.pred-use-errors { margin: 6px 0 0; padding: 0; list-style: none; color: #800000; }
+.pred-use-errors:empty { display: none; }
 
 /* result */
 .pred-result { min-height: 0; min-width: 0; display: flex; flex-direction: column; }

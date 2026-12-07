@@ -19,9 +19,9 @@ const surfaceKey = () => h('span', { class: 'm-keys route-surfkey', title: SURFA
 
 // The selected route's files. The timed ones GET the plan the route's saved settings give, which is the plan the
 // Pacing Plan panel shows, so they work with any side tab open.
-// Show route rid on the Routes and Planning tab, with `note` in the status bar once it is selected. Remembered
-// too, so a tab that mounts only now opens it.
-export function openRoute(ctx, rid, note = null) {
+// Show route rid on the Routes and Planning tab, with `note` in the status bar once it is selected, and side tab
+// `side` ('plan', 'find' or 'info') when given. Remembered too, so a tab that mounts only now opens them.
+export function openRoute(ctx, rid, note = null, side = null) {
   if (note) {
     const off = ctx.bus.on('route-selected', (det) => {
       if (det?.id !== rid) return;
@@ -30,6 +30,8 @@ export function openRoute(ctx, rid, note = null) {
     });
   }
   save('route:' + ctx.pid, rid);
+  ctx.sideTab = side;
+  ctx.showSide?.(side);
   ctx.refreshRoutes?.(rid);
   ctx.showTab('routes');
 }
@@ -123,6 +125,12 @@ export async function mount(el, ctx) {
     { cls: 'phone-tabs', onChange: () => phoneTabsReady && phoneTabs.el.scrollIntoView({ block: 'start' }) });
   phoneTabsReady = true;
   [view.panels.plots, ...Object.values(side.panels)].forEach(scrollHint);
+  ctx.showSide = (id) => {
+    if (!id) return;
+    side.select(id);
+    phoneTabs.select(id);
+  };
+  ctx.showSide(ctx.sideTab);
   const lower = h('div', { class: 'centre-lower' });
   const centre = h('div', { class: 'centre' });
   const sideCol = h('div', { class: 'side-col' });
