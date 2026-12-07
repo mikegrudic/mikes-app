@@ -1591,7 +1591,7 @@ wheels = [
 [[package]]
 name = "vertmaxxer"
 version = "0.1.0"
-source = { git = "https://github.com/mikegrudic/vertmaxxer#73e07b2e3c5f3fc264b4fb4e50dd4ac452e3a97f" }
+source = { git = "https://github.com/mikegrudic/vertmaxxer#9b1126faff5a9bc99b08d7de6af04d853690272d" }
 dependencies = [
     { name = "networkx" },
     { name = "numpy" },
