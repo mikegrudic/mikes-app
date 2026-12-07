@@ -126,8 +126,12 @@ The current road and trail adjustments are marked. A fitted adjustment shows how
   this app saved. Give it a name and, if you like, a surface. The plan switches to it.
 
 **Manage…**
-: Every grade adjustment, with its kind, surface, the grades its data cover (**Support**), its draws and where it
-  is current. **Import…**, **Delete** (not the built-ins) and **Set as current road** or **trail** from here.
+: Every grade adjustment, with its kind, surface, the grades its data cover (**Support**), its draws, where it
+  is current and **Used by**: the searches that scored a route with it and the saved plans that chose it.
+  **Import…**, **Delete** and **Set as current road** or **trail** from here. Built-ins cannot be deleted, nor can
+  one a search used, since planning that route as searched needs it; a saved plan that chose a deleted one goes
+  back to the model's curves. **Delete unused…** lists the stored ones that are not current and that no search
+  used, published fits' ticked and imported tables not, and deletes those ticked.
 
 **Intervals**
 : 68 % or 95 %, for an adjustment with draws: each draw of the fitted grade factor gives its own plan, and the

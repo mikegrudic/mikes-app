@@ -398,12 +398,33 @@ export function mount(el, ctx) {
   async function curvesDialog() {
     let picked = null;
     let list = [];
+    let cur = {};
     const box = h('div', { class: 'plan-curves' });
     const btn = (label, onclick) => h('button', { type: 'button', onclick }, label);
+    const plansNote = (n) => (n ? ` ${n} saved plan${n === 1 ? '' : 's'} chose it and will go back to the model's curves.` : '');
     const delBtn = btn('Delete', async () => {
       const c = list.find((x) => x.id === picked);
-      if (!c || !(await confirmBox(`Delete the grade adjustment “${c.name}”?`, { title: 'Delete grade adjustment', icon: 'warning' }))) return;
+      if (!c || !(await confirmBox(`Delete the grade adjustment “${c.name}”?${plansNote(c.plans)}`, { title: 'Delete grade adjustment', icon: 'warning' }))) return;
       await ctx.api.del(ctx.p(`/curves/${c.id}`));
+      picked = null;
+      changed();
+    });
+    // Stored curves that nothing needs: not current, and no search scored with them. Fitted ones are ticked.
+    const unusedBtn = btn('Delete unused…', async () => {
+      const unused = list.filter((c) => c.kind !== 'builtin' && !currentIn(cur, c) && !c.searches);
+      if (!unused.length) return messageBox('Every stored grade adjustment is current or was used by a search.', { title: 'Delete unused' });
+      const ticks = unused.map((c) => h('input', { type: 'checkbox', id: `unused-${c.id}`, checked: c.kind === 'fitted' }));
+      const rows = unused.map((c, i) => h('div', { class: 'field-row' }, ticks[i],
+        h('label', { for: `unused-${c.id}` }, `${c.name} (${KINDS[c.kind] || c.kind}${c.plans ? `; ${c.used_str}` : ''})`)));
+      const ok = await dialog({
+        title: 'Delete unused grade adjustments',
+        width: 520,
+        body: [h('p', {}, 'Not current, and no search scored a route with them. Saved plans that chose one go back to the '
+          + "model's curves."), h('div', { class: 'plan-unused' }, rows)],
+        buttons: [{ label: 'Delete ticked', value: true }, { label: 'Cancel', value: false, default: true }],
+      }).result;
+      if (!ok) return;
+      for (const [i, c] of unused.entries()) if (ticks[i].checked) await ctx.api.del(ctx.p(`/curves/${c.id}`));
       picked = null;
       changed();
     });
@@ -420,6 +441,7 @@ export function mount(el, ctx) {
     async function show() {
       const r = await ctx.api.get(ctx.p('/curves'));
       list = r.curves;
+      cur = r.current;
       const cols = [
         { key: 'name', title: 'Name', tip: (c) => c.name },
         { key: 'kind', title: 'Kind', width: '62px', render: (c) => KINDS[c.kind] || c.kind },
@@ -427,11 +449,13 @@ export function mount(el, ctx) {
         { key: 'support_str', title: 'Support', width: '96px' },
         { key: 'n_draws', title: 'Draws', align: 'right', width: '46px', render: (c) => (c.n_draws ? String(c.n_draws) : '') },
         { key: 'current', title: 'Current for', width: '76px', render: (c) => currentIn(r.current, c) },
+        { key: 'used_str', title: 'Used by', width: '110px', tip: (c) => (c.searches ? 'Planning as searched needs the grade adjustments its search used' : '') },
       ];
       const sync = () => {
         const c = list.find((x) => x.id === picked);
-        delBtn.disabled = !c || c.kind === 'builtin';
-        delBtn.title = c?.kind === 'builtin' ? 'Built-in grade adjustments cannot be deleted' : '';
+        delBtn.disabled = !c || c.kind === 'builtin' || c.searches > 0;
+        delBtn.title = c?.kind === 'builtin' ? 'Built-in grade adjustments cannot be deleted'
+          : c?.searches ? 'A search scored routes with it, and planning them as searched needs it: delete those routes first' : '';
         roadBtn.disabled = !c || r.current.road === c.id;
         trailBtn.disabled = !c || r.current.trail === c.id;
       };
@@ -448,8 +472,8 @@ export function mount(el, ctx) {
     await show();
     await dialog({
       title: 'Grade adjustments',
-      width: 560,
-      body: [box, h('div', { class: 'button-row plan-curves-buttons' }, imp, delBtn, roadBtn, trailBtn)],
+      width: 680,
+      body: [box, h('div', { class: 'button-row plan-curves-buttons' }, imp, delBtn, unusedBtn, roadBtn, trailBtn)],
       buttons: [{ label: 'Close', value: true, default: true }],
     }).result;
   }

@@ -313,3 +313,21 @@ def load_plan(root: Path, pid: str, rid: str, name: str) -> dict:
 def list_plans(root: Path, pid: str, rid: str) -> list[str]:
     d = _route_dir(root, pid, rid) / "plans"
     return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
+
+
+def curve_use(root: Path, pid: str) -> dict[str, dict]:
+    """{curve id: {"searches": [route id, ...], "plans": [(route id, plan name), ...]}} of the stored curves that
+    routes name: those a search scored with (which planning as searched needs) and those a saved plan chose."""
+    out: dict[str, dict] = {}
+    d = routes_dir(root, pid)
+    for rd in sorted(d.iterdir()) if d.is_dir() else []:
+        if not (rd / "meta.json").is_file():
+            continue
+        used = ((read_json(rd / "meta.json").get("metadata") or {}).get("search") or {}).get("curves") or {}
+        for cid in {c for c in used.values() if isinstance(c, str)}:
+            out.setdefault(cid, {"searches": [], "plans": []})["searches"].append(rd.name)
+        for p in sorted((rd / "plans").glob("*.json")):
+            cid = read_json(p).get("curve")
+            if isinstance(cid, str):
+                out.setdefault(cid, {"searches": [], "plans": []})["plans"].append((rd.name, p.stem))
+    return out

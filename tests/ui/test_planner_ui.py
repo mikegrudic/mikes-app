@@ -187,6 +187,32 @@ def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     assert httpx.get(app.base + "/api/p/me/curves").json()["current"]["road"] == "strava"
 
 
+def test_delete_unused_grade_adjustments(app, import_route, tmp_path):
+    """Delete unused… offers the stored curves that are not current and no search used, fitted ones ticked."""
+    from mikes_app.store import curves as curve_store
+    from mikes_app.store import routes as R
+
+    root = tmp_path / "data"
+    base = GradeCurve.load("strava")
+    fitted = curve_store.add_curve(root, "me", base, "Old fit", "fitted", "road")["id"]
+    imported = curve_store.add_curve(root, "me", base, "My table", "imported", "road")["id"]
+    searched = curve_store.add_curve(root, "me", base, "Searched with", "fitted", "trail")["id"]
+    meta = {"search": {"curves": {"road": "strava", "trail": searched}}}
+    R.add_route(root, "me", ESC.read_bytes(), source="finder", metadata=meta)
+    setup(app, import_route)
+    app.get_by_role("button", name="Manage…").click()
+    expect(app.locator(".plan-curves tbody tr", has_text="Searched with")).to_contain_text("1 search")
+    app.get_by_role("button", name="Delete unused…").click()
+    unused = app.locator(".plan-unused")
+    expect(unused.locator("label")).to_have_count(2)
+    expect(unused.locator(f"#unused-{fitted}")).to_be_checked()
+    expect(unused.locator(f"#unused-{imported}")).not_to_be_checked()
+    app.get_by_role("button", name="Delete ticked").click()
+    expect(app.locator(".plan-curves tbody tr", has_text="Old fit")).to_have_count(0)
+    ids = [c["id"] for c in httpx.get(app.base + "/api/p/me/curves").json()["curves"]]
+    assert fitted not in ids and imported in ids and searched in ids
+
+
 GAP_Y = "el => JSON.stringify(el.chart.u.data[1])"
 
 

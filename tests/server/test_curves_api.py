@@ -1,5 +1,7 @@
 """Grade-curve library over HTTP and through the store."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +13,7 @@ from mikes_app.store.profiles import create_profile
 
 GRID = np.linspace(-60.0, 60.0, 241)
 KEYS = {"id", "name", "kind", "surface", "n_draws", "support", "support_str", "created"}
+LISTED = KEYS | {"searches", "plans", "used_str"}  # a listing adds what routes name each curve
 
 
 @pytest.fixture
@@ -57,7 +60,7 @@ def test_builtins_and_current(client):
     r = client.get("/api/p/me/curves").json()
     assert [c["id"] for c in r["curves"]] == ["strava", "minetti", "garmin"]
     for c in r["curves"]:
-        assert set(c) == KEYS and c["kind"] == "builtin" and c["n_draws"] == 0 and c["created"] is None
+        assert set(c) == LISTED and c["kind"] == "builtin" and c["n_draws"] == 0 and c["created"] is None
     garmin = r["curves"][2]
     assert garmin["support"] == [-24.0, 14.0] and garmin["support_str"] == "-24% to +14%"
     assert r["current"] == {"road": "strava", "trail": "strava"}
@@ -117,11 +120,33 @@ def test_delete_and_current(client, tmp_path):
 
     r = client.delete("/api/p/me/curves/strava")
     assert r.status_code == 400 and "built in" in r.json()["error"]
-    assert client.delete(f"/api/p/me/curves/{a}").json() == {"ok": True}
+    assert client.delete(f"/api/p/me/curves/{a}").json() == {"ok": True, "plans_reset": 0}
     assert client.delete(f"/api/p/me/curves/{a}").status_code == 404
     # a deleted current curve falls back to Strava's
     assert client.get("/api/p/me/curves").json()["current"] == {"road": "strava", "trail": b}
     assert [x["id"] for x in client.get("/api/p/me/curves").json()["curves"]][3:] == [b]
+
+
+def test_curves_that_routes_name(client, tmp_path):
+    """A search's curves are counted and cannot be deleted; a saved plan's choice is counted and, on delete, goes
+    back to the default."""
+    from mikes_app.store import routes as R
+
+    a = post(client, two_column(tmp_path / "road.dat")).json()["id"]
+    b = post(client, with_draws(tmp_path / "trail.dat")).json()["id"]
+    gpx = (Path(__file__).parents[1] / "data" / "Escarpment_Race.gpx").read_bytes()
+    found = R.add_route(client.root, "me", gpx, source="finder", metadata={"search": {"curves": {"road": a, "trail": a}}})
+    plain = R.add_route(client.root, "me", gpx)
+    R.save_plan(client.root, "me", plain["id"], "last", {"curve": b, "bias": 0.01})
+    R.save_plan(client.root, "me", found["id"], "last", {"curve": None})
+    listed = {c["id"]: c for c in client.get("/api/p/me/curves").json()["curves"]}
+    assert (listed[a]["searches"], listed[a]["plans"], listed[a]["used_str"]) == (1, 0, "1 search")
+    assert (listed[b]["searches"], listed[b]["plans"], listed[b]["used_str"]) == (0, 1, "1 plan")
+    assert listed["strava"]["used_str"] == ""
+    r = client.delete(f"/api/p/me/curves/{a}")
+    assert r.status_code == 400 and "planning them as searched needs it" in r.json()["error"]
+    assert client.delete(f"/api/p/me/curves/{b}").json() == {"ok": True, "plans_reset": 1}
+    assert R.load_plan(client.root, "me", plain["id"], "last") == {"curve": None, "bias": 0.01}
 
 
 @pytest.mark.parametrize("cid", ["strava", "minetti", "garmin", "stored"])

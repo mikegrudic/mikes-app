@@ -101,6 +101,8 @@ body.phone .plan-recorded { overflow-x: auto; }
 /* grade-curve library dialog */
 .plan-curves { display: flex; height: 240px; }
 .plan-curves td { white-space: nowrap; }
-.plan-curves-buttons { margin-top: 6px; }
+.plan-curves-buttons { margin-top: 6px; flex-wrap: wrap; }
+.plan-unused { max-height: 260px; overflow: auto; }
+.plan-unused label { white-space: nowrap; }
 body.phone .plan-curves { height: 50vh; }
 body.phone .plan-curves table { min-width: 520px; }
