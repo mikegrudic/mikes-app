@@ -188,6 +188,10 @@ altitude glitch too small for the automatic vertical-speed check. Flag such a re
 **Surface** (runs)
 : Road, trail or all runs; it starts from the fit's surface.
 
+**Pace** (runs)
+: **GAP**, the default, or **TAP** ([below](#best-efforts-in-tap)). The title, the axis, the cursor's readout and
+  the table say which. The choice is remembered.
+
 **Sessions**
 : **All dates**, the **Fit's date range** (a date filter only: the surface still applies, and sessions in those
   dates the fit left out for other reasons count), **Only the fit's sessions** (exactly those it was fitted to),
@@ -225,6 +229,25 @@ distances (the record), grade-adjusted: flat-equivalent efforts, not race result
 effort. With the capability estimate it adds the estimate's time for each distance and its 68 % range. For
 rides it gives the best power at standard durations. A row opens the session that set it; **Save CSV…** saves the
 table, and ▼ folds it.
+
+### Best efforts in TAP
+
+In TAP, each trail sample of a run counts its
+[terrain-adjusted pace](pacing-plan.md#average-tap) instead of its GAP: the flat-road pace with the same steady heart
+rate, its GAP sped up by $\delta$. Road samples keep their GAP, so a road run is the same in both. Trail is per
+sample, by the run's surface and its map labels, as the fit sees them. The offset is the one the Pacing Plan uses:
+the fit's own $\Delta_{\mathrm{t}}$, or else the time-matched offset of its trail runs' baselines.
+
+- A trail sample slower than 0.2 m/s GAP counts zero, so the offset never turns standing still into speed.
+- The bands pair each of the fit's draws with its own offset: the draw's $\Delta_{\mathrm{t}}$, or a bootstrap
+  replicate of the time-matched offset. They are wider than GAP's by the offset's uncertainty.
+- The capability estimate, when ticked, is made from the TAP curve.
+
+TAP is a steady heart-rate equivalence. For short all-out efforts, far from a steady state, it can overstate what
+you can do on trail.
+
+TAP needs a fit with road and trail grade curves, as the Pacing Plan's Average TAP does. Without one, TAP is greyed
+and its tooltip says why, and the view shows GAP. Rides have no TAP, and no switch.
 
 ## Calibration
 

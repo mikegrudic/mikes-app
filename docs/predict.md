@@ -67,6 +67,14 @@ its length, its GAP and the record it beats. The steps the windows touch are oli
 Without a run fit or any efforts, only world records are checked, with Strava's grade adjustment on a treadmill
 grade. The first check under a new fit reads every run, as Best efforts does.
 
+**Records in**, above the warnings, picks the curve the personal records come from: **GAP**, the default, or
+**TAP**, the [Best efforts in TAP](fit-results.md#best-efforts-in-tap). The choice is remembered. The workout's own
+windows are at GAP either way: a workout is run on road, where TAP is GAP, so only the record curve changes. Each
+warning names its curve, for example *faster than your best 3:00 TAP (5:10 /mi, 2026-10-03)*. TAP counts trail
+efforts faster, so fewer windows beat it. It is a steady heart-rate equivalence, so for short all-out windows it can
+overstate your trail records. TAP needs a fit with road and trail grade curves; without one it is greyed, its
+tooltip says why, and the check is at GAP. Rides have no switch.
+
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
   time), **Save as…** saves a copy, and **Delete** deletes it.
