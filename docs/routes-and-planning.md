@@ -1,16 +1,16 @@
 # Routes and Planning
 
-The map and the selected route's elevation profile fill the centre, with **Plots** and **Splits** tabs under
-them. On the right are the route list and three side tabs: [Pacing Plan](pacing-plan.md), which paces the
-route; [Vertmaxxer](vertmaxxer.md), which searches for the route with the most or the least climbing; and
-**Info**.
+The map fills the centre. Under it, the **Plots** tab holds the selected route's elevation profile and the
+**Splits** tab the plan's split table. On the right are the route list and three side tabs:
+[Pacing Plan](pacing-plan.md), which paces the route; [Vertmaxxer](vertmaxxer.md), which searches for the route
+with the most or the least climbing; and **Info**.
 
 ```{image} images/window.png
 :alt: Routes and Planning with the Pacing Plan of the Escarpment race route
 ```
 
 The thin bar under the map folds the plots and splits away, leaving the map; the thin bar beside the side panel
-folds the side panel away. Each remembers its state. On a phone (a window 760 pixels wide or narrower, or a
+folds that away. Each remembers its state. On a phone (a window 760 pixels wide or narrower, or a
 touch screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** and **Splits** are tabs
 under it.
 
@@ -26,10 +26,11 @@ under it.
 : Zoom to the selected route.
 
 **Go to…**
-: Coordinates or a place name. Coordinates are read by the app and sent nowhere: decimal degrees
-  (`42.31273, -74.18982`), or degrees and minutes (and seconds) with their marks (`42° 18.764' N, 74° 11.389' W`),
-  with signs or hemisphere letters. Anything else is searched as a place name with OpenStreetMap Nominatim; when
-  several places match you choose one. The place is marked until the next search or a click on the mark.
+: Goes to coordinates or a place name. Coordinates are read by the app and sent nowhere. They are decimal degrees
+  (`42.31273, -74.18982`), or degrees and minutes, with or without seconds, with their marks
+  (`42° 18.764' N, 74° 11.389' W`); either takes signs or hemisphere letters. Anything else is searched as a place
+  name with OpenStreetMap Nominatim; when several places match, you choose one. The place stays marked until the
+  next search or a click on the mark.
 
 **My location**
 : Centres the map on where this device is. Only in a browser, on a device that can find its location; not in
@@ -45,9 +46,9 @@ The map reopens where it was, per profile.
 
 ## Route list
 
-The list shows each route's name, distance, gain and source (**Src**), newest first: **GPX** or **FIT** for an
-imported file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data and Modeling. The gain
-follows the route elevation smoothing in [Settings](settings.md).
+The list shows each route's name, distance, gain and source, newest first. The source (**Src**) is **GPX** or
+**FIT** for an imported file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data
+and Modeling. The gain follows the route elevation smoothing in [Settings](settings.md).
 
 **Import…**
 : A GPX file, or a FIT course (its course points become waypoints) or recorded activity, with an optional name
@@ -92,5 +93,6 @@ adjustment has uncertainty, the heading names the interval level.
 
 ## Info
 
-The selected route's name, source, creation time, distance, gain and number of waypoints, and details the
+The selected route's name, source, creation time, distance, gain, **Surface** (the shares of road and trail, once
+the route has [map labels](pacing-plan.md#road-and-trail-on-a-route)) and number of waypoints, and details the
 source recorded (a search's settings, for example), with **Download GPX** and **Rename…**.
