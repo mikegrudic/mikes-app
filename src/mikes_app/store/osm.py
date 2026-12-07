@@ -165,6 +165,11 @@ def _overlaps(a, b) -> bool:
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
+def _grown(box, m=COVER_MARGIN_M):
+    dlat, dlon = _margin_deg((box[0] + box[2]) / 2, m)
+    return box[0] - dlat, box[1] - dlon, box[2] + dlat, box[3] + dlon
+
+
 def scan(cache: Path | None) -> list[Source]:
     """The answers in vertmaxxer's cache that include roads, with what each covers."""
     out = []
@@ -236,12 +241,15 @@ class MapData:
     # coverage
 
     def relevant(self, box) -> list[Source]:
-        """The sources whose cover reaches into ``box`` (s, w, n, e)."""
+        """The sources whose cover reaches within COVER_MARGIN_M of ``box`` (s, w, n, e): those that can hold a way
+        near a point in it."""
+        box = _grown(box)
         return [s for s, b in zip(self.sources, self.boxes) if _overlaps(b, box)]
 
     def signature(self, box) -> list:
-        """What the map data inside ``box`` is made of: changes whenever an answer covering it does."""
-        tiles = sorted(tile_key(*_unpack(k)) for k in self.empty if _overlaps(tile_bbox(*_unpack(k)), box))
+        """What the map data around ``box`` is made of: changes whenever an answer covering it does."""
+        near = _grown(box)
+        tiles = sorted(tile_key(*_unpack(k)) for k in self.empty if _overlaps(tile_bbox(*_unpack(k)), near))
         return sorted(s.sig() for s in self.relevant(box)) + [["empty", t] for t in tiles]
 
     def covered(self, lat, lon) -> np.ndarray:
