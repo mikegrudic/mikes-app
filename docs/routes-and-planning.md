@@ -9,8 +9,9 @@ with the most or the least climbing; and **Info**.
 :alt: Routes and Planning with the Pacing Plan of the Escarpment race route
 ```
 
-The thin bar under the map folds the plots and splits away, leaving the map; the thin bar beside the side panel
-folds that away. Each remembers its state. On a phone (a window 760 pixels wide or narrower, or a
+A click on the thin bar under the map folds the plots and splits away, leaving the map; dragging the bar sizes the
+map, and the plots and splits take the rest. The thin bar beside the side panel folds that away. Each remembers
+its state. On a phone (a window 760 pixels wide or narrower, or a
 touch screen) the map stays at the top and **List**, **Pacing Plan**, **Vertmaxxer** and **Splits** are tabs
 under it.
 

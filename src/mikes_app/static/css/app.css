@@ -211,6 +211,9 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
    to resize, and would otherwise hold the column open over the side panel. */
 .routes:not(.phone) .centre { display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(200px, 1fr) auto auto fit-content(50%); }
+/* Once the bar under the map is dragged, the map keeps that height (within what the window leaves) and the tabs
+   take the rest. */
+.routes:not(.phone) .centre.sized { grid-template-rows: clamp(200px, var(--map-h), calc(100% - 150px)) auto auto minmax(0, 1fr); }
 .routes:not(.phone) #route-map { grid-row: 1; }
 .routes:not(.phone) .pane-handle.horizontal { grid-row: 2; }
 .routes:not(.phone) .metrics-row { grid-row: 3; }
@@ -223,7 +226,7 @@ table.kv th, table.kv td { height: 16px; padding-left: 0; }
 .view-tabs .splits { display: flex; flex-direction: column; }
 /* Thin bars between the map and what lies under and beside it; a click folds that part away or brings it back. */
 .pane-handle { min-width: 0; min-height: 0; padding: 0; font-size: 7px; line-height: 1; color: #404040; }
-.pane-handle.horizontal { height: 11px; width: 100%; }
+.pane-handle.horizontal { height: 11px; width: 100%; cursor: row-resize; touch-action: none; }
 .pane-handle.vertical { width: 11px; height: 100%; }
 .routes.phone .pane-handle { display: none; }
 .show-row { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 0 2px; }

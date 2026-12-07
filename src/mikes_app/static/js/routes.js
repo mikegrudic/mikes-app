@@ -101,9 +101,11 @@ export async function mount(el, ctx) {
   view.select(load('route-view', 'plots'));
   viewReady = true;
   const open = { lower: load('pane-lower', true) !== false, side: load('pane-side', true) !== false };
+  let dragged = false; // a drag on the bar under the map ends without the click that folds
   const handle = (pane, cls) => h('button', {
     type: 'button', class: 'pane-handle ' + cls, 'data-pane': pane,
     onclick: () => {
+      if (dragged) return void (dragged = false);
       open[pane] = !open[pane];
       save('pane-' + pane, open[pane]);
       applyPanes();
@@ -111,11 +113,50 @@ export async function mount(el, ctx) {
   });
   const lowerHandle = handle('lower', 'horizontal');
   const sideHandle = handle('side', 'vertical');
+  // Dragging the bar under the map sets the map's height; the plots and splits take the rest.
+  const MAP_MIN = 200, LOWER_MIN = 120; // the map's own min-height is 200 px
+  let mapHeight = Number(load('map-height', 0)) || 0; // 0: as the layout gives it
+  function applyMapHeight() {
+    const sized = mapHeight > 0 && open.lower;
+    centre.classList.toggle('sized', sized);
+    if (sized) centre.style.setProperty('--map-h', `${mapHeight}px`);
+  }
+  lowerHandle.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || root.classList.contains('phone')) return;
+    const y0 = ev.clientY, h0 = mapEl.getBoundingClientRect().height;
+    let moved = false;
+    lowerHandle.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      if (!moved && Math.abs(e.clientY - y0) < 4) return;
+      if (!moved && !open.lower) {
+        open.lower = true;
+        save('pane-lower', true);
+        applyPanes();
+      }
+      moved = true;
+      const room = centre.getBoundingClientRect().height - lowerHandle.offsetHeight - LOWER_MIN;
+      mapHeight = Math.round(Math.max(MAP_MIN, Math.min(room, h0 + e.clientY - y0)));
+      applyMapHeight();
+    };
+    const up = () => {
+      lowerHandle.removeEventListener('pointermove', move);
+      lowerHandle.removeEventListener('pointerup', up);
+      lowerHandle.removeEventListener('pointercancel', up);
+      if (!moved) return;
+      dragged = true;
+      save('map-height', mapHeight);
+    };
+    lowerHandle.addEventListener('pointermove', move);
+    lowerHandle.addEventListener('pointerup', up);
+    lowerHandle.addEventListener('pointercancel', up);
+  });
   function applyPanes() {
     root.classList.toggle('no-lower', !open.lower);
     root.classList.toggle('no-side', !open.side);
+    applyMapHeight();
     lowerHandle.textContent = open.lower ? '▼' : '▲';
-    lowerHandle.title = open.lower ? 'Hide the plots and splits, leaving the map' : 'Show the plots and splits';
+    lowerHandle.title = open.lower ? 'Drag to size the map; click to hide the plots and splits, leaving the map'
+      : 'Show the plots and splits';
     sideHandle.textContent = open.side ? '▶' : '◀';
     sideHandle.title = open.side ? 'Hide the side panel' : 'Show the side panel';
   }

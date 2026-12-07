@@ -146,6 +146,45 @@ def test_lower_half_and_side_panel_fold_away(app, import_route):
     expect(app.locator(".plan-metric").first).to_be_visible()
 
 
+def drag(app, selector, dy):
+    box = app.locator(selector).bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    app.mouse.move(x, y)
+    app.mouse.down()
+    app.mouse.move(x, y + dy / 2, steps=4)
+    app.mouse.move(x, y + dy, steps=4)
+    app.mouse.up()
+
+
+def test_dragging_the_bar_under_the_map_sizes_it(app, import_route):
+    planned(app, import_route)
+    lower = ".pane-handle[data-pane=lower]"
+    h0 = settled_height(app, "#route-map")
+    drag(app, lower, 150)
+    h1 = settled_height(app, "#route-map", h0)
+    assert abs(h1 - (h0 + 150)) <= 2
+    expect(app.locator(".view-tabs")).to_be_visible()  # a drag is not a click: nothing folds
+    drag(app, lower, -80)
+    h2 = settled_height(app, "#route-map", h1)
+    assert abs(h2 - (h1 - 80)) <= 2
+    # the plots and splits keep room for themselves however far it goes
+    drag(app, lower, 2000)
+    centre = app.evaluate(HEIGHT, ".centre")
+    h3 = settled_height(app, "#route-map", h2)
+    assert h3 < centre - 120 and app.evaluate(HEIGHT, ".view-tabs") > 60
+
+    app.reload()  # the height is kept
+    app.locator(".plan-metric").first.wait_for()
+    assert abs(settled_height(app, "#route-map") - h3) <= 2
+    # folding still gives the map everything, and unfolding brings the height back
+    app.locator(lower).click()
+    expect(app.locator(".view-tabs")).to_be_hidden()
+    assert settled_height(app, "#route-map", h3) > 0.9 * app.evaluate(HEIGHT, ".centre")
+    app.locator(lower).click()
+    expect(app.locator(".view-tabs")).to_be_visible()
+    assert abs(settled_height(app, "#route-map") - h3) <= 2
+
+
 def test_recorded_times_compare_with_the_plan(app):
     for path in (ESC, TIMED):
         httpx.post(app.base + "/api/p/me/routes", files={"file": (path.name, path.read_bytes())})
