@@ -136,7 +136,7 @@ def test_a_fit_without_road_runs_says_so_for_a_road_plan(env, client):
     fid = fit_kind.run(jj.Ctx(env.root, {**jj.FAST, **jj.SEPARATE, "window": win, "ids": trail}))["fit_id"]
     s = client.post(f"/api/p/me/routes/{env.plain}/plan/hr", json={"target": GAP, "fit": fid}).json()
     assert not s["ok"]
-    assert f"three of the fit's road runs, and the fit has none of its {len(trail)}" in s["message"]
+    assert f"three road runs in the fit, which has none among its {len(trail)} sessions" in s["message"]
     F.delete_fit(env.root, "me", fid)
 
 

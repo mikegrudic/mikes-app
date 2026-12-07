@@ -257,7 +257,7 @@ def test_predict_without_a_fit(client):
     r = client.post("/api/p/me/predict", json={"source": {"kind": "workout", "sport": "run", "text": TEXT}})
     assert r.status_code == 400 and "no run fit yet" in r.json()["error"]
     fits = client.get("/api/p/me/predict/fits?sport=run").json()
-    assert fits["fits"] == [] and "Model tab" in fits["message"]
+    assert fits["fits"] == [] and "on Data and Modeling" in fits["message"]
 
 
 def test_predict_workout(client):
@@ -390,10 +390,10 @@ def test_plan_hr_without_a_usable_fit(client, monkeypatch):
     monkeypatch.setattr(RunGapModel, "version", RUN.version + 1)
     m = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={}).json()
     assert not m["ok"] and "cannot forecast" in m["message"] and f"v{RUN.version}" in m["message"]
-    assert m["message"].endswith("Fit the model again on the Model tab.")
+    assert m["message"].endswith("Fit the model again on Data and Modeling.")
     bad = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={"target": {"field": "time", "text": "x"}})
     assert bad.status_code == 400  # a plan error is an error, as for the plan itself
 
 
 def no_fit_message():
-    return "There is no run fit yet. Fit the model on the Model tab first."
+    return "There is no run fit yet. Fit the model on Data and Modeling first."

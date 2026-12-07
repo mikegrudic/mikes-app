@@ -37,7 +37,7 @@ def test_heart_rate_strip(app, import_route, tmp_path):
 
     show.click()  # without a fit: one line saying why and what to do
     expect(app.locator(f"{PLOT}.plan-hr-msg")).to_have_text(
-        "There is no run fit yet. Fit the model on the Model tab first."
+        "There is no run fit yet. Fit the model on Data and Modeling first."
     )
     expect(strip.locator("canvas")).to_have_count(0)
 

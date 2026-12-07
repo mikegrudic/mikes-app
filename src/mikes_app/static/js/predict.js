@@ -382,7 +382,7 @@ export function mount(el, ctx) {
     const r = await ctx.api.get(ctx.p('/routes'));
     const want = routeSel.value || load('predict-route', null);
     clear(routeSel, r.routes.length ? r.routes.map((x) => h('option', { value: x.id }, `${x.name} · ${x.distance_str}`))
-      : h('option', { value: '' }, '(no routes: import one on the Routes tab)'));
+      : h('option', { value: '' }, '(no routes: import one on Routes and Planning)'));
     if (want && r.routes.some((x) => x.id === want)) routeSel.value = want;
   }
 
@@ -431,7 +431,7 @@ export function mount(el, ctx) {
     ftpIn.value = s.ftp_w;
     cadIn.value = s.cadence_rpm;
     for (const u of paceUnits) u.textContent = `/${s.pace_unit}`;
-    settingsNote.textContent = `Named efforts and % use these; an empty race pace takes the grey default, whose tooltip says where it comes from; ${s.easy_ride_str}.`;
+    settingsNote.textContent = `Named efforts and % use these. An empty race pace takes the grey default; its tooltip says where that comes from. ${s.easy_ride_str}.`;
     if (!dateIn.value) dateIn.value = s.today;
   }
 
@@ -592,7 +592,7 @@ const HOLD_AS = [['pace', 'Pace'], ['gap', 'GAP'], ['tap', 'TAP']];
 async function useOnRoute(ctx, text, sport, rid0) {
   const { routes } = await ctx.api.get(ctx.p('/routes'));
   const sel = h('select', { class: 'pred-use-route' }, routes.length ? routes.map((r) => h('option', { value: r.id }, `${r.name} · ${r.distance_str}`))
-    : h('option', { value: '' }, '(no routes: import one on the Routes tab)'));
+    : h('option', { value: '' }, '(no routes: import one on Routes and Planning)'));
   if (routes.some((r) => r.id === rid0)) sel.value = rid0;
   const name = id('hold');
   const holds = HOLD_AS.map(([v, label]) => radio(name, v, label, v === 'gap'));
@@ -628,7 +628,7 @@ async function useOnRoute(ctx, text, sport, rid0) {
       row('Route', sel),
       h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Hold its paces as'), holds.map((x) => x.el)),
       errors,
-      h('p', { class: 'pred-hint' }, "The route's Pacing Plan takes a copy of the workout, so later edits here do not follow.")),
+      h('p', { class: 'pred-hint' }, "The route's Pacing Plan keeps a copy of the workout, so later edits here do not change it.")),
     buttons: [{ label: 'OK', value: true, default: true }, { label: 'Cancel', value: false }],
     onButton: async (ok) => {
       if (!ok) return true;

@@ -99,7 +99,7 @@ def settings_out(s: wk.Settings, units: str, defaults: dict) -> dict:
         "pace_unit": unit,
         "ftp_w": s.ftp,
         "cadence_rpm": s.cadence,
-        "easy_ride_str": f"easy riding is {wk.EASY_FTP:.0%} of FTP, {wk.EASY_FTP * s.ftp:.0f} W",
+        "easy_ride_str": f"Easy riding is {100 * wk.EASY_FTP:.0f} % of FTP, {wk.EASY_FTP * s.ftp:.0f} W",
         "today": dt.date.today().isoformat(),
     }
 
@@ -163,7 +163,7 @@ def fit_detail(meta: dict, joint: bool) -> str:
 
 
 def no_fit(sport: str) -> str:
-    return f"There is no {sport} fit yet. Fit the model on the Model tab first."
+    return f"There is no {sport} fit yet. Fit the model on Data and Modeling first."
 
 
 class NoTrend(ValueError):
@@ -171,8 +171,9 @@ class NoTrend(ValueError):
 
     def __init__(self, surface, n, total):
         self.surface, self.n, self.total = surface, n, total
-        super().__init__(f"A baseline forecast on {surface} needs at least three of the fit's {surface} runs, and it "
-                         f"has {n or 'none'} of its {total}; enter the baseline by hand, or fit with {surface} runs")
+        super().__init__(f"A baseline forecast on {surface} needs at least three {surface} runs in the fit, which has "
+                         f"{n or 'none'} among its {total} sessions. Enter the baseline by hand, or fit with "
+                         f"{surface} runs.")  # fmt: skip
 
 
 class FitCtx:
@@ -404,7 +405,7 @@ def predict(pid: str, body: PredictIn, request: Request):
         threshold = {"bpm": body.threshold_bpm, "seconds": _num(iv), "str": text}
 
     info = fc.info()
-    notes.insert(0, bands_note(pred, info) + (f" Ranges in the table: {TABLE_LEVEL} %." if lv else ""))
+    notes.insert(0, bands_note(pred, info) + (f" Intervals in the table: {TABLE_LEVEL} %." if lv else ""))
     if outer:
         notes.append(f"Outer band: adds the fit's held-out scatter (sd {rms:.1f} bpm); it is where a single reading "
                      "is expected to fall.")  # fmt: skip
@@ -459,14 +460,15 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
             fc = FitCtx(root, pid, "run", c.fit_id, surface=plan_surface(c, root, pid))
             base, pred = forecast_hr(fc, fc.mark(session), dt.date.today(), BaselineIn())
     except NoTrend as e:
-        return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan: it needs a "
-                                        f"baseline trend from at least three of the fit's {e.surface} runs, and the fit "
-                                        f"has {e.n or 'none'} of its {e.total}. Fit again with {e.surface} runs among "
-                                        f"its sessions, or choose a fit that has them as the plan's Model."}  # fmt: skip
+        return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan: a baseline "
+                                        f"trend on {e.surface} needs at least three {e.surface} runs in the fit, which "
+                                        f"has {e.n or 'none'} among its {e.total} sessions. Fit again with {e.surface} "
+                                        f"runs, or choose a fit that has them as the plan's Model."}  # fmt: skip
     except ValueError as e:
         why = str(e).rstrip(".")
         return {"ok": False, "message": f"The plan's run fit cannot forecast heart rate for this plan. "
-                                        f"{why[:1].upper() + why[1:]}. Fit the model again on the Model tab."}  # fmt: skip
+                                        f"{why[:1].upper() + why[1:]}. "
+                                        "Fit the model again on Data and Modeling."}  # fmt: skip
     idx, band = hr_chart(pred)
     info = fc.info()
     notes = [

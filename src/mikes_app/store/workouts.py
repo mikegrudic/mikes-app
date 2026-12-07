@@ -38,7 +38,7 @@ def _check(name: str, sport: str, text: str) -> tuple[str, str]:
         raise ValueError(f"sport must be one of {SPORTS}, not {sport!r}")
     w, errors = parse_workout(text, sport, name.strip())
     if errors:
-        raise ValueError("the workout has errors:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
+        raise ValueError("The workout has errors:\n" + "\n".join(f"line {n}: {m}" for n, m in errors))
     return name.strip()[:100], format_workout(w)
 
 
