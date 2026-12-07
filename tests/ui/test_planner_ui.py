@@ -108,6 +108,41 @@ def test_stale_saved_settings_fall_back(page, app_url):
     expect(page.locator(".plan-curve option:checked")).to_have_text("Current road (Strava)")
 
 
+def test_selecting_a_route_again_mid_plan_keeps_its_saved_settings(page, app_url):
+    page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda r: r.abort())
+    rid = httpx.post(app_url + "/api/p/me/routes", files={"file": (ESC.name, ESC.read_bytes())}).json()["id"]
+    saved = {"target": {"field": "time", "text": "7:00:00"}}
+    assert httpx.put(f"{app_url}/api/p/me/routes/{rid}/plan/settings", json=saved).status_code == 200
+    held = []  # the first two plan requests wait: the first answer then arrives while the second is pending
+
+    def first_two_wait(route):
+        if len(held) < 2:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def wait_for(n):
+        for _ in range(200):
+            if len(held) >= n:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError(f"{n} plan requests expected, {len(held)} made")
+
+    page.route(f"**/api/p/me/routes/{rid}/plan", first_two_wait)
+    page.goto(app_url)
+    wait_for(1)
+    page.locator("#route-list tbody tr", has_text="Escarpment").click()  # the same route, selected again
+    wait_for(2)
+    with page.expect_response(lambda r: r.url.endswith(f"/routes/{rid}/plan")):
+        held[0].continue_()  # superseded
+    page.wait_for_timeout(1000)  # a fallback to the defaults would be planned and saved now
+    held[1].continue_()
+    time_value = page.locator(".plan-metric[data-key=time] .plan-metric-value")
+    expect(time_value).to_have_text("7:00:00")
+    page.wait_for_timeout(500)
+    assert httpx.get(f"{app_url}/api/p/me/routes/{rid}/plan/settings").json()["settings"]["target"] == saved["target"]
+
+
 def test_curves_dialog_lists_and_sets_current(app, import_route, tmp_path):
     setup(app, import_route)
     app.get_by_role("tab", name="Vertmaxxer", exact=True).click()

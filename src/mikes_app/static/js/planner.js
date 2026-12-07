@@ -327,7 +327,7 @@ export function mount(el, ctx) {
     error.textContent = msg || '';
   }
 
-  // Resolves to true when the plan was drawn.
+  // Resolves to true when the plan was drawn, false when it was refused, null when a newer request superseded it.
   async function run() {
     if (!rid) return false;
     const my = ++seq;
@@ -337,21 +337,20 @@ export function mount(el, ctx) {
     try {
       res = await ctx.api.post(ctx.p(`/routes/${rid}/plan`), body, { quiet: true });
     } catch (e) {
-      if (my === seq) {
-        if (el.firstChild !== form) clear(el, form);
-        // Back to the last good settings, so the rejected value is not sent again with the next change; the
-        // technical-sections text stays as typed so it can be corrected.
-        const typed = technical.value;
-        if (last) settings = { ...last.settings };
-        fillForm();
-        technical.value = typed;
-        showError(e.message);
-      }
+      if (my !== seq) return null;
+      if (el.firstChild !== form) clear(el, form);
+      // Back to the last good settings, so the rejected value is not sent again with the next change; the
+      // technical-sections text stays as typed so it can be corrected.
+      const typed = technical.value;
+      if (last) settings = { ...last.settings };
+      fillForm();
+      technical.value = typed;
+      showError(e.message);
       return false;
     } finally {
       if (my === seq) el.classList.remove('busy');
     }
-    if (my !== seq) return false; // superseded by a newer request
+    if (my !== seq) return null;
     showError('');
     last = res;
     settings = { ...res.settings };
@@ -807,7 +806,8 @@ export function mount(el, ctx) {
     if (want !== rid) return;
     settings = { ...DEFAULTS, ...(saved || {}) };
     // Saved settings can go stale (a deleted curve): fall back to the defaults rather than show nothing.
-    if (!(await run()) && saved && want === rid && !last) {
+    // (Not when a newer request superseded this one, as selecting the route again does.)
+    if ((await run()) === false && saved && want === rid && !last) {
       const why = error.textContent;
       settings = { ...DEFAULTS };
       if (await run()) showError(`The saved settings were not usable (${why}); showing the defaults.`);
