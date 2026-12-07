@@ -61,8 +61,8 @@ router = APIRouter()
 LEVELS = (68, 95)
 MIN_TAIL_DRAWS = 5  # a band level needs at least this many draws beyond each of its edges
 SAVED = route_store.LAST_PLAN
-INTERVAL_LABEL = "grade-model uncertainty only"
-TAP_INTERVAL_LABEL = "grade-model and trail-offset uncertainty"
+INTERVAL_LABEL = "grade-adjustment uncertainty only"
+TAP_INTERVAL_LABEL = "grade-adjustment and trail-offset uncertainty"
 
 VSPEED_CAP = {"ft": 10000.0, "m": 3048.0}  # per hour
 
@@ -577,7 +577,7 @@ METRIC_TIPS = {
     "initial_tap": "Where the fatigue trend starts. The trend covers the TAP-equivalent distance (trail counted slower "
     "by δ) in the planned time, so without fatigue it is the average TAP",
     "final_tap": "Where the fatigue trend ends: the initial TAP grown by the fatigue rate for the planned time",
-    "tap": "Terrain-adjusted pace: flat-road-equivalent, with trail counted at the GAP whose steady heart rate, the "
+    "tap": "Terrain-adjusted pace, a flat-road-equivalent pace: trail counts at the GAP whose steady heart rate, the "
     "trail offset included, is that of flat road at this pace",
 }
 
@@ -664,10 +664,10 @@ def recorded_out(c: Ctx) -> dict | None:
         "rows": rows,
         "caption": f"From the GPX's timestamps. GAP by {adjustment_name(c)}; {tap_by}.",
         "tip": f"The route as run, from its GPX's timestamps; the target and Hold constant do not change it. Moving "
-        f"counts only the stretches covered at {stopped} or faster. Pace is the time over the distance; GAP over "
-        "the flat-equivalent distance, by the plan's grade adjustment with its technical sections; TAP over the "
-        "TAP-equivalent distance, each moving stretch counted at the TAP whose GAP on its surface is the "
-        "stretch's own (on road its GAP, on trail faster by δ), stopped stretches not at all.",
+        f"counts only the stretches covered at {stopped} or faster. Pace is the time over the distance. GAP is the "
+        "time over the flat-equivalent distance, by the plan's grade adjustment with its technical sections. TAP is "
+        "the time over the TAP-equivalent distance: each moving stretch counts at the TAP whose GAP on its surface "
+        "is the stretch's own (on road its GAP, on trail faster by δ), and stopped stretches count nothing.",
     }
 
 
@@ -790,7 +790,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
                 row["num"]["actual_tap"] = r["actual_tap"]
         rows.append(row)
     mode = c.settings.split_mode
-    title = "Waypoint splits" if mode == "waypoints" else "Mile splits" if c.unit == "mi" else "Kilometer splits"
+    title = "Waypoint splits" if mode == "waypoints" else "Mile splits" if c.unit == "mi" else "Kilometre splits"
     columns = [
         {"key": "label", "title": _split_heading(c)},
         {"key": "gain", "title": f"Gain ({c.ele_unit})", "align": "right"},
@@ -1079,9 +1079,9 @@ def notes(c: Ctx, s: PlanSettingsIn) -> dict:
     if s.hold == "pace" and s.bias:
         out["bias"] = f"The up/down bias ({s.bias:+.3f}) is not used: an even pace shares time by distance alone."
     if c.interval_label == TAP_INTERVAL_LABEL:
-        out["uncertainty"] = (f"Intervals: {s.level} % over {c.n_draws} draws, each pairing a grade-adjustment draw "
-                              "(its estimate, when it has none) with a draw of the model and a bootstrap "
-                              f"replicate of its trail offset, {TAP_INTERVAL_LABEL}.")  # fmt: skip
+        out["uncertainty"] = (f"Intervals: {s.level} % over {c.n_draws} draws, {TAP_INTERVAL_LABEL}. Each pairs a "
+                              "grade-adjustment draw (the adjustment itself, when it has none) with a draw of the "
+                              "model and a bootstrap replicate of its trail offset.")  # fmt: skip
     return out
 
 
@@ -1098,7 +1098,7 @@ def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
                 f"by its own form{', as in the search' if c.searched else ''}."
             )
         if not c.n_draws:
-            unc = "Neither grade adjustment has uncertainty information, so the plan has no intervals."
+            unc = "Neither grade adjustment has draws, so the plan has no intervals."
         else:
             none = [i["name"] for i in c.infos.values() if not i["n_draws"]]
             unc = (
@@ -1123,9 +1123,9 @@ def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
     else:
         support = f"{share} % of the route lies at grades outside {info['name']}'s support ({sup}); there {beyond}."
     if not info["n_draws"]:
-        unc = f"{info['name']} has no uncertainty information, so the plan has no intervals."
+        unc = f"{info['name']} has no draws, so the plan has no intervals."
     else:
-        unc = f"Intervals: {s.level} % over {info['n_draws']} grade-adjustment draws, {INTERVAL_LABEL}."
+        unc = f"Intervals: {s.level} % over {info['n_draws']} draws, {INTERVAL_LABEL}."
         if 95 not in c.levels:
             unc += f" 95 % needs at least {round(MIN_TAIL_DRAWS / 0.025)} draws."
     return {"support": support, "uncertainty": unc, "outside_support": p.outside_support}

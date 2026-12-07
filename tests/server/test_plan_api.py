@@ -126,7 +126,7 @@ def test_matches_core(client, pid, units, unit, unit_m):
     assert strips["pace"]["y"]["log"] and strips["pace"]["y"]["invert"] and len(strips["pace"]["y"]["ticks"]) >= 2
 
     rows = j["splits"]["rows"]
-    assert j["splits"]["title"] == ("Mile splits" if unit == "mi" else "Kilometer splits")
+    assert j["splits"]["title"] == ("Mile splits" if unit == "mi" else "Kilometre splits")
     assert [r["kind"] for r in rows] == [s.kind for s in p.splits]
     for r, s in zip(rows, p.splits):
         assert r["x"] == s.distance_m / unit_m
@@ -139,7 +139,7 @@ def test_matches_core(client, pid, units, unit, unit_m):
             assert r["pace"] == fmt.pace(s.pace_s_per_m, units).split()[0]
     assert rows[0]["label"] == "1" and rows[-1]["label"] == f"{p.distance_m / unit_m:.2f}"
     assert j["technical_bands"] == [[3.0, 4.0]]
-    assert "Strava has no uncertainty information" in j["notes"]["uncertainty"]
+    assert "Strava has no draws, so the plan has no intervals" in j["notes"]["uncertainty"]
     assert j["notes"]["support"].startswith(f"{p.outside_support * 100:.1f} % of the route")
     assert j["levels"] == [] and j["interval_label"] is None
 
@@ -192,14 +192,14 @@ def test_bad_targets(client):
 def test_intervals_fixed_time(client):
     rid, cid = add(client), stored(client, 200)
     j = plan_of(client, rid, curve=cid, target={"field": "time", "text": "6:00:00"}, split_mode="distance-waypoints")
-    assert j["levels"] == [68, 95] and j["level"] == 68 and j["interval_label"] == "grade-model uncertainty only"
-    assert "68 % over 200 grade-adjustment draws, grade-model uncertainty only" in j["notes"]["uncertainty"]
+    assert j["levels"] == [68, 95] and j["level"] == 68 and j["interval_label"] == "grade-adjustment uncertainty only"
+    assert "68 % over 200 draws, grade-adjustment uncertainty only" in j["notes"]["uncertainty"]
     t = j["targets"]
     assert t["time"]["interval"] is None and t["pace"]["interval"] is None  # fixed by the target
     assert re.fullmatch(r"\d+:\d\d–\d+:\d\d", t["gap"]["interval"])  # the average GAP that 6:00:00 requires
     el = next(s for s in j["strips"] if s["key"] == "elapsed")
     lo, hi = arr(el["band"]["lo"]), arr(el["band"]["hi"])
-    assert el["band"]["level"] == 68 and "grade-model uncertainty only" in el["band"]["label"]
+    assert el["band"]["level"] == 68 and "grade-adjustment uncertainty only" in el["band"]["label"]
     assert lo[0] == hi[0] == 0.0 and lo[-1] == pytest.approx(hi[-1], abs=1e-9)  # bounds meet at the finish
     assert np.max(hi - lo) > 0.01
     rows = [r for r in j["splits"]["rows"] if r["kind"] == "distance"]
@@ -242,7 +242,7 @@ def test_no_draws_no_intervals(client):
     assert all(j["targets"][k]["interval"] is None for k in ("time", "gap", "pace"))
     assert next(s for s in j["strips"] if s["key"] == "elapsed")["band"] is None
     assert not any("(" in r["cumulative"] or "(" in r["split"] for r in j["splits"]["rows"])
-    assert "Minetti 2002 has no uncertainty information" in j["notes"]["uncertainty"]
+    assert "Minetti 2002 has no draws, so the plan has no intervals" in j["notes"]["uncertainty"]
 
 
 def test_pace_band(client):
@@ -253,7 +253,7 @@ def test_pace_band(client):
     lo, hi = arr(pace["band"]["lo"]), arr(pace["band"]["hi"])
     np.testing.assert_array_equal(lo, p.pace_lo * (MI / 60))
     np.testing.assert_array_equal(hi, p.pace_hi * (MI / 60))
-    assert pace["band"]["level"] == 68 and "grade-model uncertainty only" in pace["band"]["label"]
+    assert pace["band"]["level"] == 68 and "grade-adjustment uncertainty only" in pace["band"]["label"]
     assert hi[0] > lo[0] and hi[-1] > lo[-1]  # unlike elapsed time, pace is uncertain at both ends
     lo_r, hi_r = pace["y"]["range"]
     line = arr(pace["series"][0]["y"])

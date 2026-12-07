@@ -78,7 +78,7 @@ def test_curve_with_draws_gives_intervals(app, import_route, tmp_path):
     expect(app.locator(".plan-curve")).to_have_value(
         httpx.get(app.base + "/api/p/me/curves").json()["curves"][-1]["id"]
     )
-    expect(app.locator(".plan-splits-head")).to_contain_text("grade-model uncertainty only")
+    expect(app.locator(".plan-splits-head")).to_contain_text("grade-adjustment uncertainty only")
     expect(app.locator(".plan-splits-table tbody tr").nth(3)).to_contain_text("(")
     # The time drives, so the average GAP it requires gets the interval.
     expect(app.locator(".plan-ci").nth(0)).to_be_empty()

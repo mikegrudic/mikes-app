@@ -30,13 +30,13 @@ const TARGETS = [
   { field: 'pace', label: 'Average pace', unit: '/mi' },
   { field: 'tap', label: 'Average TAP', unit: '/mi' },
 ];
-const TAP_TIP = 'Terrain-adjusted pace, flat-road-equivalent: trail counts as slower by δ, so that its steady heart rate, '
-  + 'the trail offset included, is that of flat road at this pace. As a target, the time an even TAP at it takes.';
+const TAP_TIP = 'Terrain-adjusted pace, a flat-road-equivalent pace: trail is slower by δ, so that its steady heart rate, '
+  + 'the trail offset included, is that of flat road at this pace. As a target, it sets the time of an even TAP at this pace.';
 // What the plan keeps even; the target sets only the level.
 const HOLDS = [
-  { value: 'pace', label: 'Pace', tip: 'Even pace: time in proportion to distance, technical sections included; climbs and descents at the same pace' },
-  { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch in proportion to its effort by the grade adjustment' },
-  { value: 'tap', label: 'TAP', tip: 'Even terrain-adjusted pace: even GAP, with trail slower by δ so that its heart rate matches flat road' },
+  { value: 'pace', label: 'Pace', tip: 'Even pace: climbs and descents at the same pace, technical sections still slower' },
+  { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch takes time in proportion to its effort by the grade adjustment' },
+  { value: 'tap', label: 'TAP', tip: "Even terrain-adjusted pace: an even GAP, with trail slower by δ so that its heart rate matches flat road's" },
 ];
 const WORKOUT_TIP = 'Held to a workout, each step sets its own pace: fatigue and split are not used.';
 // A strip's lines in order: the plan, the recording, the recording's TAP
@@ -213,7 +213,7 @@ export function mount(el, ctx) {
     const input = h('input', { type: 'number', name, ...attrs });
     input.addEventListener('change', () => {
       const v = Number(input.value);
-      if (input.value === '' || !Number.isFinite(v)) return showError(`Enter a number for ${name.replace('_', ' ')}.`);
+      if (input.value === '' || !Number.isFinite(v)) return showError(`Enter a number for ${name.replace('_pct', '')}.`);
       settings[name] = v;
       run();
     });
@@ -237,9 +237,9 @@ export function mount(el, ctx) {
   };
   const bias = slider('bias', { min: -0.05, max: 0.05, step: 0.001 }, (v) => (v > 0 ? '+' : '') + v.toFixed(3));
   const biasRow = labelled('Up/down bias', bias.input, bias.val);
-  const BIAS_TIP = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse '
-    + '(added to the grade factor per % grade when allocating time). GAP figures stay in the unbiased grade adjustment, '
-    + 'so the GAP strip and split GAPs show the shift.';
+  const BIAS_TIP = 'Shifts effort between climbs and descents: + runs the climbs easier and the descents harder, − the reverse. '
+    + 'It is added to the grade factor per % of grade when the time is shared out. GAP is still measured with the unbiased '
+    + "grade adjustment, so the GAP strip and the splits' GAP show the shift.";
   biasRow.title = BIAS_TIP;
   const biasNote = h('p', { class: 'plan-note plan-bias-note' });
 
@@ -274,7 +274,7 @@ export function mount(el, ctx) {
   // The first option is the default: the model's own curves, or as searched the search's.
   const curveSel = h('select', { name: 'curve', class: 'plan-curve' });
   const modelOpt = h('option', { value: '' }, "The model's");
-  const searchedOpt = h('option', { value: '' }, 'Road and trail grade adjustments of the search');
+  const searchedOpt = h('option', { value: '' }, "The search's road and trail grade adjustments");
   curveSel.addEventListener('change', () => {
     if (curveSel.selectedOptions[0] === searchedOpt) return;
     settings.curve = curveSel.value || null;
@@ -582,7 +582,7 @@ export function mount(el, ctx) {
     searchedBtn.title = as ? `Use the route smoothing (${res.smoothing_str}) and the grade adjustment below instead` : "Use the search's own elevation and its road and trail grade adjustments";
     el.classList.toggle('as-searched', !!as);
     driverNote.textContent = res.targets.note;
-    techHint.textContent = `One per line: start-end % extra effort, in ${u} along the route as shown.`;
+    techHint.textContent = `One per line: start-end and the % of extra effort, in ${u} along the route as shown.`;
 
     for (const lv of [68, 95]) {
       levelIn[lv].disabled = !res.levels.includes(lv);

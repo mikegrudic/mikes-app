@@ -106,7 +106,7 @@ def test_all_trail_plan(joint, client):
     assert km["str"].startswith(fmt.pace(km["value"], "metric") + " (") and "/km slower than the TAP" in km["tip"]
     assert m["time"]["value"] == pytest.approx(m["flat"]["value"] / (U - delta), rel=1e-9)  # GAP at TAP - delta
     assert j["targets"]["driver"] == "tap" and j["targets"]["time"]["interval"]  # delta's spread reaches the time
-    assert j["interval_label"] == "grade-model and trail-offset uncertainty"
+    assert j["interval_label"] == "grade-adjustment and trail-offset uncertainty"
     cols = [c["key"] for c in j["splits"]["columns"]]
     assert "tap" in cols and {r["tap"] for r in j["splits"]["rows"]} == {"10:00"}
     # a road grade adjustment: no trail, TAP is GAP
@@ -166,7 +166,7 @@ def test_the_hold_not_the_target_shapes_the_heart_rate(joint, client, target, ho
     body = {"as_searched": True, "target": target, "hold": hold}
     p = plan_of(client, rid, **body)
     assert p["settings"]["hold"] == hold and p["targets"]["hold"]["value"] == hold
-    assert p["interval_label"] == "grade-model and trail-offset uncertainty"  # the Tap's draws join either way
+    assert p["interval_label"] == "grade-adjustment and trail-offset uncertainty"  # the Tap's draws join either way
     s = client.post(f"/api/p/me/routes/{rid}/plan/hr", json=body).json()
     x, hr = np.array(s["x"]) * MI, np.array(s["median"])
     D = p["track"]["dist_disp"][-1] * MI

@@ -88,7 +88,7 @@ def test_average_tap_target(app, import_route, tmp_path):
     gap = app.locator("input.plan-target[name=gap]").input_value()
     assert gap > "13:00"
     expect(app.locator(".plan-splits-table thead")).to_contain_text("TAP (/mi)")
-    expect(app.locator(".plan-splits-head")).to_contain_text("Intervals 68 %, grade-model and trail-offset")
+    expect(app.locator(".plan-splits-head")).to_contain_text("Intervals 68 %, grade-adjustment and trail-offset")
     if SHOTS:
         app.set_viewport_size({"width": 1100, "height": 700})
         for name in ("Pace", "Elapsed", "Heart rate"):  # elevation and heart rate, side by side with the numbers
