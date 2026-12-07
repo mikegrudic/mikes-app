@@ -179,24 +179,35 @@ def test_predict_draws_bands_and_the_step_table(app, app_url, tmp_path):
     expect(title).to_have_text(f"Workout · 14:00 · 2.00 mi · {2 * f4:.2f} mi grade-adjusted · average GAP {gap}")
 
 
-def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
-    _, fid = model_ui.seed(tmp_path / "data")
+def efforts_curve(app, fid):
     q = {"sessions": "all", "capability": "false"}
     out = httpx.get(f"{app.base}/api/p/me/fits/{fid}/efforts", params=q).json()
-    record = math.floor(out["lines"][0]["y"][out["x"].index(300)] * 60)  # s per mi, the best for 5 min
+    return {d: y * 60 for d, y in zip(out["x"], out["lines"][0]["y"]) if y is not None}  # s per mi
+
+
+def mmss(s):
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
+    _, fid = model_ui.seed(tmp_path / "data")
+    record = math.floor(efforts_curve(app, fid)[300])  # s per mi, the best for 5 min
     app.reload()
     app.wait_for_selector("#route-list")
     open_tab(app)
-    fast = f"{(record - 10) // 60}:{(record - 10) % 60:02d}"
-    type_workout(app, f"10min easy\n2x\n  5min @ {fast}/mi\n  1min jog\n")
+    # a rest around each repetition, so that no longer window joining them beats a best
+    type_workout(app, f"2x\n  5min @ {mmss(record - 10)}/mi\n  5min rest\n10min easy\n")
     gutter = app.locator(".pred-gutter .warn")
-    expect(gutter).to_have_text(["*3"])
+    expect(gutter).to_have_text(["*2"])
     expect(gutter).to_have_css("background-color", OLIVE)
-    text = re.compile(r"faster than your best GAP for 5:00 \(\d+:\d\d /mi, \d{4}-\d\d-\d\d\)$")
+    text = re.compile(r"5:00 from 0:00 to 5:00 \(line 2\) at \d+:\d\d /mi GAP: faster than your best 5:00 "
+                      r"\(\d+:\d\d /mi, \d{4}-\d\d-\d\d\)$")  # fmt: skip
     expect(gutter).to_have_attribute("title", text)
     warnings = app.locator(".pred-warnings")
-    expect(warnings.locator("li")).to_have_text([re.compile(r"^Line 3: " + text.pattern)])
-    expect(warnings.locator("li b")).to_have_css("background-color", OLIVE)
+    longer = re.compile(r"^\* Longer than any effort on record \(\d+:\d\d\): windows past that are checked against "
+                        r"the men's world records only$")  # fmt: skip
+    expect(warnings.locator("li")).to_have_text([re.compile(r"^\* " + text.pattern), longer])
+    expect(warnings.locator("li b").first).to_have_css("background-color", OLIVE)
     expect(warnings).to_have_attribute("title", re.compile("Best efforts under fit"))
 
     app.locator(".pred-base-value").filter(has_text="±").wait_for()
@@ -204,13 +215,13 @@ def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
     rows = app.locator(".pred-steps tbody tr")
     expect(rows).to_have_count(5)
     assert [rows.nth(i).evaluate("el => el.classList.contains('record')") for i in range(5)] == [
-        False, True, False, True, False]  # fmt: skip
-    cell = rows.nth(1).locator("td").nth(1)
+        True, False, True, False, False]  # fmt: skip
+    cell = rows.nth(0).locator("td").nth(1)
     expect(cell).to_have_css("color", OLIVE)
     expect(cell).to_have_attribute("title", re.compile(r"^5min @ \d+:\d\d/mi: " + text.pattern))
 
     # a slower step: nothing flagged
-    type_workout(app, "10min easy\n2x\n  5min @ 9:00/mi\n  2min jog\n")
-    app.locator(".pred-totals").filter(has_text="24:00").wait_for()
+    type_workout(app, "5min easy\n2x\n  5min @ 9:00/mi\n  2min jog\n")
+    app.locator(".pred-totals").filter(has_text="19:00").wait_for()
     expect(gutter).to_have_count(0)
     expect(warnings).to_be_hidden()

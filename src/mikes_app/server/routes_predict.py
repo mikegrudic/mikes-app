@@ -364,13 +364,15 @@ def predict(pid: str, body: PredictIn, request: Request):
         settings = store.resolved_settings(root, pid)
         session, flat = pr.plan_from_workout(w, settings)
         bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
-        with_records(rows, w, records(root, pid, w, settings, units, body.fit)[0])
+        warnings = records(root, pid, w, flat, src.text or "", units, body.fit)[0]
+        with_records(rows, warnings)
     else:
         if not src.rid:
             raise ValueError("Choose a route.")
         sport = "run"
         session, bounds, rows, tot, title, note = _route_plan(*saved_plan(root, pid, src.rid), units)
         notes.append(note)
+        warnings = []
 
     fc = FitCtx(root, pid, sport, body.fit or None, src.surface if src.kind == "route" else "road")
     graded = fc.graded_m(session) if sport == "run" else None
@@ -424,6 +426,7 @@ def predict(pid: str, body: PredictIn, request: Request):
                   "outer": outer, "x_format": fmt.hint("clock", scale=60.0), "y_format": fmt.hint("num", "bpm", 0)},
         "intensity": intensity(session.t, session.channels, sport, units),
         "steps": rows,
+        "warnings": warnings,
         "whole": {"mean_str": _hr(whole["mean"]), "peak_str": _hr(whole["peak"])},
         "threshold": threshold,
         "totals": tot,

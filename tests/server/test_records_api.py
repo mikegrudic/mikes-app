@@ -1,4 +1,4 @@
-"""Records a workout's steps would break, in the Predict tab's parse and prediction responses: personal bests from
+"""Records a workout's windows would break, in the Predict tab's parse and prediction responses: personal bests from
 the all-time Best efforts of the run fit Predict uses, and men's world records."""
 
 import importlib.util
@@ -62,39 +62,85 @@ def mmss(s):
     return f"{s // 60}:{s % 60:02d}"
 
 
+def curve(client):
+    out = client.get(f"/api/p/me/fits/{client.fid}/efforts", params={"sessions": "all", "capability": "false"}).json()
+    return out["x"], out["lines"][0]
+
+
 def record_at(client, d):
     """(pace s/mi, date) of the monotone all-time best at duration ``d``, as Best efforts shows it."""
-    out = client.get(f"/api/p/me/fits/{client.fid}/efforts", params={"sessions": "all", "capability": "false"}).json()
-    line, i = out["lines"][0], out["x"].index(d)
+    x, line = curve(client)
+    i = x.index(d)
     return line["y"][i] * 60, SE.local_date(A.get_activity(client.root, "me", line["aid"][i])).isoformat()
+
+
+LONGER = re.compile(r"Longer than any effort on record \((\d+:\d\d)\): windows past that are checked against the "
+                    r"men's world records only")  # fmt: skip
+
+
+def personal(r):
+    return [w for w in r["warnings"] if w["kind"] == "personal"]
 
 
 def test_a_step_faster_than_the_best_for_its_duration_is_flagged(seeded):
     pace, on = record_at(seeded, 300)
     fast, slow = math.floor(pace) - 10, math.ceil(pace) + 10
-    r = parse(seeded, f"10min jog\n3x\n  5min @ {mmss(fast)}/mi\n  1min jog\n5min @ {mmss(slow)}/mi\n")
-    text = f"faster than your best GAP for 5:00 ({fmt.pace(pace / MI, 'imperial')}, {on})"
-    assert r["warnings"] == [{"line": 3, "records": [{"kind": "personal", "text": text}]}]
+    # a rest around each repetition: no longer window, which the synthetic runs' steep curve would favour, beats a best
+    r = parse(seeded, f"3x\n  5min @ {mmss(fast)}/mi\n  5min rest\n5min @ {mmss(slow)}/mi\n")
+    best = f"faster than your best 5:00 ({fmt.pace(pace / MI, 'imperial')}, {on})"
+    text = f"5:00 from 0:00 to 5:00 (line 2) at {mmss(fast)} /mi GAP: {best}"
+    (w,) = personal(r)
+    assert w == {"kind": "personal", "text": text, "name": "Faster than your best 5:00", "lines": [2],
+                 "steps": [0, 2, 4], "window": [0.0, 5.0], "spans": [[0.0, 5.0], [10.0, 15.0], [20.0, 25.0]]}  # fmt: skip
     # the rows as executed: each repetition of the step
-    assert [bool(s["records"]) for s in r["steps"]] == [False, True, False, True, False, True, False, False]
+    assert [bool(s["records"]) for s in r["steps"]] == [True, False, True, False, True, False, False]
+    assert r["steps"][0]["records"] == [{"kind": "personal", "text": text}]
     assert "Best efforts under fit" in r["records_note"]
     # the fit chosen, by id, is the same as the current one
-    assert parse(seeded, f"5min @ {mmss(fast)}/mi\n", fit=seeded.fid)["warnings"][0]["records"][0]["text"] == text
+    (w,) = parse(seeded, f"5min @ {mmss(fast)}/mi\n", fit=seeded.fid)["warnings"]
+    assert w["text"] == f"5:00 from 0:00 to 5:00 (line 1) at {mmss(fast)} /mi GAP: {best}"
 
 
-def test_a_step_longer_than_every_effort_says_so(seeded):
+def test_windows_across_steps_are_flagged_by_their_lines(seeded):
+    # two minutes, each slower than the best for a minute, with a float between: together, faster than the best
+    # for about 2:30
+    p60, _ = record_at(seeded, 60)
+    p149, on = record_at(seeded, 149)
+    rep = math.ceil(p60) + 2
+    target = MI / (math.floor(p149) - 6)  # m/s over the 2:30, a few seconds per mile inside the best
+    flt = math.floor(MI / ((150 * target - 120 * MI / rep) / 30))
+    assert flt > rep
+    r = parse(seeded, f"10min easy\n1min @ {mmss(rep)}/mi\n30s @ {mmss(flt)}/mi\n1min @ {mmss(rep)}/mi\n5min easy\n")
+    (w,) = r["warnings"]
+    m = re.fullmatch(r"(2:\d\d) from 10:00 to (12:\d\d) \(lines 2–4\) at (\d:\d\d) /mi GAP: faster than your "
+                     r"best \1 \((\d:\d\d) /mi, (\d{4}-\d\d-\d\d)\)", w["text"])  # fmt: skip
+    assert m and m[1] == "2:29" and m[3] < m[4] and m[5] == on, w["text"]  # the grid's length just inside 2:30
+    assert w["lines"] == [2, 3, 4] and w["steps"] == [1, 2, 3] and w["spans"] == [[10.0, 12.5]]
+    assert [bool(s["records"]) for s in r["steps"]] == [False, True, True, True, False]
+
+
+def test_a_workout_longer_than_every_effort_says_so_once(seeded):
     r = parse(seeded, "30min easy\n15min easy\n")
-    assert r["warnings"] == [{"line": 1, "records": [{"kind": "personal", "text": "longer than any effort on record"}]}]
+    (w,) = r["warnings"]
+    longest = SE.all_time_best(seeded.root, "me", seeded.fid)[0].d[-1]
+    assert LONGER.fullmatch(w["text"])[1] == fmt.duration(longest)
+    assert w | {"text": None} == {"kind": "longer", "text": None, "name": None, "lines": [], "steps": [],
+                                  "window": None, "spans": []}  # fmt: skip
+    assert all(s["records"] == [] for s in r["steps"])
 
 
 def test_a_world_record_breaking_step_is_flagged(seeded):
-    r = parse(seeded, "5000m @ 3:50/mi\n3mi @ 4:30/mi\n3mi @ 4:30/mi +8%\n")
-    world = {w["line"]: [x["text"] for x in w["records"] if x["kind"] == "world"] for w in r["warnings"]}
-    assert world[1] == ["faster than the world record for 5,000 m (12:35)"]
+    def world(text):
+        return [w["text"] for w in parse(seeded, text)["warnings"] if w["kind"] == "world"]
+
+    assert world("5000m @ 3:50/mi\n") == [
+        "11:54 from 0:00 to 11:54 (line 1) at 3:50 /mi GAP: faster than the world record for 3.10 mi (12:35)"
+    ]
     # flat, 4:30/mi is slower than the record for 3 mi; up 8 % its GAP is not
-    assert world[2] == []
-    (graded,) = world[3]
-    assert re.fullmatch(r"faster than the world record for [\d.]+ mi on the flat \(\d+:\d\d\)", graded), graded
+    assert world("3mi @ 4:30/mi\n") == []
+    (graded,) = world("3mi @ 4:30/mi +8%\n")
+    assert re.fullmatch(r"13:30 from 0:00 to 13:30 \(line 1\) at \d:\d\d /mi GAP: faster than the world record for "
+                        r"[\d.]+ mi on the flat \(\d+:\d\d\)", graded), graded  # fmt: skip
 
 
 def test_heart_rate_and_power_steps_are_ignored(seeded):
@@ -104,8 +150,8 @@ def test_heart_rate_and_power_steps_are_ignored(seeded):
     fit = workout_tests.fit_workout("running", "HR", [step])
     imp = seeded.post("/api/p/me/workouts/import", files={"file": ("hr.fit", fit)}).json()
     assert imp["text"] == "1h\n" and "heart rate" in imp["notes"][0]
-    r = parse(seeded, imp["text"] + "1h easy\n")
-    assert [w["line"] for w in r["warnings"]] == [2]
+    assert parse(seeded, imp["text"] + "15min easy\n")["warnings"] == []  # no window crosses it
+    assert [w["kind"] for w in parse(seeded, imp["text"] + "1h easy\n")["warnings"]] == ["longer"]
     ride = parse(seeded, "8min @ 900W\n20min @ 200%\n", "ride")
     assert ride["warnings"] == [] and ride["records_note"] is None
     assert all(s["records"] == [] for s in ride["steps"])
@@ -113,9 +159,8 @@ def test_heart_rate_and_power_steps_are_ignored(seeded):
 
 def test_without_a_fit_only_world_records(bare):
     r = parse(bare, "5000m @ 3:50/mi\n30min easy\n")
-    assert r["warnings"] == [
-        {"line": 1, "records": [{"kind": "world", "text": "faster than the world record for 5,000 m (12:35)"}]}
-    ]
+    text = "11:55 from 0:00 to 11:55 (line 1) at 3:50 /mi GAP: faster than the world record for 3.11 mi (12:36)"
+    assert [(w["kind"], w["text"], w["lines"]) for w in r["warnings"]] == [("world", text, [1])]
     assert r["records_note"] == "Checked against the men's world records only: there is no run fit."
 
 
@@ -129,13 +174,16 @@ def test_a_fit_without_efforts_gives_no_personal_flag(bare):
     # a fit whose files cannot be read is left out the same way
     predict_api.seed_fit(bare.root, "me")
     r = parse(bare, "30min easy\n5000m @ 3:50/mi\n")
-    assert [w["line"] for w in r["warnings"]] == [2] and "only" in r["records_note"]
+    assert [w["lines"] for w in r["warnings"]] == [[2]] and "only" in r["records_note"]
 
 
 def test_the_prediction_table_carries_the_records(seeded):
     pace, _ = record_at(seeded, 300)
-    text = f"10min easy\n2x\n  5min @ {mmss(math.floor(pace) - 10)}/mi\n  1min jog\n"
+    text = f"2x\n  5min @ {mmss(math.floor(pace) - 10)}/mi\n  5min rest\n10min easy\n"
     r = seeded.post("/api/p/me/predict", json={"source": {"kind": "workout", "sport": "run", "text": text}})
     assert r.status_code == 200, r.text
     rows = r.json()["steps"]
-    assert [[x["kind"] for x in s["records"]] for s in rows] == [[], ["personal"], [], ["personal"], []]
+    assert [[x["kind"] for x in s["records"]] for s in rows] == [["personal"], [], ["personal"], [], []]
+    # and the windows, for the charts
+    (w,) = personal(r.json())
+    assert w["spans"] == [[0.0, 5.0], [10.0, 15.0]] and w == personal(parse(seeded, text))[0]

@@ -428,6 +428,19 @@ def executed(workout):
     return out
 
 
+def written_index(workout):
+    """For each executed step, its index in ``written``."""
+    out, base = [], 0
+    for s in workout.steps:
+        if isinstance(s, Repeat):
+            out += [base + k for _ in range(s.count) for k in range(len(s.steps))]
+            base += len(s.steps)
+        else:
+            out.append(base)
+            base += 1
+    return out
+
+
 def flatten(workout, settings=Settings()):
     """Model input channels at 1 Hz: v (m/s) and g (%) for runs, w (W) and cad (rpm) for rides. Ramps are
     linear in time in speed or power; a distance step lasts distance / its mean speed."""

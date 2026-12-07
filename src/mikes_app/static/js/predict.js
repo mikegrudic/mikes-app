@@ -135,7 +135,7 @@ export function mount(el, ctx) {
   predictBtn.addEventListener('click', () => predict());
   fitSel.addEventListener('change', () => {
     refreshBaseline();
-    reparse(); // a step's records are checked against this fit's Best efforts
+    reparse(); // the workout's records are checked against this fit's Best efforts
   });
   const surface = () => (source === 'route' && jointFits.has(fitSel.value) ? surfaceSel.value : 'road');
   dateIn.addEventListener('change', () => refreshBaseline());
@@ -222,15 +222,17 @@ export function mount(el, ctx) {
 
   const recordsText = (records) => records.map((r) => r.text).join('; ');
 
-  // errors in maroon, marked '!'; warnings (records a step would break) in olive, marked '*'
+  // errors in maroon, marked '!'; warnings (records the workout would break) in olive, marked '*' on every line
+  // their windows cover
   function renderGutter(errors, warnings = []) {
     const n = Math.max(1, editor.value.split('\n').length);
     const bad = new Map(errors.map((e) => [e.line, e.message]));
-    const warn = new Map(warnings.map((w) => [w.line, recordsText(w.records)]));
+    const warn = new Map();
+    for (const w of warnings) for (const k of w.lines) warn.set(k, [...(warn.get(k) || []), w.text]);
     clear(gutter, Array.from({ length: n }, (_, i) => {
       const k = i + 1;
       if (bad.has(k)) return h('div', { class: 'bad', title: bad.get(k) }, '!' + k);
-      if (warn.has(k)) return h('div', { class: 'warn', title: warn.get(k) }, '*' + k);
+      if (warn.has(k)) return h('div', { class: 'warn', title: warn.get(k).join('\n') }, '*' + k);
       return h('div', {}, String(k));
     }));
     gutter.scrollTop = editor.scrollTop;
@@ -253,7 +255,7 @@ export function mount(el, ctx) {
     if (my !== parseSeq) return;
     renderGutter(r.errors, r.warnings);
     clear(errorList, r.errors.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
-    clear(warningList, r.warnings.map((w) => h('li', {}, h('b', {}, `Line ${w.line}:`), ' ', recordsText(w.records))));
+    clear(warningList, r.warnings.map((w) => h('li', {}, h('b', {}, '*'), ' ', w.text)));
     warningList.title = r.records_note || '';
     editor.classList.toggle('has-errors', !r.ok);
     previewChart?.destroy();

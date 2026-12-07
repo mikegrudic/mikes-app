@@ -1,4 +1,4 @@
-"""Workouts: the library, live parsing with a preview and the records its steps would break, and import from Zwift
+"""Workouts: the library, live parsing with a preview and the records the workout would break, and import from Zwift
 (.zwo) and FIT workout files."""
 
 import math
@@ -34,7 +34,7 @@ class WorkoutIn(BaseModel):
 class ParseIn(BaseModel):
     sport: Literal["run", "ride"]
     text: str
-    fit: str | None = None  # the run fit whose Best efforts steps are checked against; None: the current one
+    fit: str | None = None  # the run fit whose Best efforts the workout is checked against; None: the current one
 
 
 def units_of(request: Request, pid: str) -> str:
@@ -129,27 +129,51 @@ def totals(flat, sport: str, units: str) -> dict:
     }
 
 
-def _record(f: R.Flag, step, units: str) -> dict:
-    if f.kind == "longer":
-        return {"kind": "personal", "text": "longer than any effort on record"}
+def _lines_str(written: list[int], lines: list[int]) -> str:
+    """``line 3``, ``lines 3–5``, ``lines 1, 4–6``: the lines of written steps ``written`` (sorted), with
+    ``lines`` from ``wk.step_lines``; a range runs over consecutive steps."""
+    parts, a = [], 0
+    for k in range(1, len(written) + 1):
+        if k == len(written) or written[k] != written[k - 1] + 1:
+            lo, hi = lines[written[a]], lines[written[k - 1]]
+            parts.append(str(lo) if lo == hi else f"{lo}–{hi}")
+            a = k
+    one = len(parts) == 1 and "–" not in parts[0]
+    return ("line " if one else "lines ") + ", ".join(parts)
+
+
+def _warning(f: R.Flag, of: list[int], lines: list[int], units: str) -> dict:
+    """A flag as the UI shows it: ``text`` in full, ``name`` for a chart's tooltip, the ``lines`` and executed
+    ``steps`` its spans touch, its ``window`` and ``spans`` in minutes."""
+    dur = fmt.duration(f.duration_s)
+    where = _lines_str(sorted({of[j] for j in f.steps}), lines)
+    head = (f"{dur} from {fmt.duration(f.start_s)} to {fmt.duration(f.start_s + f.duration_s)} ({where}) at "
+            f"{fmt.pace(1.0 / f.gap, units)} GAP")  # fmt: skip
     if f.kind == "personal":
-        when = f"{fmt.pace(1.0 / f.speed, units)}, {f.on.isoformat()}"
-        return {"kind": "personal", "text": f"faster than your best GAP for {fmt.duration(f.duration_s)} ({when})"}
-    if step.distance is not None and not step.grade:
-        where = f"{step.distance[0]:,g} {step.distance[1]}"
+        name = f"faster than your best {dur}"
+        text = f"{head}: {name} ({fmt.pace(1.0 / f.speed, units)}, {f.on.isoformat()})"
     else:
-        where = fmt.distance(f.distance_m, units) + (" on the flat" if step.grade else "")
-    return {"kind": "world", "text": f"faster than the world record for {where} ({fmt.duration(f.wr_s)})"}
+        name = f"faster than the world record for {fmt.distance(f.distance_m, units)}" + " on the flat" * f.graded
+        text = f"{head}: {name} ({fmt.duration(f.wr_s)})"
+    return {
+        "kind": f.kind,
+        "text": text,
+        "name": name[0].upper() + name[1:],
+        "lines": sorted({lines[of[j]] for j in f.span_steps}),
+        "steps": list(f.span_steps),
+        "window": [f.start_s / 60.0, (f.start_s + f.duration_s) / 60.0],
+        "spans": [[a / 60.0, b / 60.0] for a, b in f.spans],
+    }
 
 
-def records(root, pid: str, w, settings, units: str, fid: str | None = None) -> tuple[list[list[dict]], str | None]:
-    """(for each step as written, ``wk.written``, the records it would break as {"kind": "personal" | "world",
-    "text"}; what they were checked against, None for a ride). The personal check is against the all-time Best
-    efforts of run fit ``fid`` (default the current one), with GAP under its grade factor; without a fit or an
-    effort it is left out, and a step's grade is adjusted by Strava's GAP."""
-    steps = wk.written(w)
+def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = None) -> tuple[list[dict], str | None]:
+    """(the records workout ``w``, typed as ``text`` and laid out as ``flat``, would break, as ``_warning``s and, when
+    a window is longer than every effort on record, a note of kind "longer"; what they were checked against, None for
+    a ride). The personal check is against the all-time Best efforts of run fit ``fid`` (default the current one),
+    with GAP under its grade factor; without a fit or an effort it is left out, and grades are adjusted by Strava's
+    GAP."""
     if w.sport != "run":
-        return [[] for _ in steps], None
+        return [], None
     best = src = None
     why = "there is no run fit"
     fid = fid or F.get_current(root, pid, "run")
@@ -162,27 +186,32 @@ def records(root, pid: str, w, settings, units: str, fid: str | None = None) -> 
         except (LookupError, OSError):
             why = f"the files of fit {fid} cannot be read"
     factor = (lambda g: F.grade_factor(src.model, src.fit.theta, g)) if src else curves.builtin("strava")
-    flags = R.check(w, settings, factor, best, wk.UNIT_M[pace_unit(units)])
+    chk = R.check(w, flat, factor, best, wk.UNIT_M[pace_unit(units)])
+    of, lines = wk.written_index(w), wk.step_lines(text)
+    out = [_warning(f, of, lines, units) for f in chk.flags]
+    if chk.longest is not None:
+        msg = (f"Longer than any effort on record ({fmt.duration(chk.longest)}): windows past that are checked "
+               "against the men's world records only")  # fmt: skip
+        out.append({"kind": "longer", "text": msg, "name": None, "lines": [], "steps": [], "window": None,
+                    "spans": []})  # fmt: skip
     note = f"Checked against the men's world records only: {why}."
     if best:
         name = src.meta.get("name") or fid
         note = f"Checked against the men's world records and your all-time Best efforts under fit {name!r}."
-    return [[_record(f, s, units) for f in fs] for s, fs in zip(steps, flags, strict=True)], note
+    return out, note
 
 
-def with_records(rows: list[dict], w, per_step: list[list[dict]]) -> None:
-    """Each row of ``step_rows`` (steps as executed) gets the records of its step."""
-    of = dict(zip(wk.written(w), per_step, strict=True))  # equal steps break the same records
-    for row, (step, _) in zip(rows, wk.executed(w), strict=True):
-        row["records"] = of[step]
+def with_records(rows: list[dict], warnings: list[dict]) -> None:
+    """Each row of ``step_rows`` (steps as executed) gets the records whose windows touch it, as {kind, text}."""
+    for j, row in enumerate(rows):
+        row["records"] = [{"kind": x["kind"], "text": x["text"]} for x in warnings if j in x["steps"]]
 
 
-def preview(w, settings, units: str) -> dict:
-    flat = wk.flatten(w, settings)
+def preview(flat, sport: str, units: str) -> dict:
     return {
-        "steps": step_rows(flat, w.sport, units),
-        "totals": totals(flat, w.sport, units),
-        "intensity": intensity(flat.t, flat.channels, w.sport, units),
+        "steps": step_rows(flat, sport, units),
+        "totals": totals(flat, sport, units),
+        "intensity": intensity(flat.t, flat.channels, sport, units),
     }
 
 
@@ -198,8 +227,9 @@ def add_workout(pid: str, body: WorkoutIn, request: Request):
 
 @router.post("/api/p/{pid}/workouts/parse")
 def parse(pid: str, body: ParseIn, request: Request):
-    """Text -> normalized text, errors by line, and a preview of the steps (empty while there are errors), each with
-    the records it would break (``records``), which ``warnings`` also gives by line, with ``records_note``."""
+    """Text -> normalized text, errors by line, and a preview of the steps (empty while there are errors); the records
+    the workout would break (``warnings``, see ``records``), each step with those whose windows touch it
+    (``records``), and ``records_note``."""
     root = request.app.state.root
     units = units_of(request, pid)
     w, errors = wk.parse_workout(body.text, body.sport)
@@ -209,13 +239,13 @@ def parse(pid: str, body: ParseIn, request: Request):
         return NumpyJSONResponse(out)
     settings = store.resolved_settings(root, pid)
     try:
-        out.update(preview(w, settings, units), text=wk.format_workout(w))
+        flat = wk.flatten(w, settings)
+        out.update(preview(flat, w.sport, units), text=wk.format_workout(w))
     except ValueError as e:  # a workout that reads but cannot be laid out, e.g. far too long
         out.update(ok=False, errors=[{"line": 0, "message": str(e)}])
         return NumpyJSONResponse(out)
-    per_step, out["records_note"] = records(root, pid, w, settings, units, body.fit)
-    with_records(out["steps"], w, per_step)
-    out["warnings"] = [{"line": n, "records": r} for n, r in zip(wk.step_lines(body.text), per_step) if r]
+    out["warnings"], out["records_note"] = records(root, pid, w, flat, body.text, units, body.fit)
+    with_records(out["steps"], out["warnings"])
     return NumpyJSONResponse(out)
 
 
