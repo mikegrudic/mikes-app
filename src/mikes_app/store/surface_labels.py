@@ -242,12 +242,13 @@ def pending_routes(root: Path, pid: str, maps: O.MapData) -> list[str]:
             if stale(_read(route_path(root, pid, rid)), file_key(R.gpx_path(root, pid, rid)), maps)]  # fmt: skip
 
 
-def needed(root: Path, pid: str, maps: O.MapData, rows=None) -> list[str]:
-    """Tiles not fetched yet that the current trail runs' and routes' uncovered stretches need, each item's at most
-    MAX_TILES; in the order the items list them."""
-    rows = A.list_activities(root, pid, sport="run") if rows is None else rows
-    recs = [_read(run_path(root, pid, r["id"])) for r in rows if wanted(r)]
-    recs += [_read(route_path(root, pid, rid)) for rid in labelled_routes(root, pid)]
+def needed(root: Path, pid: str, maps: O.MapData, rows=None, routes_only=False) -> list[str]:
+    """Tiles not fetched yet that the uncovered stretches of the current routes and (unless ``routes_only``) trail
+    runs need, each item's at most MAX_TILES; routes' first, then in the order the items list them."""
+    recs = [_read(route_path(root, pid, rid)) for rid in labelled_routes(root, pid)]
+    if not routes_only:
+        rows = A.list_activities(root, pid, sport="run") if rows is None else rows
+        recs += [_read(run_path(root, pid, r["id"])) for r in rows if wanted(r)]
     out = {}
     for rec in recs:
         need = (rec or {}).get("need") or []

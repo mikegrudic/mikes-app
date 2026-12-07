@@ -99,7 +99,7 @@ What is sent
 
 When
 : Once you agree, the tiles that the uncovered stretches of trail runs and routes need, one at a time a second
-  apart, then those of new trail runs after each sync or import, and of routes as they are imported. A tile is
+  apart, routes' first (they are labelled again before trail runs' tiles start), then those of new trail runs after each sync or import, and of routes as they are imported. A tile is
   never asked for twice: it joins vertmaxxer's cache, where route searches use it too, and a tile with no ways is
   remembered in the profile for 90 days. A run or route that would need more than 150 tiles (a long-distance
   trail) is labelled from the cache alone. Labelling, listing and fitting never send anything.

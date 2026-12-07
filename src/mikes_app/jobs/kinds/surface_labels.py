@@ -64,7 +64,10 @@ def run(ctx):
                 n[what] += 1
             if not fetch or ctx.should_stop():
                 break
-            todo = [t for t in L.needed(root, pid, maps) if t not in tried]
+            # routes' tiles first, then labelled again before the trail runs' tiles
+            todo = [t for t in L.needed(root, pid, maps, routes_only=True) if t not in tried]
+            what = " for routes" if todo else ""
+            todo = todo or [t for t in L.needed(root, pid, maps) if t not in tried]
             if not todo:
                 break
             for k, tile in enumerate(todo):
@@ -73,7 +76,7 @@ def run(ctx):
                 if k:
                     time.sleep(PAUSE_S)
                 ctx.emit({"type": "progress", "fraction": k / len(todo),
-                          "message": f"Downloading map tiles from Overpass: {k + 1} of {len(todo)}"})  # fmt: skip
+                          "message": f"Downloading map tiles{what} from Overpass: {k + 1} of {len(todo)}"})  # fmt: skip
                 tried.add(tile)
                 try:
                     maps.fetch(tile)

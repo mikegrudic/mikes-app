@@ -266,6 +266,24 @@ def test_tiles_are_fetched_only_with_agreement(root, private_map_cache, overpass
     assert job.run(Ctx(root, {"fetch": True}))["tiles"] == 0
 
 
+def test_routes_tiles_come_first_and_routes_are_labelled_before_the_runs_tiles(root, private_map_cache, overpass):
+    add(root, ("1_ACTIVITY.fit", run_fit(0, TRAIL_LEGS)))
+    r = R.add_route(root, "me", route_gpx(((20000, 0), (20800, 0))))["id"]  # tiles of its own, 20 km east
+    job.run(Ctx(root))
+    route_need, run_need = read_json(L.route_path(root, "me", r))["need"], record(root, "1")["need"]
+    assert route_need and run_need and not set(route_need) & set(run_need)
+    L.set_consent(root, "me", True)
+    ctx = Ctx(root, {"fetch": True})
+    job.run(ctx)
+    msgs = [e.get("message", "") for e in ctx.events]
+    down = [i for i, m in enumerate(msgs) if m.startswith("Downloading")]
+    first = down[: len(route_need)]
+    assert all("for routes" in msgs[i] for i in first) and not any("for routes" in msgs[i] for i in down[len(first):])
+    between = msgs[first[-1] + 1 : down[len(first)]]
+    assert any(m.startswith("Labelling surfaces") for m in between)  # the route, before the run's tiles
+    assert read_json(L.route_path(root, "me", r))["need"] == [] and record(root, "1")["need"] == []
+
+
 def test_a_failed_download_ends_the_job_and_keeps_the_labels(root, private_map_cache, monkeypatch):
     add(root, ("1_ACTIVITY.fit", run_fit(0, TRAIL_LEGS)))
     L.set_consent(root, "me", True)
