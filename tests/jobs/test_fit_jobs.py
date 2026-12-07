@@ -3,6 +3,7 @@ through the job runner on the frozen private sessions."""
 
 import importlib.util
 import json
+import os
 import pickle
 import time
 from datetime import timedelta
@@ -143,6 +144,52 @@ def test_fixed_curve_models_pickle():
     for name, _ in fit_kind.COMPARE:
         m = pickle.loads(pickle.dumps(fit_kind.fixed_curve_model(name, tau_hr=True)))
         assert m.name == "run_gap_fixed_curve" and m.tau_hr
+
+
+@pytest.mark.parametrize("kind", ["fit", "rolling"])
+def test_workers_store_the_serial_results(tmp_path, monkeypatch, kind):
+    """A fit or rolling fit on two worker processes stores what it stores on one, exactly: the fit, the held-out
+    errors, the fixed-curve comparison and the bootstrap. Every cross-validation ran on the job's one pool."""
+    seen = []
+    real = fit_kind.cross_validate
+
+    def spy(*a, executor=None, **kw):
+        seen.append(type(executor).__name__)
+        return real(*a, executor=executor, **kw)
+
+    monkeypatch.setattr(fit_kind, "cross_validate", spy)
+    params = {"slow": False, "n_boot": 4, "cv": True, "compare": True}
+    if kind == "fit":
+        params["window"] = {"kind": "single", "until": UNTIL}
+    else:
+        params.update(window={"kind": "boxcar", "days": 14, "until": UNTIL}, grid={"from": "2026-09-26"})
+    out = []
+    for n in (1, 2):
+        root = tmp_path / str(n)
+        create_profile(root, "Me", pid="me")
+        fx.seed_runs(root, "me", 5, every_days=2, start=fx.T0 + timedelta(days=20))  # 09-21 .. 09-29
+        seen.clear()
+        fid = (fit_kind if kind == "fit" else rolling_fit).run(FakeCtx(root, {**params, "workers": n}))["fit_id"]
+        assert seen == ["NoneType" if n == 1 else "SessionPool"] * 4
+        meta, f = F.read_meta(root, "me", fid), F.load_fit(root, "me", fid)
+        with np.load(F.fit_dir(root, "me", fid) / "curve.npz") as z:
+            curve = {k: z[k] for k in z.files}
+        out.append((meta, f, F.read_heldout(F.fit_dir(root, "me", fid)), curve))
+    (m1, f1, h1, c1), (m2, f2, h2, c2) = out
+    assert [c["curve"] for c in m1["comparison"]] == ["personal", "strava", "garmin", "flat"]
+    for k in ("heldout_rms", "heldout_median_abs", "comparison", "estimator", "n_draws", "n_sessions"):
+        assert m1[k] == m2[k], k
+    assert m1["n_sessions"] == 5 and m1["estimator"] == "bootstrap" and m1["n_draws"] == 4
+    assert np.array_equal(f1.theta, f2.theta) and f1.cost == f2.cost
+    assert np.array_equal(f1.ensemble.draws, f2.ensemble.draws) and np.array_equal(f1.ensemble.h_typ, f2.ensemble.h_typ)
+    assert all(np.array_equal(a, b) for a, b in zip(h1, h2, strict=True))
+    assert c1.keys() == c2.keys() and all(np.array_equal(c1[k], c2[k]) for k in c1)
+
+
+def test_job_workers():
+    assert fit_kind.job_workers({"workers": None}) == fit_kind.default_workers()
+    assert fit_kind.job_workers({"workers": 3}) == min(3, os.cpu_count())
+    assert fit_kind.job_workers({"workers": 10_000}) == os.cpu_count()  # each worker runs on one thread
 
 
 def test_ride_fit(root):

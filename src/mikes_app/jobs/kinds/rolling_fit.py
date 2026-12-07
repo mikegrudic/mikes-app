@@ -36,7 +36,7 @@ from hrmodel.fit import Ensemble, Fit, baselines, fit, jackknife, kernel_weights
 
 from mikes_app.core import intervals as I
 from mikes_app.core import offset as O
-from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit
+from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit, job_workers, session_pool
 from mikes_app.server.jsonutil import to_jsonable
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
@@ -174,8 +174,8 @@ def run(ctx):
             f = Fit.load(cdir)
             F.load_h_typ_by(cdir, f.ensemble)
         else:
-            if prev is None:
-                f = first_fit = fit(model, sessions, w, **wkw)
+            if prev is None:  # the newest window: multistart
+                f = first_fit = fit(model, sessions, w, workers=job_workers(p), **wkw)
             else:
                 starts = [prev] + ([first_fit] if first_fit is not None and first_fit is not prev else [])
                 f = min(
@@ -231,7 +231,8 @@ def run(ctx):
         cached = newest_dir / ("checks-" + hashlib.sha256(json.dumps(ask, sort_keys=True).encode()).hexdigest()[:16])
         checks = load_checks(cached)
         if checks is None:
-            checks = check_fit(ctx, p, model, newest_kw, act, act_w, newest, span=(0.45, 0.93))
+            with session_pool(p, act) as pool:
+                checks = check_fit(ctx, p, model, newest_kw, act, act_w, newest, span=(0.45, 0.93), pool=pool)
             if not checks.not_run:
                 save_checks(cached, checks)
         newest.ensemble = checks.ensemble

@@ -21,11 +21,12 @@ the rolling fit runs on its newest window too.
 
 import dataclasses
 import os
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 
 import numpy as np
-from hrmodel.fit import Ensemble, bootstrap, cross_validate, fit, grade_curve_table, jackknife, scored
+from hrmodel.fit import Ensemble, SessionPool, bootstrap, cross_validate, fit, grade_curve_table, jackknife, scored
 from hrmodel.models import RunGapModel
 
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
@@ -39,6 +40,19 @@ COMPARE = (("strava", "Strava"), ("garmin", "Garmin"), ("flat", "Flat (no GAP)")
 
 def default_workers():
     return max(1, min(8, (os.cpu_count() or 2) // 2))
+
+
+def job_workers(p) -> int:
+    """Processes for a job's fits: the request's workers, else default_workers(), at most one per core (each
+    worker runs on one thread)."""
+    return max(1, min(int(p["workers"] or default_workers()), os.cpu_count() or 1))
+
+
+def session_pool(p, sessions):
+    """A context giving hrmodel's process pool over ``sessions``, for every fit, cross-validation and bootstrap
+    of the job on that list; None when the job runs on one process."""
+    n = job_workers(p)
+    return SessionPool(sessions, n) if n > 1 else nullcontext()
 
 
 def select(ctx, p):
@@ -139,12 +153,13 @@ class Checks:
         F.save_h_typ_by(d, self.ensemble)
 
 
-def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Checks:
+def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95), pool=None) -> Checks:
     """Cross-validation, the comparison with the fixed grade curves and the bootstrap of a fit, as the request
-    ``p`` asks (cv, compare, n_boot, workers), on the fit's sessions with positive weight ``sessions`` and their
-    weights ``w``, in the fit's order. ``fitted`` may be loaded from disk: the jackknife needs the fit's
-    Jacobian, so a loaded fit falls back to the ensemble stored with it. A Stop skips what has not started (an
-    interrupted bootstrap keeps its replicates once it has MIN_DRAWS). Progress fractions run over ``span``."""
+    ``p`` asks (cv, compare, n_boot), on the fit's sessions with positive weight ``sessions`` and their weights
+    ``w``, in the fit's order, run on ``pool`` (``session_pool`` of ``sessions``; None: serially). ``fitted``
+    may be loaded from disk: the jackknife needs the fit's Jacobian, so a loaded fit falls back to the ensemble
+    stored with it. A Stop skips what has not started (an interrupted bootstrap keeps its replicates once it has
+    MIN_DRAWS). Progress fractions run over ``span``."""
     lo, hi = span
 
     def emit(x, message):
@@ -155,7 +170,7 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Check
     want_cv = p["cv"] and n >= 3
     want_compare = want_cv and p["compare"] and p["sport"] == "run" and model.name in ("run_gap", F.JOINT)
     held, cv, by_surface, comparison, not_run = None, None, None, [], []
-    loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"])
+    loss = dict(robust=kw["robust"], f_scale=kw["f_scale"], stride=kw["stride"], executor=pool)
 
     def by(preds):
         b = cv_by_surface(sessions, preds, grp)
@@ -193,11 +208,9 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95)) -> Check
                 emit(0.6 + 0.35 * k / nb, f"bootstrap {k} of {nb}")
             return ctx.should_stop()
 
-        workers = int(p["workers"] or default_workers())
         # sessions are already the ones with weight; fitted.index may point into a longer list (a rolling window)
         own = dataclasses.replace(fitted, index=None)
-        ens = bootstrap(model, sessions, own, n=nb, seed=BOOT_SEED, workers=min(workers, nb), progress=prog,
-                        groups=grp)  # fmt: skip
+        ens = bootstrap(model, sessions, own, n=nb, seed=BOOT_SEED, progress=prog, groups=grp, executor=pool)
         if len(ens.draws) < min(MIN_DRAWS, nb):
             ens = None
     if p["n_boot"] and (ens is None or len(ens.draws) < p["n_boot"]):
@@ -222,15 +235,15 @@ def run(ctx):
         if prev.model_name == model.name:
             start = dict(zip(prev.names, prev.theta))
     ctx.emit({"type": "progress", "fraction": 0.05, "message": f"fitting {n} sessions"})
-    fitted = fit(model, sessions, w, start=start, multistart=start is None, **kw)
-    if hasattr(model, "source_path"):
-        fitted.options["model_path"] = model.source_path
-    ctx.emit({"type": "stage", "stage": "fit", "theta": fitted.theta, "names": list(fitted.names),
-              "derived": fitted.derived, "cost": fitted.cost})  # fmt: skip
-    if ctx.should_stop():
-        return {"stopped": True}
-
-    checks = check_fit(ctx, p, model, kw, sessions, w, fitted)
+    with session_pool(p, sessions) as pool:
+        fitted = fit(model, sessions, w, start=start, multistart=start is None, executor=pool, **kw)
+        if hasattr(model, "source_path"):
+            fitted.options["model_path"] = model.source_path
+        ctx.emit({"type": "stage", "stage": "fit", "theta": fitted.theta, "names": list(fitted.names),
+                  "derived": fitted.derived, "cost": fitted.cost})  # fmt: skip
+        if ctx.should_stop():
+            return {"stopped": True}
+        checks = check_fit(ctx, p, model, kw, sessions, w, fitted, pool=pool)
     fitted.ensemble = ens = checks.ensemble
 
     fid, d = F.new_fit_dir(root, pid)
