@@ -60,10 +60,12 @@ the record with its pace and date, or its time. Windows of that length just as f
 fast step, belong to the warning too. Times and paces are compared to the second, as they are shown.
 
 Each line a warning's windows cover is marked **\*** in olive, with the warnings in its tooltip, and the warnings are
-listed under the editor. The pace preview hatches the windows in olive, and so do the result's charts; the cursor's
-tooltip names the record there. The steps the windows touch are olive in the result's table. Without a run fit or any
-efforts, only world records are checked, with Strava's grade adjustment on a treadmill grade. The first check under a
-new fit reads every run, as Best efforts does.
+listed under the editor. The pace preview hatches the windows in olive, and so do the result's pace and heart-rate
+charts, with a note under the heart-rate chart when there are any. Over a hatched window, the cursor's tooltip gives
+its length, its GAP and the record it beats. The steps the windows touch are olive in the result's table.
+
+Without a run fit or any efforts, only world records are checked, with Strava's grade adjustment on a treadmill
+grade. The first check under a new fit reads every run, as Best efforts does.
 
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
