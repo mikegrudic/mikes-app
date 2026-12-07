@@ -326,10 +326,12 @@ class Ctx:
             cid = s.curve or curve_store.get_current(root, pid)["road"]
             n, what = self._use({"road": curve_store.load_curve(root, pid, cid)}, {"road": cid})
         target = parse_target(s.target, self.unit) if s.target else None
-        # map labels where the map knows; elsewhere the plan's own surface
+        # map labels where the map knows; elsewhere the surface of most of the labelled route
         self.road = self.labels = None
         if lab is not None:
-            own = curve_surface(self, root, pid) == "road"
+            seg = np.diff(labels_store.track_distance(np.asarray(track.lat, float), np.asarray(track.lon, float)))
+            known = lab[:-1] < surface_core.OFF
+            own = seg[known & (lab[:-1] == surface_core.ROAD)].sum() >= seg[known].sum() / 2
             self.road = np.where(lab < surface_core.OFF, lab == surface_core.ROAD, own)
             self.labels = lab
         elif flags is not None:

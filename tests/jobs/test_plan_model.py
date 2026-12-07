@@ -111,6 +111,22 @@ def hr_of(client, rid, **body):
     return s
 
 
+def test_unmapped_stretches_take_the_surface_of_most_of_the_route(env, monkeypatch):
+    from mikes_app.core import surface as S
+    from mikes_app.server import routes_plan
+
+    n = len(read_gpx(R.gpx_path(env.root, "me", env.labelled))[0].lat)
+    for most, road in ((S.TRAIL, False), (S.ROAD, True)):
+        lab = np.full(n, most)
+        lab[: n // 4] = S.ROAD if most == S.TRAIL else S.TRAIL
+        lab[-5:] = S.UNCOVERED
+        lab[n // 2] = S.OFF
+        monkeypatch.setattr(routes_plan.labels_store, "route_labels", lambda *a, lab=lab, **k: lab)
+        for curve in (None, "strava", "minetti"):  # the model's pair, then a road and a trail-agnostic curve
+            c = Ctx(env.root, "me", env.labelled, PlanSettingsIn(target=GAP, curve=curve))
+            assert (c.road[-5:] == road).all() and c.road[n // 2] == road
+
+
 def test_the_default_follows_the_current_fit(env, client, current):
     p = plan_of(client, env.labelled, target=GAP)
     assert p["model"] == {"id": env.joint, "name": name_of(env, env.joint), "pinned": False, "joint": True}

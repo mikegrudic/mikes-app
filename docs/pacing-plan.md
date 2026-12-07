@@ -47,7 +47,8 @@ is the TAP that would take the same time. Where the plan is trail:
 
 - for a route a search found, the trail the search found, stretch by stretch, planned as searched or ordinarily;
 - for an imported route, the trail OpenStreetMap shows, stretch by stretch (see
-  [Road and trail on a route](#road-and-trail-on-a-route)); where the map shows no way, as below;
+  [Road and trail on a route](#road-and-trail-on-a-route)); where the map shows no way, the surface of most of
+  the labelled route;
 - otherwise everywhere, when the grade adjustment is a trail one (made for trail, a fit's trail curve, or the
   current trail adjustment only);
 - otherwise nowhere: then TAP is GAP.
@@ -123,7 +124,8 @@ An imported route, or one sent from an activity, is labelled road or trail stret
 when it is imported, as trail runs are (see
 [Road and trail stretches](data-and-modeling.md#road-and-trail-stretches)): from map data already on this
 computer, and otherwise, once you have agreed, from map tiles downloaded for it. Every stretch counts, dirt as
-trail; where the map shows no way, the plan's own surface holds, as for a route without labels. The labels show as
+trail; where the map shows no way, or has no data, the stretch takes the surface of most of the labelled route
+(trail on a mountain route, road on a city one). The labels show as
 a thin band along the bottom of the elevation profile (grey road, green trail, brown dirt) and as a **Surface**
 line in the route's details. Average TAP and the heart-rate strip read them as they read a searched route's road
 and trail, and under a model with separate road and trail curves **The model's** grade adjustment follows them:
