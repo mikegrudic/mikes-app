@@ -6,7 +6,8 @@ with elapsed time while keeping the total fixed.
 
 What the plan holds even (``PlanSettings.hold``) sets the shape, how the time is shared out: by the grade factor
 (GAP), by distance alone (pace), or by the grade factor with trail slowed to match flat road in heart rate (TAP).
-The target only sets the level, the total time.
+The target only sets the level, the total time. A schedule (a workout's steps) can set it instead, holding each
+step's pace over its own stretch.
 
 The up/down bias is a pacing choice, not a change to the grade model: time is allocated by the factor plus
 ``bias * grade``, but every grade-adjusted figure (flat-equivalent distance, GAP, a GAP target's total) is measured
@@ -35,6 +36,7 @@ UNIT_M = {"mi": 1.0 / M_TO_MI, "km": 1000.0}
 TARGETS = ("time", "pace", "gap", "tap")
 HOLDS = ("pace", "gap", "tap")
 SPLIT_MODES = ("distance", "distance-waypoints", "waypoints")
+STEP_KINDS = ("distance", "time")  # a schedule step covers a distance along the route or lasts a time
 
 # Men's world records, (distance_mi, pace_min_per_mi), for the default target time.
 WR_ANCHORS = (
@@ -145,6 +147,8 @@ class PlanSettings:
     ``technical`` holds (start_m, end_m, fraction) ranges in the distance of the route as recorded, not reversed;
     they move with the terrain when ``reverse`` is set.
     ``split_pct`` (final held pace / initial - 1, in %) overrides ``fatigue_per_h`` when nonzero.
+    ``schedule`` holds the plan to a workout, step by step: (kind, amount, held pace in s/m), kind "distance"
+    (amount in m along the route) or "time" (s). With one, the target, fatigue and split are not used (see plan()).
     """
 
     target: tuple[str, float] | None = None
@@ -158,6 +162,7 @@ class PlanSettings:
     smoothing_m: float = 30.0
     reverse: bool = False
     level: float = 0.68  # central probability of the grade-model intervals
+    schedule: tuple[tuple[str, float, float], ...] = ()
 
     def validate(self):
         if self.target is not None:
@@ -179,6 +184,11 @@ class PlanSettings:
             raise ValueError("level must be between 0 and 1")
         if self.smoothing_m < 0:
             raise ValueError("smoothing_m must be >= 0")
+        for step in self.schedule:
+            kind, amount, held = step
+            if kind not in STEP_KINDS or not all(np.isfinite(x) and x > 0 for x in (amount, held)):
+                raise ValueError(f"a schedule step must be (one of {STEP_KINDS}, a positive amount, a positive pace), "
+                                 f"got {step!r}")  # fmt: skip
 
 
 @dataclass(eq=False)
@@ -354,10 +364,24 @@ class Overlay:
 
 
 @dataclass(eq=False)
+class Followed:
+    """How a plan followed its schedule. ``stretches``: (start_m, end_m, start_s, end_s) of each step it reached, the
+    last running to the finish; ``carried_m``: how far the last step carried on past its own end to get there.
+    ``left_steps``: the steps after the finish; ``left_m`` and ``left_s``: how much of the schedule lay past the
+    finish, a time step's distance at its held pace and a distance step's time likewise."""
+
+    stretches: list
+    carried_m: float = 0.0
+    left_steps: int = 0
+    left_m: float = 0.0
+    left_s: float = 0.0
+
+
+@dataclass(eq=False)
 class Plan:
     profile: RouteProfile
     settings: PlanSettings
-    target_kind: str  # which of time / pace / gap / tap was set (time when the default was taken)
+    target_kind: str  # which of time / pace / gap / tap was set (time when the default was taken), or "workout"
     # per point
     factor: np.ndarray  # grade factor with technical sections: the model every GAP figure is measured in
     alloc_factor: np.ndarray  # ``factor`` with the up/down bias (holding pace, technical sections only)
@@ -410,6 +434,7 @@ class Plan:
     tap_delta: float | None = None  # m/s
     tap_delta_ci: tuple[float, float] | None = None
     trail_m: float = 0.0
+    followed: Followed | None = None  # with a schedule
 
 
 # ---------------------------------------------------------------- pieces
@@ -497,6 +522,63 @@ def _trend(total_s, fatigue, length_m):
     else:
         initial = 3600.0 * (1.0 - np.exp(-k_eff * T_hours)) / (k_eff * length_m)
     return float(initial), float(initial * (1.0 + fatigue) ** T_hours)
+
+
+def _follow(schedule, distance, held, alloc, trail, ratio):
+    """(total s, elapsed s per point, Followed) holding each step of ``schedule`` in turn.
+
+    ``held`` and ``alloc`` are per segment the held distance per metre without and with the bias; a step multiplies
+    them on ``trail`` segments by ratio(its held pace). A step's stretch comes from ``held``: a distance step
+    covers its distance, a time step lasts until its held pace times the held distance covered is its time. Within
+    the stretch, ``alloc`` shares that time out. The last step carries on to the finish; a step stops there."""
+    ds = np.diff(distance)
+    D = float(distance[-1])
+    on = np.asarray(trail, float)
+    road_h, trail_h, road_a, trail_a = (np.r_[0.0, np.cumsum(w * ds * x)] for w in (held, alloc) for x in (1 - on, on))
+    cum_h = {}  # ratio -> cumulative held distance at the points
+
+    def held_at(r):
+        if r not in cum_h:
+            cum_h[r] = road_h + r * trail_h
+        return cum_h[r]
+
+    stretches, paces, ratios = [], [], []
+    a = t = 0.0
+    out = Followed(stretches)
+    for kind, amount, p in schedule:
+        if a >= D:
+            out.left_steps += 1
+            out.left_m += amount if kind == "distance" else amount / p
+            out.left_s += amount * p if kind == "distance" else amount
+            continue
+        r = ratio(p)
+        h = held_at(r)
+        h_a = float(np.interp(a, distance, h))
+        if kind == "distance":
+            b, past = min(a + amount, D), a + amount - D
+        else:
+            goal = h_a + amount / p
+            b, past = (float(np.interp(goal, h, distance)), 0.0) if goal < h[-1] else (D, goal - h[-1])
+        t_b = t + p * (float(np.interp(b, distance, h)) - h_a)
+        stretches.append([a, b, t, t_b])
+        paces.append(p)
+        ratios.append(r)
+        if past > 0:
+            out.left_m += past
+            out.left_s += past * p
+        a, t = b, t_b
+    if a < D:  # the last step carries on
+        last = stretches[-1]
+        h = held_at(ratios[-1])
+        last[3] = last[2] + paces[-1] * (h[-1] - float(np.interp(last[0], distance, h)))
+        last[1], out.carried_m = D, D - a
+    st, rs = np.array(stretches), np.array(ratios)
+    k = np.minimum(np.searchsorted(st[:, 1], distance, "left"), len(st) - 1)
+    alloc_at = road_a + rs[k] * trail_a
+    a_ends = [np.interp(st[:, i], distance, road_a) + rs * np.interp(st[:, i], distance, trail_a) for i in (0, 1)]
+    frac = (alloc_at - a_ends[0][k]) / (a_ends[1][k] - a_ends[0][k])
+    out.stretches = [tuple(float(x) for x in row) for row in st]
+    return float(st[-1, 3]), st[k, 2] + (st[k, 3] - st[k, 2]) * frac, out
 
 
 def world_record_pace_min_per_mi(distance_mi):
@@ -727,7 +809,12 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     Each draw allocates time by its own biased factor and measures its GAP figures by its own unbiased one.
 
     ``tap`` (a Tap) adds the average TAP and allows a TAP target and holding TAP; with either, the draws pair the
-    curve's with the Tap's by index (a curve without draws gives its best estimate in each)."""
+    curve's with the Tap's by index (a curve without draws gives its best estimate in each).
+
+    ``settings.schedule`` sets the time in place of the target: each step holds its pace (by the hold) over its
+    stretch, found with the unbiased factor; the bias then shares the stretch's time out within it, and technical
+    sections apply as ever (``_follow``). Fatigue and split are not used. Every draw follows the same schedule, so
+    a time step's stretch can differ between draws."""
     s = settings
     s.validate()
     pair = isinstance(curve, tuple)
@@ -795,6 +882,8 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     default_time_s = elapsed_s if timed else 2.0 * record_s
 
     kind, value = s.target if s.target is not None else ("time", default_time_s)
+    if s.schedule:
+        kind, value = "workout", None
     if kind == "tap" and tap is None:
         raise ValueError("an Average TAP target needs the trail offset of a fit with road and trail grade curves")
     if s.hold == "tap" and tap is None:
@@ -812,10 +901,27 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
                              "heart rate than flat road at this pace.")  # fmt: skip
         return np.where(trail, u / w if w > 0 else 1.0, 1.0)
 
+    def trail_ratio(p, j):
+        """A workout step's tap_scale on trail, at held TAP p (s/m)."""
+        u = 1.0 / p
+        w = tap.trail_speed(u, j)
+        if w <= 0 and trail.any():
+            raise ValueError("A step's TAP is too slow to match on trail: there the trail offset alone is more heart "
+                             "rate than flat road at its pace.")  # fmt: skip
+        return u / w if w > 0 else 1.0
+
     def allocate(seg, seg_alloc, j=None):
         """One draw's plan from its unbiased and allocation segment factors: (total time, fatigue, elapsed s, TAP
-        speed or None). The target sets the total, the hold how it is shared out."""
+        speed or None, Followed or None). The target sets the total, the hold how it is shared out; or the
+        schedule sets both."""
         jt = j if uses_tap and tap.n_draws else None
+        if s.schedule:
+            held, alloc = (tech_seg, tech_seg) if s.hold == "pace" else (seg, seg_alloc)
+            if s.hold == "tap":
+                T, el, followed = _follow(s.schedule, dist, held, alloc, trail, lambda p: trail_ratio(p, jt))
+            else:
+                T, el, followed = _follow(s.schedule, dist, held, alloc, np.zeros_like(trail), lambda p: 1.0)
+            return T, 0.0, el, None, followed
         u = m = None
         if kind == "tap":
             u = 1.0 / value
@@ -831,11 +937,14 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         else:
             weights = tech_seg if s.hold == "pace" else seg_alloc
         fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
-        return T, fatigue, _elapsed_minutes(weights, dist, T / 60.0, fatigue) * 60.0, u
+        return T, fatigue, _elapsed_minutes(weights, dist, T / 60.0, fatigue) * 60.0, u, None
 
-    T, fatigue, elapsed, u_plan = allocate(seg_factor, alloc_seg)
+    T, fatigue, elapsed, u_plan, followed = allocate(seg_factor, alloc_seg)
     if s.hold == "pace":
         alloc_factor = tech_pt
+    if s.schedule and s.hold == "tap":  # the TAP of an even plan as long
+        trail_flat = float(np.sum((seg_factor * np.diff(dist))[trail]))
+        u_plan = _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
 
     pace = np.gradient(elapsed, dist)
     vspeed = np.gradient(profile.elevation, elapsed)
@@ -931,6 +1040,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         steps=steps,
         overlay=_overlay(profile, factor, seg_factor, edges, tap, trail) if timed else None,
         timed=timed,
+        followed=followed,
     )
 
     if tap is not None:
@@ -955,7 +1065,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         for j, raw_k in enumerate(draws):
             (_, seg), (_, seg_alloc) = model_and_alloc(raw_k)
             flat = _segment_effort(seg, dist)
-            T_k, _, el, _ = allocate(seg, seg_alloc, j)
+            T_k, _, el, _, _ = allocate(seg, seg_alloc, j)
             c, du = _mark_times(dist, el, ends)
             totals.append(T_k)
             flats.append(flat)
