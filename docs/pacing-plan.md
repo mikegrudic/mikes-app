@@ -35,12 +35,17 @@ hold.
   adjustment. **Pace**: every stretch at the same pace, climbs and descents alike, technical sections still
   slower; the up/down bias has nothing to act on, so it is greyed and set aside. **TAP**: an even GAP with trail
   slowed by $\delta$ ([below](#average-tap)); like Average TAP it needs a model with road and trail grade curves,
-  and is greyed otherwise. Changing it replans with the target as typed. The note under the targets says both,
-  for example *Even TAP, set from total time*.
+  and is greyed otherwise. Changing it replans with the target as typed.
 
 **Default**
-: Back to the default target: the time a recording took, for a route recorded with times; otherwise twice the
+: Back to the default target: the GPX's elapsed time, for a route recorded with times; otherwise twice the
   world-record time for the route's flat-equivalent distance.
+
+The note beside **Default** says what the plan holds and where its target came from: **Typed** and the field you
+typed in, or **Default** and which default, for example *Even TAP · Typed: total time* or *Even GAP · Default: the
+GPX's elapsed time (18:55:38)*. With the default on a recorded route, Total time, Average pace and Average GAP are
+the recording's elapsed ones, but Average TAP is still the plan's, which runs through the stops. The
+[As recorded](#as-recorded) row gives the run itself.
 
 ### Average TAP
 
@@ -179,7 +184,9 @@ searched** changes back. Average TAP and the heart-rate strip come from the plan
 **Splits**
 : **Distance only** (every mile or kilometre), **Distance + waypoints**, or **Waypoints only**. A waypoint
   counts where the route passes within 100 m of it. A plan with trail and a TAP also gives each split's TAP, except
-  beside the recorded columns of **Actual (GPX times)**.
+  beside the recorded columns of **Actual (GPX times)**. Those give each split's recorded time, its difference from
+  the plan, its **Actual GAP** and, with a TAP, its **Actual TAP**: the split's recorded time, stops included, over
+  its flat-equivalent and TAP-equivalent distance as [As recorded](#as-recorded) counts them.
 
 **Units**
 : Imperial or metric for this plan, whatever the profile's units.
@@ -214,9 +221,34 @@ Average TAP, Trail δ
 : Under a fit with road and trail curves: the average TAP, and $\delta$ at it in m/s with its interval over the
   fit's draws and the offset's bootstrap. Hovering δ gives the offset and the trail GAP at the average TAP.
 
-Distance, Time, Average pace and Average speed are the whole plan's. With **Actual (GPX times)**, **Recorded
-time** and **Recorded GAP** are added. With intervals, each number that depends on the grade adjustment shows its
-range.
+Distance, Time, Average pace and Average speed are the whole plan's. With intervals, each number that depends on the
+grade adjustment shows its range.
+
+### As recorded
+
+For a route recorded with times, a row of its own under the plan's numbers gives the run as its GPX's timestamps
+have it. Nothing in the plan changes it: not the target, Hold constant, fatigue or bias. It has two times, and over
+each the average pace, GAP and TAP:
+
+Elapsed
+: From the first timestamp to the last, stops included.
+
+Moving
+: The stretches between track points covered at 0.2 m/s (134:07 /mi) or faster, the speed under which the app
+  counts a recording as standing still. A stop the watch recorded as one long stretch counts as stopped too.
+
+Each average is the time over a distance:
+
+- **Pace**: the distance (for Moving, of the moving stretches);
+- **GAP**: the flat-equivalent distance, by the plan's grade adjustment with its technical sections, as for the
+  plan's own GAP;
+- **TAP**: the TAP-equivalent distance, by the plan's [model](#model). Each moving stretch counts at the TAP whose
+  GAP on its surface is the stretch's own: on road the GAP itself; on trail faster, by $\delta$ at that speed
+  (with $p_{\mathrm{d}} = 0$, one $\delta$ throughout). Stopped stretches count none, so Elapsed and Moving TAP
+  share a distance and differ by the time alone.
+
+TAP needs a model with road and trail grade curves; without one its cells are empty, and hovering one says why.
+The caption names the grade adjustment and the model.
 
 ## Selection
 
@@ -252,4 +284,6 @@ Heart rate
 
 Actual (GPX times)
 : For a route recorded with times: draws the recording over the plan in the Pace, Elapsed, Vert. speed and GAP
-  strips, and adds its split times and GAP to the splits.
+  strips, and adds its split times, GAP and, with a TAP, TAP to the splits. With **Per-unit step averages** and a
+  TAP, the GAP strip also draws the recording's TAP per mile or kilometre, its time over its TAP-equivalent
+  distance.
