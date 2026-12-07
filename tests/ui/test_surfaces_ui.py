@@ -1,0 +1,80 @@
+"""Road and trail labels in the interface: the one-time question whether to download map tiles, in a sync's
+message. The map is made up and sits in the test's own map cache (tests/conftest.py), so the labelling job the
+server starts reads it and sends nothing."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import expect
+
+pytest.importorskip("vertmaxxer.core")
+TESTS = Path(__file__).resolve().parents[1]
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+mu = _load("model_ui", Path(__file__).with_name("test_model_ui.py"))
+sl = _load("surface_label_tests", TESTS / "jobs" / "test_surface_labels.py")
+QUESTION = "Find where your trail runs are on road and where on trail?"
+
+
+def consent(page):
+    return json.loads((page.data / "profiles/me/profile.json").read_text()).get("map_lookup")
+
+
+def sync_message(page, ask=True):
+    """garmin.js's message for a finished sync whose result is faked."""
+    result = {"summary": "Downloaded 1 run, dated 2026-09-01; 0 already in the library.", "fit_note": None,
+              "ask_places": False, "ask_surfaces": ask, "refit": None, "forecasts": [], "n_new": 1}  # fmt: skip
+    page.route("**/api/p/me/jobs/jsync/result", lambda r: r.fulfill(json=result))
+    page.evaluate("() => { import('./js/garmin.js').then((m) => m.finished(window.mikesApp, "
+                  "{id: 'jsync', kind: 'garmin_sync', status: 'done'})); }")  # fmt: skip
+    return page.locator(".dialog", has_text=result["summary"])
+
+
+@pytest.fixture
+def seeded(app, tmp_path, private_map_cache):
+    """A trail run along the made-up map, not yet labelled, and the map in the test's cache."""
+    sl.seed_cache(private_map_cache)
+    sl.add(tmp_path / "data", ("1_ACTIVITY.fit", sl.run_fit(0, sl.TRAIL_LEGS)))
+    app.data = tmp_path / "data"
+    app.reload()
+    app.wait_for_selector("#route-list")
+    return app
+
+
+def test_not_now_is_kept(seeded):
+    msg = sync_message(seeded)
+    ask = msg.locator(".message-ask")
+    expect(ask).to_contain_text(QUESTION)
+    expect(ask).to_contain_text("in map tiles about 4 km square, never the runs themselves")
+    ask.get_by_role("button", name="Not now").click()
+    expect(ask).to_contain_text("No map tiles will be downloaded")
+    assert consent(seeded) is False
+    msg.get_by_role("button", name="OK").click()
+    seeded.reload()
+    seeded.wait_for_selector("#route-list")
+    expect(sync_message(seeded).locator(".message-ask")).to_have_count(0)  # never asked again
+
+
+def test_look_up_agrees_and_labels(seeded):
+    rec = seeded.data / "profiles/me/cache/surface/1.json"
+    msg = sync_message(seeded)
+    msg.locator(".message-ask").get_by_role("button", name="Look up").click()
+    expect(msg.locator(".message-ask")).to_contain_text("Looking up trail maps")
+    assert consent(seeded) is True
+    msg.get_by_role("button", name="OK").click()
+    for _ in range(300):  # labelled from the cache by the job the page started (and on load)
+        if rec.is_file():
+            break
+        seeded.wait_for_timeout(100)
+    assert json.loads(rec.read_text())["need"] == []
+    seeded.locator("#menubar").get_by_text("Garmin", exact=True).click()
+    expect(seeded.get_by_role("menuitem", name="Look up trail maps after imports")).to_be_visible()

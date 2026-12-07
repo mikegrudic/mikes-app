@@ -6,6 +6,7 @@ import { h, clear, load, save, saveBlob, tabs, dialog, messageBox, confirmBox, p
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
+import { follow as followSurfaces, question as surfacesQuestion } from './surfaces.js';
 import { openRoute } from './routes.js';
 import { equationsPanel } from './equations.js';
 import { shareImage } from './share.js';
@@ -1189,6 +1190,8 @@ export async function mount(el, ctx) {
       if (r.refit) out.refit = { ...(out.refit || {}), ...r.refit };
       followPlaces(ctx, r.places_job); // the server looks up new starts once the user has agreed to that
       out.ask_places ||= r.ask_places; // or, the first time, the message asks
+      followSurfaces(ctx, r.surfaces_job); // new trail runs are labelled road or trail, likewise
+      out.ask_surfaces ||= r.ask_surfaces;
     }
     ctx.status(`Imported ${out.added.length} of ${files.length}`);
     await refreshActivities();
@@ -1203,11 +1206,12 @@ export async function mount(el, ctx) {
     if (out.skipped.length > 8) lines.push(`… and ${out.skipped.length - 8} more skipped.`);
     for (const f of out.forecasts) lines.push(`${f.date_str}: forecast HR error ${f.rms_forecast_str} RMS (baseline ${f.baseline_str}, forecast ${f.baseline_forecast_str})`);
     if (out.forecasts.length) refreshPerfLater();
-    // placesQuestion: the one-time question whether to look up places, in the first message only
-    if (!out.refit) return messageBox([lines.join('\n'), placesQuestion(ctx, out.ask_places)], { title: 'Import' });
+    // the one-time questions whether to look up places and to download map tiles, in the first message only
+    const asks = () => [placesQuestion(ctx, out.ask_places), surfacesQuestion(ctx, out.ask_surfaces)];
+    if (!out.refit) return messageBox([lines.join('\n'), ...asks()], { title: 'Import' });
     for (const [sport, params] of Object.entries(out.refit)) {
       const ok = await confirmBox([`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
-        '(Warm start; the bands come from the jackknife, centred on the estimate.)', placesQuestion(ctx, out.ask_places)], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
+        '(Warm start; the bands come from the jackknife, centred on the estimate.)', ...asks()], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
       if (ok) await startFit('fit', params);
     }
   }

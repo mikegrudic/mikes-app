@@ -7,6 +7,7 @@ import * as model from './model.js';
 import * as predict from './predict.js';
 import * as garmin from './garmin.js';
 import * as places from './places.js';
+import * as surfaces from './surfaces.js';
 
 const PANELS = [
   { id: 'routes', label: 'Routes and Planning', mod: routes },
@@ -69,6 +70,7 @@ async function main() {
     showTab: null,
     settings: null, // the profile's settings (Profile → Settings…); 'settings-changed' on the bus when they change
     placeConsent: null, // whether the user agreed to look up places (places.js)
+    mapConsent: null, // whether the user agreed to download map tiles (surfaces.js)
   };
   try {
     ctx.settings = (await api.get(ctx.p('/settings'), { quiet: true })).settings;
@@ -89,6 +91,8 @@ async function main() {
   bus.on('job-finished', (job) => garmin.finished(ctx, job));
   bus.on('job-finished', (job) => places.finished(ctx, job));
   places.loadConsent(ctx); // for the Garmin menu's tick
+  bus.on('job-finished', (job) => surfaces.finished(ctx, job));
+  surfaces.load(ctx); // the tick, and labels for runs and routes from map data already here
 
   // Panels mount the first time they are shown.
   const mounted = new Set();
@@ -127,6 +131,9 @@ async function main() {
         { separator: true },
         { label: 'Look up places…', onClick: () => places.lookUpPlaces(ctx) },
         { label: 'Look up places after imports', checked: !!ctx.placeConsent, onClick: () => places.toggleAuto(ctx) },
+        { separator: true },
+        { label: 'Look up trail maps…', onClick: () => surfaces.lookUp(ctx) },
+        { label: 'Look up trail maps after imports', checked: !!ctx.mapConsent, onClick: () => surfaces.toggleAuto(ctx) },
       ],
     },
     {

@@ -52,6 +52,7 @@ export function hatch(color, k = 1) {
  *                of: the data index of the series the band surrounds, whose cursor value then carries the interval.
  * opts.whiskers: [{mid, lo, hi, color}]  data indices; an I-beam from lo to hi and a square at mid per x.
  * opts.spans:    [[x0, x1, color = gray], ...]  stretches of x hatched behind the series, edged in their colour.
+ * opts.ribbon:   [[x0, x1, color], ...]  stretches of x marked by a thin bar along the bottom of the plot (a surface).
  * opts.x / y:    {label, format}; x.time for unix-second x values; log for a log axis; range [min, max];
  *                y.invert to put small values at the top, x.invert at the right; ticks [[value, label], ...] for
  *                fixed ticks;
@@ -114,6 +115,7 @@ export function chart(el, opts = {}) {
   });
 
   const spans = opts.spans || [];
+  let ribbon = opts.ribbon || [];
   const spanFills = new Map(); // colour -> hatch pattern
   let quiet = false; // set while the cursor is moved from code, so onCursor only reports the user's moves
   let selected = false;
@@ -152,6 +154,7 @@ export function chart(el, opts = {}) {
       }],
       draw: [(u) => {
         drawWhiskers(u, whiskers, colors, k);
+        drawRibbon(u, ribbon, k);
         drawBevel(u, k);
       }],
       setCursor: [(u) => {
@@ -380,6 +383,12 @@ export function chart(el, opts = {}) {
       return [u.scales.x.min, u.scales.x.max];
     },
     spans: () => spans,
+    ribbon: () => ribbon,
+    // Replace the ribbon (opts.ribbon), e.g. for a chart whose data change under it.
+    setRibbon(r) {
+      ribbon = r || [];
+      u.redraw(false);
+    },
     tip,
     // Move the cursor to the data point nearest x, or hide it with null.
     setCursor(xv) {
@@ -511,6 +520,22 @@ function drawSpans(u, spans, fillOf, k) {
     ctx.fillStyle = color;
     ctx.fillRect(a, b.top, r, b.height);
     ctx.fillRect(z, b.top, r, b.height);
+  }
+  ctx.restore();
+}
+
+function drawRibbon(u, ribbon, k) {
+  if (!ribbon.length) return;
+  const { ctx, bbox: b } = u;
+  const r = Math.max(1, Math.round(uPlot.pxRatio)) * k;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(b.left, b.top, b.width, b.height);
+  ctx.clip();
+  for (const [x0, x1, color] of ribbon) {
+    const a = Math.round(u.valToPos(x0, 'x', true)), z = Math.round(u.valToPos(x1, 'x', true));
+    ctx.fillStyle = color;
+    ctx.fillRect(a, b.top + b.height - 4 * r, Math.max(r, z - a), 4 * r);
   }
   ctx.restore();
 }

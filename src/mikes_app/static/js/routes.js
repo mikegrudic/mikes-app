@@ -7,6 +7,11 @@ import * as planner from './planner.js';
 import * as finder from './finder.js';
 
 const GROUP = 'route'; // cursor-sync group for the profile and any strips under it
+// Where a route's OpenStreetMap labels put it: a thin band under its elevation profile.
+const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
+const SURFACE_TIP = 'By OpenStreetMap, shown as a band along the bottom of the elevation profile: gray road, green trail, '
+  + 'brown dirt (counted as trail). Where there is no band the map shows no way.';
+const ribbonOf = (surface) => (surface || []).map(([a, b, k]) => [a, b, SURFACE_COLOURS[k]]);
 
 // The selected route's files. The timed ones GET the plan the route's saved settings give, which is the plan the
 // Pacing Plan panel shows, so they work with any side tab open.
@@ -184,13 +189,15 @@ export async function mount(el, ctx) {
   });
   let range = null;
 
-  // The Plan panel swaps in the planned track (its direction, smoothing and units) and an optional colouring.
-  function showTrack(t, colouring = null) {
+  // The Plan panel swaps in the planned track (its direction, smoothing and units) and an optional colouring, and
+  // the map labels' surfaces in its direction.
+  function showTrack(t, colouring = null, surface = null) {
     const flipped = !track || t.lat.length !== track.lat.length || t.lat[0] !== track.lat[0];
     track = t;
     xs = t.dist_disp || t.dist_m;
     profile.setFormat({ x: t.x_format, y: t.y_format });
     profile.setData([xs, t.ele_disp || t.ele_m]);
+    profile.setRibbon(ribbonOf(surface));
     map.setRoute(t, colouring ? { scalar: colouring.scalar, colours: colouring.stops } : {});
     if (flipped && range) {
       range = null;
@@ -274,6 +281,7 @@ export async function mount(el, ctx) {
     profile.clearSelect();
     profile.setFormat({ x: track.x_format, y: track.y_format });
     profile.setData([xs, track.ele_disp || track.ele_m]);
+    profile.setRibbon(ribbonOf(det.surface));
     map.setRoute(track);
     map.setWaypoints(det.waypoints);
     if (!keepView) map.fit();
@@ -293,6 +301,7 @@ export async function mount(el, ctx) {
           row('Created', current.created.replace('T', ' ').slice(0, 16)),
           row('Distance', current.distance_str),
           row('Gain', current.gain_str),
+          ...(current.surface_str ? [h('tr', { title: SURFACE_TIP }, h('th', {}, 'Surface'), h('td', {}, current.surface_str))] : []),
           row('Waypoints', String(current.waypoints.length))))),
       current.info?.length ? h('fieldset', {}, h('legend', {}, 'Details'),
         h('table', { class: 'kv' }, h('tbody', {}, current.info.map((r) => row(r.label, r.value))))) : null,
@@ -339,6 +348,17 @@ export async function mount(el, ctx) {
   ctx.selectRoute = (rid) => select(rid);
   ctx.refreshRoutes = (selectId) => refresh(selectId);
   ctx.bus.on('import-route', () => importRoute(ctx));
+  // labels arrived: the selected route's band and its surface line, the plan (if any) redrawing its own
+  ctx.bus.on('surfaces-changed', async () => {
+    const rid = current?.id;
+    if (!rid) return;
+    const det = await ctx.api.get(ctx.p('/routes/' + rid), { quiet: true }).catch(() => null);
+    if (!det || current?.id !== rid) return;
+    Object.assign(current, { surface: det.surface, surface_str: det.surface_str });
+    renderInfo();
+    profile.setRibbon(ribbonOf(det.surface));
+    ctx.bus.emit('route-surfaces-changed', rid); // the plan redraws it in its own direction
+  });
   // the list's gain follows the route smoothing; the Pacing Plan redraws the selected route itself
   ctx.bus.on('settings-changed', () => refresh(undefined, false));
 
