@@ -1,16 +1,19 @@
 """Even-effort pacing along a route: route profile, time allocation, splits and grade-model intervals.
 
 Effort per meter is a grade factor f(grade) (``curves.GradeCurve``), so an even-effort plan spends time in
-proportion to the cumulative effort ``E(d) = integral f dd``. A fatigue rate inflates grade-adjusted pace
-exponentially with elapsed time while keeping the total fixed.
+proportion to the cumulative effort ``E(d) = integral f dd``. A fatigue rate inflates the held pace exponentially
+with elapsed time while keeping the total fixed.
+
+What the plan holds even (``PlanSettings.hold``) sets the shape, how the time is shared out: by the grade factor
+(GAP), by distance alone (pace), or by the grade factor with trail slowed to match flat road in heart rate (TAP).
+The target only sets the level, the total time.
 
 The up/down bias is a pacing choice, not a change to the grade model: time is allocated by the factor plus
 ``bias * grade``, but every grade-adjusted figure (flat-equivalent distance, GAP, a GAP target's total) is measured
 with the factor without it. Technical sections belong to the terrain and so are in both.
 
 TAP (terrain-adjusted pace, ``Tap``) is a flat-road-equivalent pace: trail runs at the grade-adjusted speed whose
-steady heart rate, the trail offset included, is that of flat road at the TAP. An Average TAP target allocates time
-by that, so the plan is even in heart rate across road and trail; every other target stays even in GAP.
+steady heart rate, the trail offset included, is that of flat road at the TAP.
 
 numpy and the standard library only, so the planner can also run in the browser (Pyodide).
 """
@@ -27,6 +30,7 @@ EARTH_RADIUS_M = 6371000.0
 M_TO_MI = 0.0006213711922
 UNIT_M = {"mi": 1.0 / M_TO_MI, "km": 1000.0}
 TARGETS = ("time", "pace", "gap", "tap")
+HOLDS = ("pace", "gap", "tap")
 SPLIT_MODES = ("distance", "distance-waypoints", "waypoints")
 
 # Men's world records, (distance_mi, pace_min_per_mi), for the default target time.
@@ -127,19 +131,21 @@ def total_gain(profile):
 class PlanSettings:
     """Every control of the planner.
 
-    ``target`` is the quantity the user set: ("time", s), ("pace", s/m), ("gap", s/m, average grade-adjusted
-    pace) or ("tap", s/m, average TAP, which needs a ``Tap``); None takes ``Plan.default_time_s``. ``technical``
-    holds (start_m, end_m, fraction) ranges in the distance of the route as recorded, not reversed; they move with
-    the terrain when ``reverse`` is set.
-    ``split_pct`` (final GAP pace / initial - 1, in %) overrides ``fatigue_per_h`` when nonzero.
+    ``target`` sets the total time: ("time", s), ("pace", s/m), ("gap", s/m, average grade-adjusted pace) or
+    ("tap", s/m, average TAP, which needs a ``Tap``: the time an even-TAP plan at it takes); None takes
+    ``Plan.default_time_s``. ``hold`` is what the plan keeps even: "gap", "pace" or "tap" (which needs a ``Tap``).
+    ``technical`` holds (start_m, end_m, fraction) ranges in the distance of the route as recorded, not reversed;
+    they move with the terrain when ``reverse`` is set.
+    ``split_pct`` (final held pace / initial - 1, in %) overrides ``fatigue_per_h`` when nonzero.
     """
 
     target: tuple[str, float] | None = None
-    fatigue_per_h: float = 0.0  # fractional GAP-pace inflation per hour, 0.05 = 5 %/h
+    hold: str = "gap"
+    fatigue_per_h: float = 0.0  # fractional inflation of the held pace per hour, 0.05 = 5 %/h
     split_pct: float = 0.0
     split_unit: str = "mi"  # "mi" | "km"
     split_mode: str = "distance"  # "distance" | "distance-waypoints" | "waypoints"
-    bias: float = 0.0  # added to the factor per % grade when allocating time: > 0 eases off uphill, < 0 pushes
+    bias: float = 0.0  # added to the factor per % grade when allocating time: > 0 eases off uphill; not for "pace"
     technical: tuple[tuple[float, float, float], ...] = ()
     smoothing_m: float = 30.0
     reverse: bool = False
@@ -150,6 +156,8 @@ class PlanSettings:
             kind, value = self.target
             if kind not in TARGETS or not (np.isfinite(value) and value > 0):
                 raise ValueError(f"target must be (one of {TARGETS}, a positive number), got {self.target!r}")
+        if self.hold not in HOLDS:
+            raise ValueError(f"hold must be one of {HOLDS}, got {self.hold!r}")
         if self.split_unit not in UNIT_M:
             raise ValueError(f"split_unit must be 'mi' or 'km', got {self.split_unit!r}")
         if self.split_mode not in SPLIT_MODES:
@@ -227,14 +235,14 @@ class Tap:
         return np.full(n, self.surface == "trail")
 
 
-def _solve_tap(tap, road_m, trail_m, total_s) -> float:
+def _solve_tap(tap, road_m, trail_m, total_s, j=None) -> float:
     """The TAP speed whose plan covers road_m and trail_m flat-equivalent metres in total_s, trail at
-    tap.trail_speed: bisection, as the time falls while the speed rises."""
+    tap.trail_speed (of draw j): bisection, as the time falls while the speed rises."""
     if trail_m <= 0:
         return road_m / total_s
 
     def time(u):
-        w = tap.trail_speed(u)
+        w = tap.trail_speed(u, j)
         return road_m / u + trail_m / w if w > 0 else np.inf
 
     lo, hi = 0.0, 2 * (road_m + trail_m) / total_s
@@ -298,10 +306,10 @@ class Overlay:
 class Plan:
     profile: RouteProfile
     settings: PlanSettings
-    target_kind: str  # which of time / pace / gap was set (time when the default was taken)
+    target_kind: str  # which of time / pace / gap / tap was set (time when the default was taken)
     # per point
     factor: np.ndarray  # grade factor with technical sections: the model every GAP figure is measured in
-    alloc_factor: np.ndarray  # ``factor`` with the up/down bias: what time is allocated by
+    alloc_factor: np.ndarray  # ``factor`` with the up/down bias (holding pace, technical sections only)
     elapsed_s: np.ndarray
     pace_s_per_m: np.ndarray
     gap_pace_s_per_m: np.ndarray
@@ -316,8 +324,11 @@ class Plan:
     avg_pace_s_per_m: float
     avg_speed_m_per_s: float
     avg_gap_s_per_m: float
-    initial_gap_s_per_m: float  # the fatigue trend at the start and finish: the trend covers flat_m in time_s
+    initial_gap_s_per_m: float  # the GAP fatigue trend at the start and finish: the trend covers flat_m in time_s
     final_gap_s_per_m: float
+    held_m: float  # the distance the held pace covers in time_s: flat_m holding GAP; see plan()
+    initial_held_s_per_m: float  # the held pace's fatigue trend at the start and finish (the GAP's, holding GAP)
+    final_held_s_per_m: float
     fatigue_per_h: float  # effective, after converting split_pct
     default_time_s: (
         float  # the recording's elapsed time, else twice world-record pace over the flat-equivalent distance
@@ -424,6 +435,17 @@ def effective_fatigue(fatigue_per_h, split_pct, total_time_s):
     if R > 0 and T_hours > 0:
         return R ** (1.0 / T_hours) - 1.0
     return 0.0
+
+
+def _trend(total_s, fatigue, length_m):
+    """(initial, final) s/m of a pace that grows by the fatigue rate and covers length_m in total_s."""
+    T_hours = total_s / 3600.0
+    k_eff = np.log1p(fatigue)
+    if abs(k_eff) < 1e-12 or T_hours <= 0:
+        initial = total_s / length_m
+    else:
+        initial = 3600.0 * (1.0 - np.exp(-k_eff * T_hours)) / (k_eff * length_m)
+    return float(initial), float(initial * (1.0 + fatigue) ** T_hours)
 
 
 def world_record_pace_min_per_mi(distance_mi):
@@ -602,6 +624,11 @@ def _interval(values, level):
 def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap=None, road=None):
     """Even-effort pacing plan for ``track`` (a gpx.Track) under ``curve`` (a curves.GradeCurve).
 
+    The target sets the total time and ``settings.hold`` how it is shared out: each stretch's time in proportion
+    to its biased grade factor ("gap"), to its length ("pace"), or to its biased grade factor with trail's
+    multiplied by u / w(u) ("tap"), where u is the TAP speed of the plan (the target's, or solved from the total)
+    and w(u) = tap.trail_speed(u). Technical sections apply under any hold, the bias not under "pace".
+
     With curve draws, every draw goes through the same allocation and the plan carries intervals:
     with a time or pace target all draws finish together, so bands pinch at start and finish and the average
     GAP the total requires gets the interval; with a GAP target each draw's total is gap * its own
@@ -618,8 +645,8 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
 
     Each draw allocates time by its own biased factor and measures its GAP figures by its own unbiased one.
 
-    ``tap`` (a Tap) adds the average TAP and allows a TAP target, whose draws pair the curve's with the Tap's by
-    index (a curve without draws gives its best estimate in each)."""
+    ``tap`` (a Tap) adds the average TAP and allows a TAP target and holding TAP; with either, the draws pair the
+    curve's with the Tap's by index (a curve without draws gives its best estimate in each)."""
     s = settings
     s.validate()
     pair = isinstance(curve, tuple)
@@ -689,41 +716,59 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     kind, value = s.target if s.target is not None else ("time", default_time_s)
     if kind == "tap" and tap is None:
         raise ValueError("an Average TAP target needs the trail offset of a fit with road and trail grade curves")
+    if s.hold == "tap" and tap is None:
+        raise ValueError("an even TAP needs the trail offset of a fit with road and trail grade curves")
     trail = tap.trail_mask(profile) if tap is not None else np.zeros(len(dist) - 1, bool)
+    uses_tap = kind == "tap" or s.hold == "tap"  # then each draw takes the Tap's draw of its index, if it has draws
+    # Holding pace, time goes by distance with technical sections; the grade factor and the bias do not enter.
+    tech_pt, tech_seg = factors(np.ones_like(raw), 0.0) if s.hold == "pace" else (None, None)
 
-    def tap_scale(j=None):
-        """Per segment, under a TAP target: trail's time per flat-equivalent metre relative to road's."""
-        if kind != "tap":
-            return 1.0
-        u = 1.0 / value
+    def tap_scale(u, j=None):
+        """Per segment, at TAP speed u: trail's time per flat-equivalent metre relative to road's."""
         w = tap.trail_speed(u, j)
         if w <= 0 and trail.any():
             raise ValueError("This Average TAP is too slow to match on trail: there the trail offset alone is more "
                              "heart rate than flat road at this pace.")  # fmt: skip
         return np.where(trail, u / w if w > 0 else 1.0, 1.0)
 
-    def total_time(flat):
-        return value if kind == "time" else value * D if kind == "pace" else value * flat
-
-    def allocate(seg, flat):
-        T = total_time(flat)
+    def allocate(seg, seg_alloc, j=None):
+        """One draw's plan from its unbiased and allocation segment factors: (total time, fatigue, elapsed s, TAP
+        speed or None). The target sets the total, the hold how it is shared out."""
+        jt = j if uses_tap and tap.n_draws else None
+        u = m = None
+        if kind == "tap":
+            u = 1.0 / value
+            m = tap_scale(u, jt)
+            T = value * _segment_effort(seg * m, dist)  # the time of an even TAP at u
+        else:
+            T = value if kind == "time" else value * D if kind == "pace" else value * _segment_effort(seg, dist)
+            if s.hold == "tap":
+                trail_flat = float(np.sum((seg * np.diff(dist))[trail]))
+                u = _solve_tap(tap, _segment_effort(seg, dist) - trail_flat, trail_flat, T, jt)
+        if s.hold == "tap":
+            weights = seg_alloc * (tap_scale(u, jt) if m is None else m)
+        else:
+            weights = tech_seg if s.hold == "pace" else seg_alloc
         fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
-        return T, fatigue, _elapsed_minutes(seg, dist, T / 60.0, fatigue) * 60.0
+        return T, fatigue, _elapsed_minutes(weights, dist, T / 60.0, fatigue) * 60.0, u
 
-    m = tap_scale()
-    T, fatigue, elapsed = allocate(alloc_seg * m, _segment_effort(seg_factor * m, dist))
+    T, fatigue, elapsed, u_plan = allocate(seg_factor, alloc_seg)
+    if s.hold == "pace":
+        alloc_factor = tech_pt
 
     pace = np.gradient(elapsed, dist)
     vspeed = np.gradient(profile.elevation, elapsed)
 
-    T_hours = T / 3600.0
-    k_eff = np.log1p(fatigue)
     avg_gap = T / flat_m
-    if abs(k_eff) < 1e-12 or T_hours <= 0:
-        initial_gap = avg_gap
+    initial_gap, final_gap = _trend(T, fatigue, flat_m)
+    # the distance the held pace covers: flat-equivalent, technical-weighted or TAP-equivalent
+    if s.hold == "gap":
+        held_m = flat_m
+    elif s.hold == "pace":
+        held_m = _segment_effort(tech_seg, dist)
     else:
-        initial_gap = 3600.0 * (1.0 - np.exp(-k_eff * T_hours)) / (k_eff * flat_m)
-    final_gap = initial_gap * (1.0 + fatigue) ** T_hours
+        held_m = _segment_effort(seg_factor * tap_scale(u_plan), dist)
+    initial_held, final_held = _trend(T, fatigue, held_m)
 
     edges = np.array([0.0] + _unit_marks(profile, s.split_unit))
     steps = Steps(
@@ -791,8 +836,11 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         avg_pace_s_per_m=T / D,
         avg_speed_m_per_s=D / T,
         avg_gap_s_per_m=avg_gap,
-        initial_gap_s_per_m=float(initial_gap),
-        final_gap_s_per_m=float(final_gap),
+        initial_gap_s_per_m=initial_gap,
+        final_gap_s_per_m=final_gap,
+        held_m=held_m,
+        initial_held_s_per_m=initial_held,
+        final_held_s_per_m=final_held,
         fatigue_per_h=fatigue,
         default_time_s=default_time_s,
         outside_support=outside,
@@ -807,7 +855,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     if tap is not None:
         ds = np.diff(dist)
         trail_flat = float(np.sum((seg_factor * ds)[trail]))
-        u = 1.0 / value if kind == "tap" else _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
+        u = u_plan if u_plan is not None else _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
         result.avg_tap_s_per_m, result.tap_delta = 1.0 / u, tap.delta(u)
         result.trail_m = float(ds[trail].sum())
         w = tap.trail_speed(u)
@@ -817,7 +865,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         if tap.n_draws:
             deltas = [tap.delta(u, j) for j in range(tap.n_draws)]
             result.tap_delta_ci = tuple(float(x) for x in _interval(deltas, s.level))
-        if kind == "tap" and tap.n_draws:  # the Tap's draws join the curve's
+        if uses_tap and tap.n_draws:  # the Tap's draws join the curve's
             n = tap.n_draws if draws is None else min(len(draws), tap.n_draws)
             draws = np.broadcast_to(raw, (n, len(raw))) if draws is None else draws[:n]
 
@@ -826,8 +874,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         for j, raw_k in enumerate(draws):
             (_, seg), (_, seg_alloc) = model_and_alloc(raw_k)
             flat = _segment_effort(seg, dist)
-            m = tap_scale(j if kind == "tap" and tap.n_draws else None)
-            T_k, _, el = allocate(seg_alloc * m, _segment_effort(seg * m, dist))
+            T_k, _, el, _ = allocate(seg, seg_alloc, j)
             c, du = _mark_times(dist, el, ends)
             totals.append(T_k)
             flats.append(flat)

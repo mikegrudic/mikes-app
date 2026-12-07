@@ -68,7 +68,7 @@ def curve(tilt=0.0, k=0):
 def test_all_trail_tap_plan_is_the_gap_plan_at_tap_minus_delta():
     track, c = rolling_route(), curve()
     tap = Tap(offset=6.0, k=12.0, slow=12.0, p_d=2.5, surface="trail")
-    p = plan(track, c, PlanSettings(target=("tap", 1 / U), fatigue_per_h=0.03, bias=0.01), tap=tap)
+    p = plan(track, c, PlanSettings(target=("tap", 1 / U), hold="tap", fatigue_per_h=0.03, bias=0.01), tap=tap)
     g = plan(track, c, PlanSettings(target=("gap", 1 / (U - 0.25)), fatigue_per_h=0.03, bias=0.01))
     assert p.time_s == pytest.approx(g.time_s, rel=1e-12)
     assert np.allclose(p.elapsed_s, g.elapsed_s, rtol=1e-12)
@@ -90,7 +90,7 @@ def test_mixed_route_slows_only_the_trail():
     track, searched = mixed()
     road_c, trail_c = curve(), curve(-0.005)
     tap = Tap(offset=6.0, k=12.0, slow=12.0, p_d=2.5, surface="segments")
-    p = plan(track, (road_c, trail_c), PlanSettings(target=("tap", 1 / U)), searched=searched, tap=tap)
+    p = plan(track, (road_c, trail_c), PlanSettings(target=("tap", 1 / U), hold="tap"), searched=searched, tap=tap)
     g = plan(track, (road_c, trail_c), PlanSettings(target=("gap", 1 / U)), searched=searched)
     road = p.profile.road
     ds = np.diff(p.profile.distance)
