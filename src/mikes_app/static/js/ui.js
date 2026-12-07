@@ -448,6 +448,43 @@ export function dialog({ title, body, buttons = [{ label: 'OK', value: true, def
   return { win, body: content, close, result };
 }
 
+// A button that acts only once held down (mouse, touch, or Space / Enter) for `ms`, a bar along its bottom filling
+// meanwhile; letting go sooner does nothing. For actions that cannot be undone.
+export function holdButton(label, onDone, { ms = 2000 } = {}) {
+  const b = h('button', { type: 'button', class: 'hold-button', title: `Hold for ${ms / 1000} s` }, label);
+  let t0 = null, frame = null;
+  const stop = () => {
+    t0 = null;
+    cancelAnimationFrame(frame);
+    b.style.setProperty('--p', 0);
+  };
+  const tick = (now) => {
+    if (t0 === null) return;
+    const p = Math.min(1, (now - t0) / ms);
+    b.style.setProperty('--p', p);
+    if (p < 1) frame = requestAnimationFrame(tick);
+    else {
+      stop();
+      onDone();
+    }
+  };
+  const start = () => {
+    if (t0 !== null || b.disabled) return;
+    t0 = performance.now();
+    frame = requestAnimationFrame(tick);
+  };
+  b.addEventListener('pointerdown', (ev) => { if (ev.button === 0) start(); });
+  for (const e of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(e, stop);
+  b.addEventListener('keydown', (ev) => {
+    if (ev.key !== ' ' && ev.key !== 'Enter') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (!ev.repeat) start();
+  });
+  b.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') stop(); });
+  return b;
+}
+
 export function messageBox(text, { title, icon = 'info', buttons } = {}) {
   return dialog({
     title,

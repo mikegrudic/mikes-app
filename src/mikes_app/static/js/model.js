@@ -1257,6 +1257,7 @@ export async function mount(el, ctx) {
   ctx.bus.on('layout', () => renderView());
   ctx.bus.on('curves-changed', () => views.current() === 'curve' && renderView());
   ctx.bus.on('settings-changed', () => refreshFits());
+  ctx.bus.on('fits-changed', () => refreshFits()); // e.g. Profile > Delete all fits
   ctx.bus.on('places-changed', async () => {
     perfFor = null;
     await refreshActivities();

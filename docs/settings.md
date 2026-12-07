@@ -29,6 +29,10 @@ The **Profile** menu lists the profiles, with a tick by the open one; choosing a
 **New…** makes a profile with a name you give. Each profile keeps its own activities, fits, routes, grade
 adjustments, workouts, settings and Garmin key, in its own folder (see [Data and privacy](data-and-privacy.md)).
 
+**Delete all fits…** deletes every fit of the open profile, runs and rides, once you hold its button down for two
+seconds; letting go sooner does nothing. Published grade adjustments are kept. Plans and searches tied to a fit
+go back to the current one, and there is none until the next fit.
+
 ## Interface preferences
 
 The window, or the browser, remembers the interface between runs: the open tab, the map's view, basemap and

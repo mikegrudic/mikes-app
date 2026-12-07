@@ -1,7 +1,7 @@
 // Application shell: profile choice, menu bar, top-level tabs, status bar with the running job.
 
 import { api } from './api.js';
-import { h, clear, load, save, tabs, menuBar, messageBox, promptBox, dialog } from './ui.js';
+import { h, clear, load, save, tabs, menuBar, messageBox, promptBox, dialog, holdButton } from './ui.js';
 import * as routes from './routes.js';
 import * as model from './model.js';
 import * as predict from './predict.js';
@@ -150,6 +150,8 @@ async function main() {
         { separator: true },
         { label: 'Settings…', onClick: () => settingsDialog(ctx, profile.name) },
         { label: 'New…', disabled: !meta.local_mode, onClick: () => newProfile() },
+        { separator: true },
+        { label: 'Delete all fits…', onClick: () => deleteAllFits(ctx, profile.name) },
       ],
     },
     {
@@ -184,6 +186,36 @@ async function newProfile() {
   if (!name) return;
   const p = await api.post('/profiles', { name });
   switchProfile(p.id);
+}
+
+// Every fit of the profile, after the button is held down: one press cannot do it by accident.
+async function deleteAllFits(ctx, profileName) {
+  const fits = (await ctx.api.get(ctx.p('/fits'))).fits;
+  if (!fits.length) return messageBox(`${profileName} has no fits.`, { title: 'Delete all fits' });
+  const by = {};
+  for (const f of fits) by[f.sport] = (by[f.sport] || 0) + 1;
+  const kinds = Object.entries(by).map(([s, n]) => `${n} ${s}`).join(', ');
+  const err = h('div', { class: 'error-text' });
+  const d = dialog({
+    title: 'Delete all fits',
+    body: h('div', {},
+      h('p', {}, `Delete all ${fits.length} fits of ${profileName} (${kinds}): their parameters, checks, draws and `
+        + 'baselines. Published grade adjustments are kept. Plans and searches tied to a fit go back to the current one, '
+        + 'and there will be none until the next fit. This cannot be undone.'),
+      h('div', { class: 'button-row' }, holdButton('Hold to delete all fits', async () => {
+        try {
+          const r = await ctx.api.del(ctx.p('/fits'));
+          d.close(true);
+          ctx.bus.emit('fits-changed');
+          ctx.status(`Deleted ${r.deleted} fits.`);
+        } catch (e) {
+          err.textContent = e.message;
+        }
+      })),
+      err),
+    buttons: [{ label: 'Cancel', value: false, default: true }],
+    width: 400,
+  });
 }
 
 // The profile's settings, each with the server's one-line explanation: a number of metres, or a choice.

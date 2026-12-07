@@ -104,6 +104,10 @@ a.button:active { box-shadow: var(--sunken); }
 .field-row-stacked + .field-row-stacked, .field-row-stacked + .error-text { margin-top: 10px; }
 input.wide, .field-row-stacked input[type=text] { width: 100%; }
 .error-text { color: #800000; min-height: 13px; white-space: pre-wrap; }
+/* ui.holdButton: a maroon bar along the bottom fills while it is held */
+.hold-button { background-image: linear-gradient(90deg, #800000 calc(var(--p, 0) * 100%), transparent 0);
+  background-size: calc(100% - 8px) 4px; background-position: 4px calc(100% - 4px); background-repeat: no-repeat;
+  padding-bottom: 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .muted { color: var(--shadow); }
 /* Help > About */
 .about-updates { margin-top: 8px; }

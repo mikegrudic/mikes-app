@@ -148,6 +148,15 @@ def delete_fit(root: Path, pid: str, fid: str) -> None:
         write_json(fits_dir(root, pid) / "current.json", {k: v for k, v in cur.items() if v != fid})
 
 
+def delete_all_fits(root: Path, pid: str) -> int:
+    """Delete every stored fit of the profile, leaving none current; the number deleted. Published grade
+    adjustments are copies and stay."""
+    ids = [m["id"] for m in list_fits(root, pid)]
+    for fid in ids:
+        delete_fit(root, pid, fid)
+    return len(ids)
+
+
 def _read_current(root, pid):
     try:
         return read_json(fits_dir(root, pid) / "current.json")

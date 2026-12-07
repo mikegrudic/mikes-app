@@ -267,6 +267,12 @@ def rename_fit(pid: str, fid: str, body: dict, request: Request):
     return fit_row(m, _current(root, pid), get_settings(root, pid))
 
 
+@router.delete("/api/p/{pid}/fits")
+def delete_all_fits(pid: str, request: Request):
+    """Every fit of the profile (Profile > Delete all fits…). {"deleted": n}."""
+    return {"deleted": F.delete_all_fits(_root(request), pid)}
+
+
 @router.delete("/api/p/{pid}/fits/{fid}")
 def delete_fit(pid: str, fid: str, request: Request):
     F.delete_fit(_root(request), pid, fid)

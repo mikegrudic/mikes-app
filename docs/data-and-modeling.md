@@ -239,4 +239,4 @@ heart-rate strip, see [Model](pacing-plan.md#model); in a search: its grade curv
 
 **Set as current**, **Rename…** (an empty name gives back the automatic one) and **Delete** act on the selected
 fit. A fit made with another grade window or speed source than the profile's settings says so in the list (see
-[Settings](settings.md)).
+[Settings](settings.md)). **Profile > Delete all fits…** deletes them all (see [Profiles](settings.md#profiles)).
