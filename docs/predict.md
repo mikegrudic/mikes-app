@@ -40,18 +40,30 @@ time, distance and number of steps. Tab indents.
 since a bare m:ss is a duration only at the start of a step. `5km` is a distance and `5k` an effort, so
 `5km @ 5k` is 5 km at 5k pace. Saving rewrites a step in a standard form: `1:30 @ 5k` is saved as `90s 5k`.
 
-**Records.** As you type, each run step with a pace target is checked against two records. A pace target is a
-pace, a percentage, or an effort other than rest; a ramp is checked at its average speed. The check is at the
-step's GAP: its pace, adjusted on a treadmill grade by the grade factor of the fit chosen under **Prediction**.
+**Records.** As you type, a run workout is checked against two records, second by second as Predict forecasts it.
+The check is at GAP: the pace, adjusted on a treadmill grade by the grade factor of the fit chosen under
+**Prediction**. It looks at windows of every length: those of [Best efforts](fit-results.md#best-efforts), each
+step's own, and the whole workout. For each length it takes the fastest window anywhere in the workout, across steps,
+recoveries and warm-up included. So two 1:00 intervals with 0:30 easy between them can beat your best 2:30 even
+when neither beats your best 1:00. A window runs over steps with a pace target: a pace, a percentage or a named
+effort, with `rest` as standing still. A step without a target has no known pace, so no window crosses it.
 
-A step faster than your best GAP for its duration is flagged with that best and the day it was set. The best is
-read from the all-time monotone curve of that fit's [Best efforts](fit-results.md#best-efforts). A step longer than
-any effort on record says so. A step faster than the men's world record for the distance it covers is flagged too.
-That record is a rough curve through the 5 km to 100 mile records, slower than the real ones under about a mile.
+A window faster than your best GAP for its length is flagged with that best and the day it was set. The best is read
+from the all-time monotone curve of that fit's Best efforts. When the workout is longer than any effort on record, one
+note says so; longer windows are then checked against world records only. A window faster than the men's world
+record for the distance it covers is flagged too. That record is a rough curve through the 5 km to 100 mile records,
+slower than the real ones under about a mile, so short fast windows can be flagged against it.
 
-A flagged step's line is marked **\*** in olive, with the reasons in its tooltip and under the editor, and its rows
-in the result's table are olive. Without a run fit or any efforts, only world records are checked, with Strava's
-grade adjustment on a treadmill grade. The first check under a new fit reads every run, as Best efforts does.
+Neighbouring lengths flagged for the same record, whose fastest windows overlap, make one warning. It is given at the
+length that beats the record by the most pace: the window's length, start and end, the lines it covers, its GAP, and
+the record with its pace and date, or its time. Windows of that length just as fast, such as each repetition of a
+fast step, belong to the warning too. Times and paces are compared to the second, as they are shown.
+
+Each line a warning's windows cover is marked **\*** in olive, with the warnings in its tooltip, and the warnings are
+listed under the editor. The pace preview hatches the windows in olive, and so do the result's charts; the cursor's
+tooltip names the record there. The steps the windows touch are olive in the result's table. Without a run fit or any
+efforts, only world records are checked, with Strava's grade adjustment on a treadmill grade. The first check under a
+new fit reads every run, as Best efforts does.
 
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
