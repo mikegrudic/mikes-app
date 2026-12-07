@@ -140,7 +140,7 @@ class SearchOptions(BaseModel):
     )
     fit: str | None = Field(None, title="Model", description="The run fit for the model's curves and TAP")
     gain_target: float | None = Field(
-        None, gt=0, title="Climb target", description="Least grade-adjusted distance climbing at least this"
+        None, gt=0, title="Climb target", description="Least flat-equivalent distance climbing at least this"
     )
     topology: Literal[tuple(TOPOLOGIES)] | None = Field(
         None, title="Shape", description="Empty: lollipop (any with a climb target or sicko)"
@@ -172,16 +172,18 @@ class SearchOptions(BaseModel):
     minimize: bool = Field(
         False,
         title="Minimize",
-        description="Find the flattest route, at least 98% of the distance (grade-adjusted at a GAP pace)",
+        description="Find the flattest route, at least 98 % of the distance (flat-equivalent at a GAP pace)",
     )
     min_loop: float | None = Field(None, ge=0, title="Min loop", description="Shortest loop")
     min_loop_frac: float | None = Field(
         None, ge=0, le=0.99, title="Min loop fraction", description="Shortest loop as a share of the route"
     )
-    max_sac: int | None = Field(None, ge=1, le=6, title="Max SAC grade", description="Skip trails harder than T1-T6")
+    max_sac: int | None = Field(
+        None, ge=1, le=6, title="Max SAC grade", description="Skip trails harder than this (1–6 for T1–T6)"
+    )
     marked_only: bool = Field(False, title="Marked only", description="Skip herd paths and unmarked ways")
     primary_roads: bool = Field(
-        False, title="Primary roads", description="Allow running along primary roads, not just across them"
+        False, title="Primary roads", description="Allow running along primary roads, not only across them"
     )
     both_sides: bool = Field(
         False, title="Both sides", description="Streets may be run twice, once on each side, never turning back"
@@ -190,12 +192,16 @@ class SearchOptions(BaseModel):
         "", title="Both sides: streets", description="Only these streets or route numbers, comma-separated"
     )
     repeat_min: float | None = Field(None, gt=0, title="Repeat min", description="Repeat: the shortest stretch to lap")
-    turn_penalty: float | None = Field(None, ge=0, title="Turn penalty", description="Climb a turnaround must be worth")
+    turn_penalty: float | None = Field(
+        None, ge=0, title="Turn penalty", description="The turnaround cost: the climb a turnaround must be worth"
+    )
     dem: Literal["auto", "3dep", "terrarium"] = Field(
         "auto", title="Elevation", description="auto: USGS 3DEP in the US, AWS terrain tiles elsewhere"
     )
     smooth: float | None = Field(None, ge=0, le=5000, title="Smoothing (m)", description="Elevation smoothing length")
-    seg_max: float | None = Field(None, gt=0, title="Turnaround spacing", description="Where routes may turn back")
+    seg_max: float | None = Field(
+        None, gt=0, title="Turnaround spacing", description="Distance between points where a route may turn back"
+    )
     time_limit_s: float | None = Field(None, gt=0, title="Time limit (s)", description="Seconds to search")
     workers: int | None = Field(None, ge=1, le=64, title="Solver threads", description="Threads for the solver")
     road_curve: str | None = Field(None, title="Road grade adjustment", description="Grade adjustment for roads")
@@ -203,7 +209,7 @@ class SearchOptions(BaseModel):
     sicko: bool = Field(
         False,
         title="Sicko",
-        description="Every bump counts: any shape, free turnarounds every 50 m, unsmoothed elevation",
+        description="Any shape, free turnarounds every 50 m, unsmoothed elevation",
     )
 
     @field_validator("start", "end", mode="before")
@@ -246,7 +252,7 @@ class SearchOptions(BaseModel):
         if (self.distance is not None) + (self.time is not None) + (self.gain_target is not None) != 1:
             raise ValueError("give one budget: a distance, a time with a pace or a GAP pace, or a climb target")
         if self.time is not None and sum(x is not None for x in (self.pace, self.gap, self.tap)) != 1:
-            raise ValueError("with a time, give either a pace or a GAP pace, or a TAP")
+            raise ValueError("with a time, give one of a pace, a GAP pace or a TAP")
         if self.time is None and (self.pace is not None or self.gap is not None):
             raise ValueError("a pace or a GAP pace goes with a time budget")
         if self.time is None and self.tap is not None:

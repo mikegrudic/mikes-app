@@ -96,7 +96,7 @@ class Live:
         write_json(self.ctx.job_dir / name, out)
         self.edges = edges
         self.ctx.emit({"type": "network", "n": self.k, "file": name, "n_edges": len(edges)})
-        self.ctx.emit({"type": "progress", "message": f"searching {len(edges):,} trail and road sections"})
+        self.ctx.emit({"type": "progress", "message": f"searching {len(edges):,} stretches of trail and road"})
 
     def __call__(self, edges, m, gain_m, bound_m, elapsed_s, start=None, final=False, status=None, score_m=None):
         with self.lock:
@@ -195,7 +195,7 @@ def info_rows(r, bound_m, units: str, settings: list, kwargs: dict, elapsed_s: f
     if tap:
         add("Time at TAP", fmt.duration(r.flat_mi() * kwargs["gap"] * 60, seconds=False))
     elif kwargs.get("gap"):
-        add("Grade-adjusted time", fmt.duration(r.flat_mi() * kwargs["gap"] * 60, seconds=False))
+        add("Time at GAP", fmt.duration(r.flat_mi() * kwargs["gap"] * 60, seconds=False))
     elif kwargs.get("pace"):
         add("Time at pace", fmt.duration(r.distance_mi * kwargs["pace"] * 60, seconds=False))
     add("Search", f"{'stopped early' if stopped else 'finished'} after {fmt.duration(elapsed_s)}")

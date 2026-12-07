@@ -9,9 +9,9 @@ import * as finder from './finder.js';
 const GROUP = 'route'; // cursor-sync group for the profile and any strips under it
 // Where a route's OpenStreetMap labels put it: a thin band under its elevation profile.
 const SURFACE_COLOURS = { road: VGA.gray, trail: VGA.green, dirt: '#996633' };
-const SURFACE_TIP = 'By OpenStreetMap, shown as a band along the bottom of the elevation profile: gray road, green trail, '
-  + 'brown dirt (counted as trail). A thin band where the map shows no way or has no data yet, in the colour the plan '
-  + 'counts it as: a short gap between two stretches of one surface as that surface, else as most of the route.';
+const SURFACE_TIP = 'By OpenStreetMap, shown as a band along the bottom of the elevation profile: grey road, green trail, '
+  + 'brown dirt (counted as trail). The band is thinner where the map shows no way or has no data yet, in the colour the '
+  + 'plan counts it as: a short gap between two stretches of one surface as that surface, any other as most of the route.';
 const ribbonOf = (surface) => (surface || []).map(([a, b, k, assumed]) => [a, b, SURFACE_COLOURS[k], assumed]);
 const surfaceKey = () => h('span', { class: 'm-keys route-surfkey', title: SURFACE_TIP, hidden: true },
   [...Object.entries(SURFACE_COLOURS).map(([k, c]) => h('span', { class: 'm-key' }, h('i', { class: 'm-swatch ribbon', style: `--c: ${c}` }), k)),

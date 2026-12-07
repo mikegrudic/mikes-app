@@ -165,7 +165,7 @@ def test_several_and_none(client, nominatim):
         (URLError("nodename nor servname provided"), "could not reach OpenStreetMap Nominatim"),
         (TimeoutError("timed out"), "could not reach OpenStreetMap Nominatim"),
         (HTTPError(geo.NOMINATIM, 429, "Too Many Requests", {}, None), "limiting requests"),
-        (HTTPError(geo.NOMINATIM, 503, "Unavailable", {}, None), "answered 503"),
+        (HTTPError(geo.NOMINATIM, 503, "Unavailable", {}, None), "answered HTTP 503"),
         (ValueError("Expecting value"), "could not read"),
     ],
 )

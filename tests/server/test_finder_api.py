@@ -107,8 +107,8 @@ def test_schema_lists_every_option_once_with_units(client):
         ({"start": [[95, 0]], "distance": 5}, "Start: 95, 0 isn't a latitude, longitude"),
         ({"start": [START]}, "Give one budget: a distance, a time with a pace or a GAP pace, or a climb target"),
         ({"start": [START], "distance": 5, "gain_target": 900}, "Give one budget"),
-        ({"start": [START], "time": "5:00"}, "With a time, give either a pace or a GAP pace"),
-        ({"start": [START], "time": "5:00", "pace": "9:00", "gap": "9:00"}, "With a time, give either a pace"),
+        ({"start": [START], "time": "5:00"}, "With a time, give one of a pace, a GAP pace or a TAP"),
+        ({"start": [START], "time": "5:00", "pace": "9:00", "gap": "9:00"}, "With a time, give one of a pace"),
         ({"start": [START], "distance": 5, "pace": "9:00"}, "A pace or a GAP pace goes with a time budget"),
         ({"start": [START], "time": "5:7x", "pace": "9:00"}, "Time: '5:7x' isn't a time (H:MM)"),
         ({"start": [START], "time": "30", "pace": "9:00"}, "Time: 30 hours? Give the time as H:MM"),
@@ -272,7 +272,10 @@ def test_network_file_is_served(client):
 
 def test_time_at_tap_needs_a_model_and_a_time(client):
     for body, message in (
-        ({"start": [START], "time": "5:00", "tap": "12:00", "gap": "12:00"}, "With a time, give either a pace or"),
+        (
+            {"start": [START], "time": "5:00", "tap": "12:00", "gap": "12:00"},
+            "With a time, give one of a pace, a GAP pace or",
+        ),
         ({"start": [START], "distance": 5, "tap": "12:00"}, "A TAP goes with a time budget"),
         ({"start": [START], "time": "5:00", "tap": "12:7x"}, "TAP: '12:7x' isn't a pace (M:SS)"),
     ):

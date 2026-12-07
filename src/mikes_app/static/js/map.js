@@ -162,7 +162,7 @@ export class RouteMap {
       btn('−', 'Zoom out', () => this.map.zoomOut({ duration: 0 })),
       btn('Fit', 'Zoom to the route', () => this.fit()),
       btn('Go to…', 'Go to coordinates or a place', () => this.goTo()),
-      btn('My location', 'Show where this device is', () => this.locate().catch((e) => messageBox(e.message, { title: 'Location', icon: 'warning' }))),
+      btn('My location', 'Show where this device is', () => this.locate().catch((e) => messageBox(e.message, { title: 'My location', icon: 'warning' }))),
       this.hint,
     );
   }

@@ -352,7 +352,7 @@ def test_time_and_gap_search_plans_at_that_gap_with_its_curves(root, rough_find)
     assert p.n_draws == 50  # the trail curve's draws; minetti has none
     # the Info row the search reports is the plan's time
     info = {x["label"]: x["value"] for x in route_store.get_route(root, "me", rid)["metadata"]["info"]}
-    assert info["Grade-adjusted time"] == route_search.fmt.duration(p.time_s, seconds=False)
+    assert info["Time at GAP"] == route_search.fmt.duration(p.time_s, seconds=False)
 
     # reversed, it agrees with flat_mi(reverse=True)
     c2 = type(c)(root, "me", rid, s.model_copy(update={"reverse": True}))

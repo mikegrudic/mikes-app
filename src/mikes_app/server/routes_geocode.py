@@ -94,9 +94,9 @@ def parse_coordinates(text: str) -> tuple[float, float] | None:
     if axis_a == "lon" or axis_b == "lat":
         a, b = b, a
     if not -90 <= a <= 90:
-        raise ValueError(f"Latitude {a:g} is out of range: it must be between -90 and 90.")
+        raise ValueError(f"Latitude {a:g} is out of range (-90 to 90).")
     if not -180 <= b <= 180:
-        raise ValueError(f"Longitude {b:g} is out of range: it must be between -180 and 180.")
+        raise ValueError(f"Longitude {b:g} is out of range (-180 to 180).")
     return a, b
 
 
@@ -199,8 +199,8 @@ def search_places(query: str) -> list[dict]:
                 raw = _fetch(query)
             places = [_place(r) for r in raw]
         except HTTPError as e:
-            why = "it is limiting requests; try again in a minute" if e.code == 429 else f"it answered {e.code}"
-            raise HTTPException(502, f"Place search failed: {why}.") from None
+            why = "is limiting requests; try again in a minute" if e.code == 429 else f"answered HTTP {e.code}"
+            raise HTTPException(502, f"Place search failed: Nominatim {why}.") from None
         except (URLError, TimeoutError, OSError) as e:
             reason = getattr(e, "reason", e)
             raise HTTPException(
