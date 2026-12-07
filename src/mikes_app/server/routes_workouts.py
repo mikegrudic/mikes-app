@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Request, UploadFile
 from pydantic import BaseModel
 
 from mikes_app.core import curves
+from mikes_app.core import efforts as E
 from mikes_app.core import records as R
 from mikes_app.core import workouts as wk
 from mikes_app.server import fmt
@@ -35,7 +36,7 @@ class WorkoutIn(BaseModel):
 class ParseIn(BaseModel):
     sport: Literal["run", "ride"]
     text: str
-    fit: str | None = None  # the run fit whose Best efforts the workout is checked against; None: the current one
+    fit: str | None = None  # the fit whose Best efforts the workout is checked against; None: the sport's current one
     records_in: Literal["gap", "tap"] = "gap"  # the Best efforts curve it is checked against
 
 
@@ -170,29 +171,23 @@ def _warning(f: R.Flag, of: list[int], lines: list[int], units: str, curve: str 
 
 
 def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = None,
-            mode: str = "gap") -> tuple[list[dict], str | None, str | None, str | None]:  # fmt: skip
+            mode: str = "gap") -> tuple[list[dict], str | None, str | None, str | None, dict | None]:  # fmt: skip
     """(the records workout ``w``, typed as ``text`` and laid out as ``flat``, would break, as ``_warning``s and, when
     a window is longer than every effort on record, a note of kind "longer"; what they were checked against; the
-    curve used, "gap" or "tap"; why TAP is not available, or None. The last three are None for a ride.) The personal
-    check is against the all-time Best efforts of run fit ``fid`` (default the current one), in ``mode`` (GAP
-    without the fit's Tap), the workout's windows at GAP under its grade factor; without a fit or an effort it is
-    left out, and grades are adjusted by Strava's GAP."""
+    curve used, "gap" or "tap"; why TAP is not available, or None; the workout's mean-maximal curve beside the
+    all-time best, as ``compared`` gives it.) The personal check is against the all-time Best efforts of run fit
+    ``fid`` (default the current one), in ``mode`` (GAP without the fit's Tap), the workout's windows at GAP under
+    its grade factor; without a fit or an effort it is left out, and grades are adjusted by Strava's GAP. A ride is
+    not checked; its power curve is compared with the Best efforts of ride fit ``fid``."""
     if w.sport != "run":
-        return [], None, None, None
-    best = src = None
-    why = "there is no run fit"
+        fid = fid or F.get_current(root, pid, "ride")
+        best, name = _best(root, pid, fid, "ride", None)[:2]
+        return [], None, None, None, compared(R.power_curve(flat), best, "ride", units, "power", name)
     fid = fid or F.get_current(root, pid, "run")
     tap, tap_why = tap_or_why(root, pid, fid)
     tap = tap if mode == "tap" else None
     mode = "tap" if tap else "gap"
-    if fid:
-        try:
-            best, src = SE.all_time_best(root, pid, fid, tap)
-            why = None if best else "the fit's runs have no best efforts"
-        except ValueError as e:  # not a run fit, or no grade factor
-            why = str(e)
-        except (LookupError, OSError):
-            why = f"the files of fit {fid} cannot be read"
+    best, name, src, why = _best(root, pid, fid, "run", tap)
     factor = (lambda g: F.grade_factor(src.model, src.fit.theta, g)) if src else curves.builtin("strava")
     chk = R.check(w, flat, factor, best, wk.UNIT_M[pace_unit(units)])
     of, lines = wk.written_index(w), wk.step_lines(text)
@@ -204,10 +199,70 @@ def records(root, pid: str, w, flat, text: str, units: str, fid: str | None = No
                     "spans": []})  # fmt: skip
     note = f"Checked against the men's world records only: {why}."
     if best:
-        name = src.meta.get("name") or fid
         note = (f"Checked against the men's world records and your all-time Best efforts under fit {name!r}, in "
                 f"{mode.upper()}.")  # fmt: skip
-    return out, note, mode, tap_why
+    return out, note, mode, tap_why, compared(chk.curve, best, "run", units, mode, name)
+
+
+def _best(root, pid: str, fid: str | None, sport: str, tap) -> tuple:
+    """(the all-time Best efforts of fit ``fid`` or None, the fit's name, its source or None, why there is no curve
+    or None)."""
+    if not fid:
+        return None, None, None, f"there is no {sport} fit"
+    try:
+        if F.read_meta(root, pid, fid).get("sport") != sport:
+            return None, None, None, f"fit {fid} is not a {sport} fit"
+        best, src = SE.all_time_best(root, pid, fid, tap)
+    except ValueError as e:  # no grade factor
+        return None, None, None, str(e)
+    except (LookupError, OSError):
+        return None, None, None, f"the files of fit {fid} cannot be read"
+    name = src.meta.get("name") or fid
+    return best, name, src, None if best else f"the fit's {sport}s have no best efforts"
+
+
+def compared(curve: R.Curve | None, best: R.Best | None, sport: str, units: str, mode: str,
+             name: str | None) -> dict | None:  # fmt: skip
+    """The chart of the workout's mean-maximal curve (pace for a run, in ``mode``; power for a ride) and the all-time
+    best at the same durations, which stops at the longest effort on record; None without a curve."""
+    if curve is None:
+        return None
+    keep = curve.d >= (E.RUN_MIN_S if sport == "run" else 1)
+    d, y = curve.d[keep], curve.y[keep]
+    if not len(d):
+        return None
+    rec = np.full(len(d), np.nan)
+    if best is not None:
+        for i, t in enumerate(d):
+            at = best.at(t)
+            if at is not None:
+                rec[i] = at[0]
+    lines = [{"label": "This workout", "y": y}]
+    about = ("This workout: its best effort of each length, any window of the workout, so a longer window can beat "
+             "a shorter one.")  # fmt: skip
+    if best is not None:
+        lines.append({"label": "All-time best", "y": rec})
+        about += (f" All-time best: the Best efforts of fit {name!r} over all its sessions, at each length the best "
+                  "held that long or longer.")  # fmt: skip
+    out = {"x": d, "x_range": [float(d[0]), float(d[-1])] if len(d) > 1 else None,
+           "x_ticks": [[k, v] for k, v in E.TICKS.items() if d[0] <= k <= d[-1]], "x_format": fmt.hint("clock"),
+           "lines": lines, "about": about,
+           "note": None if best is not None else "No Best efforts to compare with."}  # fmt: skip
+    if sport == "run":
+        unit = pace_unit(units)
+        for ln in lines:
+            ln["y"] = pace_from_speed(ln["y"], unit, recorded=False)
+        ok = np.concatenate([ln["y"][np.isfinite(ln["y"])] for ln in lines])
+        if not len(ok):  # standing still throughout, with no efforts to compare
+            return None
+        lo, hi = float(ok.min()) * 0.98, float(ok.max()) * 1.02
+        out.update(title=f"Best {mode.upper()} by duration", y_format=fmt.hint("pace", f"/{unit}"), y_invert=True,
+                   y_range=[lo, hi], y_ticks=pace_ticks(lo, hi))  # fmt: skip
+    else:
+        top = max(float(np.nanmax(ln["y"])) for ln in lines if np.isfinite(ln["y"]).any())
+        out.update(title="Best power by duration", y_format=fmt.hint("num", "W", 0), y_invert=False,
+                   y_range=[0.0, 1.05 * top], y_ticks=None)  # fmt: skip
+    return out
 
 
 def with_records(rows: list[dict], warnings: list[dict]) -> None:
@@ -238,13 +293,14 @@ def add_workout(pid: str, body: WorkoutIn, request: Request):
 def parse(pid: str, body: ParseIn, request: Request):
     """Text -> normalized text, errors by line, and a preview of the steps (empty while there are errors); the records
     the workout would break (``warnings``, see ``records``), each step with those whose windows touch it
-    (``records``), ``records_note``, ``records_in`` (the curve used) and ``records_tap_why``."""
+    (``records``), ``records_note``, ``records_in`` (the curve used), ``records_tap_why``, and ``compared``: the
+    workout's best effort by duration beside the all-time Best efforts."""
     root = request.app.state.root
     units = units_of(request, pid)
     w, errors = wk.parse_workout(body.text, body.sport)
     out = {"ok": not errors, "text": None, "errors": [{"line": n, "message": m} for n, m in errors], "steps": [],
            "totals": None, "intensity": None, "warnings": [], "records_note": None, "records_in": None,
-           "records_tap_why": None}  # fmt: skip
+           "records_tap_why": None, "compared": None}  # fmt: skip
     if w is None:
         return NumpyJSONResponse(out)
     settings = store.resolved_settings(root, pid)
@@ -254,8 +310,9 @@ def parse(pid: str, body: ParseIn, request: Request):
     except ValueError as e:  # a workout that reads but cannot be laid out, e.g. far too long
         out.update(ok=False, errors=[{"line": 0, "message": str(e)}])
         return NumpyJSONResponse(out)
-    out["warnings"], out["records_note"], out["records_in"], out["records_tap_why"] = records(
-        root, pid, w, flat, body.text, units, body.fit, body.records_in)
+    out["warnings"], out["records_note"], out["records_in"], out["records_tap_why"], out["compared"] = records(
+        root, pid, w, flat, body.text, units, body.fit, body.records_in
+    )
     with_records(out["steps"], out["warnings"])
     return NumpyJSONResponse(out)
 

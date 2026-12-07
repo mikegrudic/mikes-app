@@ -29,6 +29,7 @@ def _module(name, path):
 model_ui = _module("model_ui", "ui/test_model_ui.py")
 workout_tests = _module("workout_tests", "core/test_workouts.py")
 predict_api = _module("predict_api", "server/test_predict_api.py")
+efforts_api = _module("efforts_api", "server/test_efforts_api.py")
 
 
 @pytest.fixture(scope="module")
@@ -188,3 +189,35 @@ def test_the_prediction_table_carries_the_records(seeded):
     # and the windows, for the charts
     (w,) = personal(r.json())
     assert w["spans"] == [[0.0, 5.0], [10.0, 15.0]] and w == personal(parse(seeded, text))[0]
+
+
+def test_the_workout_is_compared_with_the_all_time_best(seeded):
+    pace, _ = record_at(seeded, 300)
+    c = parse(seeded, f"10min easy\n5min @ {mmss(math.floor(pace) - 10)}/mi\n5min easy\n")["compared"]
+    assert c["title"] == "Best GAP by duration" and c["x"][0] >= 5 and c["x"][-1] == 1200
+    me, best = c["lines"]
+    assert (me["label"], best["label"]) == ("This workout", "All-time best") and "fit 'Run road" in c["about"]
+    i = c["x"].index(300)
+    assert best["y"][i] * 60 == pytest.approx(pace) and me["y"][i] * 60 == pytest.approx(math.floor(pace) - 10)
+    # past the longest effort on record, the best has no value
+    longest = SE.all_time_best(seeded.root, "me", seeded.fid)[0].d[-1]
+    c = parse(seeded, "30min easy\n15min easy\n")["compared"]
+    assert all((y is None) == (x > longest) for x, y in zip(c["x"], c["lines"][1]["y"], strict=True))
+
+
+def test_a_ride_is_compared_with_the_ride_fits_best_power(bare):
+    text = "10min @ 150W\n3x\n  1min @ 400W\n  1min @ 100W\n"
+    c = parse(bare, text, "ride")["compared"]
+    assert [ln["label"] for ln in c["lines"]] == ["This workout"] and c["note"] == "No Best efforts to compare with."
+    _, fid = efforts_api.seed_rides(bare.root)
+    r = parse(bare, text, "ride", fit=fid)
+    c = r["compared"]
+    assert c["title"] == "Best power by duration" and not c["y_invert"] and r["warnings"] == []
+    me, best = c["lines"]
+    assert me["y"][c["x"].index(60)] == pytest.approx(400)
+    out = efforts_api.efforts(bare, fid, sessions="all", capability="false")
+    assert best["y"][c["x"].index(60)] == pytest.approx(efforts_api.at(out, 0, 60))
+
+
+def test_a_workout_standing_still_has_no_comparison(bare):
+    assert parse(bare, "10min rest\n")["compared"] is None

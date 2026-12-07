@@ -28,7 +28,6 @@ from mikes_app.store.profiles import get_profile
 
 router = APIRouter()
 
-RUN_MIN_S = 5  # run speed is smoothed over a few seconds, so shorter windows say nothing more
 LEVELS = (68, 95)
 PRESETS = {42: "Last 6 weeks", 91: "Last 3 months", 182: "Last 6 months", 365: "Last 12 months"}
 RACES = (("400 m", 400.0), ("800 m", 800.0), ("1500 m", 1500.0), ("1 mile", 1609.344), ("3 km", 3000.0),
@@ -444,7 +443,7 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
     reach = np.zeros(len(E.DURATIONS), bool)
     for ln in lines:
         reach |= np.isfinite(ln.env.best)
-    lo_s = RUN_MIN_S if run else 1
+    lo_s = E.RUN_MIN_S if run else 1
     top = np.flatnonzero(reach)
     last = E.DURATIONS[top[-1]] if len(top) else 0
     cap = lines[0].cap
@@ -520,9 +519,11 @@ def compute(request: Request, pid: str, fid: str, from_: str, through: str, comp
         if tap:
             how = "its fitted trail offset" if tap.fitted else "the time-matched offset of its trail runs' baselines"
             stop = f"{STOPPED_M_PER_S:g} m/s ({fmt.pace(1 / STOPPED_M_PER_S, units)})"
-            note = (f"Terrain-adjusted pace (TAP): on trail, each sample's GAP is raised to the flat-road pace with "
-                    f"the same steady heart rate, by the fit's trail offset of {tap.offset:.1f} bpm ({how}); road "
-                    f"keeps its GAP, and a trail sample slower than {stop} GAP counts zero. {TAP_CAVEAT} {note}")
+            note = (
+                f"Terrain-adjusted pace (TAP): on trail, each sample's GAP is raised to the flat-road pace with "
+                f"the same steady heart rate, by the fit's trail offset of {tap.offset:.1f} bpm ({how}); road "
+                f"keeps its GAP, and a trail sample slower than {stop} GAP counts zero. {TAP_CAVEAT} {note}"
+            )
         if ens is not None and any(ln["bands"] for ln in out_lines):
             each = "each with its own trail offset and" if tap and tap.n_draws else "each"
             note += (f"Bands from the fit's {len(ens.draws)} parameter draws, {each} evaluated on the windows that are "

@@ -42,6 +42,7 @@ export function mount(el, ctx) {
   let parseSeq = 0;
   let predictSeq = 0;
   let previewChart = null;
+  let compareChart = null;
   const resultCharts = [];
 
   // ---- source ----
@@ -106,6 +107,10 @@ export function mount(el, ctx) {
   const previewPlot = h('div', { class: 'pred-preview-plot' });
   const previewHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-preview-label' }), h('span', { class: 'pred-totals' }));
   const preview = h('div', { class: 'pred-preview' }, previewHead, previewPlot);
+  // the workout's best effort by duration against the all-time Best efforts of the chosen fit
+  const comparePlot = h('div', { class: 'pred-compare-plot' });
+  const compareHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-compare-title' }), h('span', { class: 'pred-compare-keys' }));
+  const compare = h('div', { class: 'pred-compare', hidden: true }, compareHead, comparePlot);
   const syntax = h('details', { class: 'pred-syntax' }, h('summary', {}, 'Syntax'),
     h('table', { class: 'kv' }, h('tbody', {}, SYNTAX.map(([ex, what]) => h('tr', {}, h('th', {}, h('code', {}, ex)), h('td', {}, what))))));
 
@@ -114,7 +119,7 @@ export function mount(el, ctx) {
     h('div', { class: 'button-row pred-buttons' }, newBtn, saveBtn, saveAsBtn, delBtn, importBtn),
     h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Sport'), sportRun.el, sportRide.el),
     h('div', { class: 'pred-editor' }, gutter, editor),
-    errorList, recordsRow, warningList, importNotes, preview, syntax);
+    errorList, recordsRow, warningList, importNotes, preview, compare, syntax);
   const useBtn = btn('Use on a route…', () => useOnRoute(ctx, editor.value, sport, load('route:' + ctx.pid) || routeSel.value),
     "Hold a route's Pacing Plan to this workout, step by step");
   workoutBox.insertBefore(h('div', { class: 'button-row pred-use' }, useBtn), errorList);
@@ -254,7 +259,7 @@ export function mount(el, ctx) {
   const reparse = debounce(async () => {
     if (source !== 'workout') return;
     const my = ++parseSeq;
-    const fit = sport === 'run' && fitSel.dataset.sport === 'run' ? fitSel.value || null : null;
+    const fit = fitSel.dataset.sport === sport ? fitSel.value || null : null;
     let r;
     try {
       r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value, fit, records_in: recordsIn }, { quiet: true });
@@ -275,6 +280,7 @@ export function mount(el, ctx) {
     previewChart?.destroy();
     previewChart = null;
     preview.hidden = !r.ok;
+    drawCompare(r.ok ? r.compared : null);
     if (!r.ok) return;
     previewHead.firstChild.textContent = r.intensity.label;
     previewHead.lastChild.textContent = `${r.totals.duration_str}${r.totals.distance_str ? ' · ' + r.totals.distance_str : ''} · ${r.steps.length} steps`;
@@ -288,6 +294,26 @@ export function mount(el, ctx) {
       data: [r.intensity.t, r.intensity.y],
     });
   }, 250);
+
+  const COMPARE_COLORS = [VGA.maroon, VGA.navy];
+
+  function drawCompare(c) {
+    compareChart?.destroy();
+    compareChart = null;
+    compare.hidden = !c;
+    if (!c) return;
+    compareHead.firstChild.textContent = c.title;
+    compareHead.title = c.about;
+    clear(compareHead.lastChild, c.lines.map((ln, i) => h('span', { class: 'pred-key', style: `--key: ${COMPARE_COLORS[i]}` }, ln.label)),
+      c.note ? h('span', { class: 'muted' }, c.note) : null);
+    compareChart = chart(comparePlot, {
+      height: ctx.phone ? 110 : 120,
+      series: c.lines.map((ln, i) => ({ label: ln.label, color: COMPARE_COLORS[i], width: i ? 1 : 2 })),
+      x: { label: '', log: true, ticks: c.x_ticks, range: c.x_range || undefined, format: c.x_format },
+      y: { invert: c.y_invert, ticks: c.y_ticks || undefined, range: c.y_range || undefined, format: c.y_format },
+      data: [c.x, ...c.lines.map((ln) => ln.y)],
+    });
+  }
 
   async function loadSaved(select = wid) {
     const r = await ctx.api.get(ctx.p('/workouts'));

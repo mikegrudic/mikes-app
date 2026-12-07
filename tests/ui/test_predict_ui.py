@@ -248,7 +248,9 @@ def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp
     type_workout(app, f"10min easy\n1min @ {mmss(rep)}/mi\n30s @ {mmss(flt)}/mi\n1min @ {mmss(rep)}/mi\n5min easy\n")
     gutter = app.locator(".pred-gutter .warn")
     expect(gutter).to_have_text(["*2", "*3", "*4"])
-    what = re.compile(r"^2:\d\d from 10:00 to 12:\d\d \(lines 2–4\) at \d:\d\d /mi GAP: faster than your best 2:\d\d GAP ")
+    what = re.compile(
+        r"^2:\d\d from 10:00 to 12:\d\d \(lines 2–4\) at \d:\d\d /mi GAP: faster than your best 2:\d\d GAP "
+    )
     for k in range(3):
         expect(gutter.nth(k)).to_have_attribute("title", what)
     expect(app.locator(".pred-warnings li")).to_have_text([re.compile(r"^\* " + what.pattern[1:])])
@@ -289,3 +291,22 @@ def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp
     expect(tip).to_have_text(re.compile(rf"^11:\d\d\nMedian \d+ bpm \(.*\)\n  {name}$"))
     app.mouse.move(box["x"] + box["width"] * 14 / 17.5, box["y"] + box["height"] / 2)
     expect(tip).not_to_have_text(re.compile("faster than"))
+
+
+def test_the_workout_is_drawn_against_the_all_time_best(app, tmp_path):
+    model_ui.seed(tmp_path / "data")
+    app.reload()
+    app.wait_for_selector("#route-list")
+    open_tab(app)
+    type_workout(app, "10min easy\n3x\n  3min @ 6:30/mi\n  2min jog\n")
+    keys = app.locator(".pred-compare-keys .pred-key")
+    expect(keys).to_have_text(["This workout", "All-time best"])
+    expect(app.locator(".pred-compare-title")).to_have_text("Best GAP by duration")
+    assert app.locator(".pred-compare-plot canvas").count() >= 1
+    app.locator(".pred-workout").screenshot(path=str(tmp_path / "compare.png"))
+    # a ride, with no ride fit: the workout alone, and why
+    app.locator(".pred-workout label", has_text="Ride").click()
+    type_workout(app, "10min @ 150W\n3x\n  1min @ 400W\n  1min @ 100W\n")
+    expect(app.locator(".pred-compare-title")).to_have_text("Best power by duration")
+    expect(keys).to_have_text(["This workout"])
+    expect(app.locator(".pred-compare-keys")).to_contain_text("No Best efforts to compare with.")

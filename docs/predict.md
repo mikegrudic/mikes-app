@@ -75,6 +75,15 @@ efforts faster, so fewer windows beat it. It is a steady heart-rate equivalence,
 overstate your trail records. TAP needs a fit with road and trail grade curves; without one it is greyed, its
 tooltip says why, and the check is at GAP. Rides have no switch.
 
+**Best GAP by duration**, under the pace preview, draws the workout's best effort of each length against your
+all-time best for that length, in the curve **Records in** picks, from 5 s to the workout's length on a log time
+axis. The workout's line is its fastest window of each length, the windows the records are checked on, so a longer
+window that takes in two fast steps can beat a shorter one. The all-time line is the monotone Best efforts curve of
+the fit chosen under **Prediction**, and stops at your longest effort. Where the workout's line rises above the
+all-time line, a window would set a personal record. For a ride, **Best power by duration** compares the workout's
+power with the Best efforts of the chosen ride fit; rides break no records here, so this chart is the only check.
+Without a fit, or efforts, the workout's line is drawn alone.
+
 **Saved**
 : Your saved workouts. **New** clears the editor, **Save** saves the open workout (asking for a name the first
   time), **Save as…** saves a copy, and **Delete** deletes it.

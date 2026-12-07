@@ -47,6 +47,9 @@
 .pred-notes ul { margin: 2px 0 0 14px; padding: 0; }
 .pred-preview { margin-top: 4px; }
 .pred-totals { font-variant-numeric: tabular-nums; }
+.pred-compare { margin-top: 4px; }
+.pred-compare-keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; }
+.pred-key::before { content: ''; display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--key); margin-right: 4px; vertical-align: middle; }
 .pred-syntax { margin-top: 4px; }
 .pred-syntax summary { cursor: default; }
 .pred-syntax table.kv th { white-space: nowrap; vertical-align: top; }

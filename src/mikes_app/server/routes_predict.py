@@ -233,7 +233,9 @@ class FitCtx:
     def forecast(self, when: dt.date) -> dict:
         if self.trend is None:
             if not self.joint:
-                raise ValueError("A baseline forecast needs at least three fitted sessions; enter the baseline by hand.")
+                raise ValueError(
+                    "A baseline forecast needs at least three fitted sessions; enter the baseline by hand."
+                )
             raise NoTrend(self.surface, self.n_trend, self.meta.get("n_sessions"))
         mean, var = self.trend.forecast(pr.as_datetime(when))
         days = (when - self.last).days
@@ -365,7 +367,9 @@ def predict(pid: str, body: PredictIn, request: Request):
         settings = store.resolved_settings(root, pid)
         session, flat = pr.plan_from_workout(w, settings)
         bounds, rows, tot, title = flat.bounds, step_rows(flat, sport, units), totals(flat, sport, units), "Workout"
-        warnings = records(root, pid, w, flat, src.text or "", units, body.fit, body.records_in)[0]
+        warnings = []  # a ride breaks no records
+        if sport == "run":
+            warnings = records(root, pid, w, flat, src.text or "", units, body.fit, body.records_in)[0]
         with_records(rows, warnings)
     else:
         if not src.rid:

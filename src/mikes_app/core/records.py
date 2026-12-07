@@ -8,14 +8,14 @@ to the second, as they are shown.
 
 Windows run over steps whose target resolves to a running speed: a pace, a percentage of threshold, or a named
 effort, rest being standing still. A step without a target has no known pace, so no window crosses it. Rides are not
-checked.
+checked; ``power_curve`` gives their mean-maximal power, to compare with the Best efforts.
 
 Neighbouring lengths flagged for a record, while their fastest windows overlap, make one flag, given at the length
 that beats the record by the most pace. Of equally fast windows the first is taken; the flag's spans
 are it and the others, such as each repetition of a fast step.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
@@ -74,12 +74,22 @@ class Flag:
 
 
 @dataclass(frozen=True)
+class Curve:
+    """A workout's mean-maximal curve: the highest mean ``y`` (GAP speed in m/s, or power in W) held for each
+    duration ``d`` (s, increasing)."""
+
+    d: np.ndarray
+    y: np.ndarray
+
+
+@dataclass(frozen=True)
 class Checked:
     """The flags, by start; ``longest`` is the longest effort on record (s) when the run has a longer window, whose
-    lengths past it are checked against world records only."""
+    lengths past it are checked against world records only; ``curve`` is the run's mean-maximal GAP."""
 
     flags: list[Flag]
     longest: float | None = None
+    curve: Curve | None = field(default=None, compare=False)
 
 
 def _paced(step: wk.Step) -> bool:
@@ -177,4 +187,17 @@ def check(workout: wk.Workout, flat: wk.Flat, factor, best: Best | None = None,
             ))  # fmt: skip
     flags.sort(key=lambda f: (f.start_s, f.kind != "personal"))
     over = best is not None and longest > best.d[-1]
-    return Checked(flags, float(best.d[-1]) if over else None)
+    return Checked(flags, float(best.d[-1]) if over else None, Curve(D.astype(float), top / D))
+
+
+def power_curve(flat: wk.Flat) -> Curve | None:
+    """A ride's mean-maximal power, at the Best efforts durations and each step's whole length; None under 1 s."""
+    m = int(np.floor(flat.t[-1] + 1e-9))
+    if m < 1:
+        return None
+    w = np.nan_to_num(np.asarray(flat.channels["w"][1 : m + 1], float))
+    of = np.searchsorted(flat.bounds, np.arange(1, m + 1), "right") - 1
+    D = np.unique(np.r_[E.DURATIONS, np.bincount(of), m].astype(int))
+    D = D[(D >= 1) & (D <= m)]
+    y, _ = E.mean_max(w, m - np.arange(m), D)
+    return Curve(D.astype(float), y)

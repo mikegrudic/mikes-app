@@ -329,10 +329,9 @@ _ALL_TIME = threading.Lock()
 
 
 def all_time_best(root: Path, pid: str, fid: str, tap: Tap | None = None) -> tuple[R.Best | None, Source]:
-    """(the monotone curve over every run of a run fit's surface, with the sessions' longest windows, as the Best
-    efforts table reads it, in TAP with ``tap``; None without an effort) and the fit's source."""
-    if F.read_meta(root, pid, fid).get("sport") != "run":
-        raise ValueError(f"fit {fid} is not a run fit")
+    """(the monotone curve over every run of a run fit's surface, or every ride of a ride fit, with the sessions'
+    longest windows, as the Best efforts table reads it, in TAP with ``tap``; None without an effort) and the fit's
+    source. A ride's curve is power (W) where a run's is speed."""
     with _ALL_TIME:  # a cold cache is filled once, not by every request waiting on it
         src, (line,), _ = best_efforts(root, pid, fid, [(None, None)], draws=False, tap=tap)
     d, env, _ = E.with_tail(line.env, line.tail)

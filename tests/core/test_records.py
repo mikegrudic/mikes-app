@@ -10,7 +10,7 @@ import pytest
 from mikes_app.core import efforts as E
 from mikes_app.core.curves import builtin
 from mikes_app.core.pacing import M_TO_MI, world_record_pace_min_per_mi
-from mikes_app.core.records import Best, Checked, check
+from mikes_app.core.records import Best, Checked, check, power_curve
 from mikes_app.core.workouts import Settings, flatten, parse_workout, step_lines, written, written_index
 
 MI = 1609.344
@@ -188,3 +188,27 @@ def test_step_lines_skip_blank_and_repeat_lines():
     w, _ = parse_workout(text, "run")
     assert step_lines(text) == [1, 4, 6, 7] and len(written(w)) == 4
     assert written_index(w) == [0, 1, 2, 1, 2, 1, 2, 3]
+
+
+def test_the_run_curve_is_the_fastest_window_at_each_length():
+    text = "10min easy\n5min @ 5:50/mi\n5min easy\n"
+    c = run(text).curve
+    w, _ = parse_workout(text, "run")
+    v = flatten(w, S).channels["v"][1:1201]
+    assert {300, 1200} <= set(c.d.astype(int))  # the step's own length and the whole run
+    for d in (1, 60, 300, int(c.d[np.searchsorted(c.d, 450)]), 1200):
+        assert c.y[list(c.d).index(d)] == pytest.approx(max(v[i : i + d].mean() for i in range(len(v) - d + 1)))
+    assert c.y[list(c.d).index(300)] == pytest.approx(speed(350))
+    assert (np.diff(c.y) <= 1e-12).all()
+
+
+def test_the_power_curve_is_the_highest_mean_power_at_each_length():
+    w, errors = parse_workout("10min @ 200W\n3x\n  1min @ 400W\n  1min @ 100W\n", "ride")
+    assert not errors
+    flat = flatten(w, S)
+    c = power_curve(flat)
+    p = flat.channels["w"][1:961]
+    assert {60, 960} <= set(c.d.astype(int))  # a step's length and the whole ride
+    for d in (1, 60, int(c.d[np.searchsorted(c.d, 180)]), int(c.d[np.searchsorted(c.d, 700)]), 960):
+        assert c.y[list(c.d).index(d)] == pytest.approx(max(p[i : i + d].mean() for i in range(len(p) - d + 1)))
+    assert c.y[list(c.d).index(60)] == pytest.approx(400)

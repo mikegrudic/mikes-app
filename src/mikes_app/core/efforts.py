@@ -23,6 +23,7 @@ GRID_POINTS = 360  # log-spaced points from 1 s to MAX_S, about 70 per decade, b
 KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 14400, 28800)  # always on the grid
 TICKS = {1: "1 s", 5: "5 s", 15: "15 s", 60: "1 min", 300: "5 min", 1200: "20 min", 3600: "1 h", 7200: "2 h",
          14400: "4 h", 28800: "8 h", 86400: "24 h"}  # fmt: skip
+RUN_MIN_S = 5  # run speed is smoothed over a few seconds, so shorter run efforts say nothing more
 GAP_EXTRA_S = 4.0  # a step this much longer than the recording's usual step is a gap
 
 
