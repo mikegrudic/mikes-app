@@ -94,14 +94,14 @@ def main(argv=None) -> None:
         prog="mikes-app", description="Without a command, opens Mike's App in a window of its own."
     )
     parser.add_argument("--port", type=int, default=8765, help="the window's local port (a free one if it is busy)")
-    parser.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
+    parser.add_argument("--data", help="data folder (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     parser.set_defaults(func=window)
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("serve", help="run the local server for a browser or a phone, and open it in a browser")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
-    p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
+    p.add_argument("--data", help="data folder (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=serve)
 
@@ -115,7 +115,7 @@ def main(argv=None) -> None:
     p.add_argument(
         "--trail-table", metavar="FILE", help="grade table to import and make the current trail grade adjustment"
     )
-    p.add_argument("--data", help="data root (default: $MIKES_APP_HOME or ~/mikes-app-data)")
+    p.add_argument("--data", help="data folder (default: $MIKES_APP_HOME or ~/mikes-app-data)")
     p.set_defaults(func=import_legacy)
 
     args = parser.parse_args(argv)

@@ -183,7 +183,7 @@ def share(pid: str, fid: str, aid: str, request: Request):
     units = get_profile(root, pid)["units"]
     row = A.get_activity(root, pid, aid)
     if row["sport"] != "run":
-        raise ValueError("a share image is made of runs only")
+        raise ValueError("a share image is for runs only")
     meta = F.read_meta(root, pid, fid)
     if meta["sport"] != "run":
         raise ValueError("a share image needs a run fit; the selected fit is for rides")

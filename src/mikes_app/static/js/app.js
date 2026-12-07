@@ -202,7 +202,7 @@ async function deleteAllFits(ctx, profileName) {
     title: 'Delete all fits',
     body: h('div', {},
       h('p', {}, `Delete all ${fits.length} fits of ${profileName} (${kinds}): their parameters, checks, draws and `
-        + 'baselines. Published grade adjustments are kept. Plans and searches tied to a fit go back to the current one, '
+        + 'baselines. Published grade adjustments are kept. Plans and searches tied to a fit go back to the current fit, '
         + 'and there will be none until the next fit. This cannot be undone.'),
       h('div', { class: 'button-row' }, holdButton('Hold to delete all fits', async () => {
         try {
@@ -239,7 +239,7 @@ async function settingsDialog(ctx, profileName) {
   await dialog({
     title: `Settings – ${profileName}`,
     width: 460,
-    body: [h('p', {}, 'Settings for this profile; lengths are in metres.'), ...rows, err],
+    body: [h('p', {}, 'Lengths are in metres.'), ...rows, err],
     buttons: [{ label: 'OK', value: true, default: true }, { label: 'Cancel', value: false }, { label: 'Defaults', value: 'reset' }],
     onButton: async (v) => {
       if (v === 'reset') {

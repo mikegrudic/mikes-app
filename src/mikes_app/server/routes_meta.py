@@ -39,21 +39,21 @@ class SettingsPatch(BaseModel):
 SETTING_TEXT = {
     "route_smooth_m": (
         "Route elevation smoothing",
-        "Smooths a route's elevation for the planner (profile, grade, splits) and the route list's gain.",
+        "Smooths a route's elevation for the Pacing Plan (profile, grade, splits) and the route list's gain.",
     ),
     "search_smooth_m": (
         "Vertmaxxer search smoothing",
-        "Smooths elevation inside a route search; the Sicko option overrides it with none.",
+        "Smooths elevation inside a route search; the Sicko option turns it off.",
     ),
     "grade_half_m": (
         "Model grade window",
-        "Half-width of the window that turns recorded altitude into grade for the running model; "
-        + "a fit keeps the window it was made with.",
+        "Half-width of the window that turns recorded altitude into grade for the running model. "
+        + "A fit keeps the window it was made with.",
     ),
     "speed": (
         "Running speed source",
         "Where the running model takes speed from: the watch's own speed, which lags grade by a few seconds, "
-        + "or the change in distance over ±2 s; a fit keeps the source it was made with.",
+        + "or the change in distance over ±2 s. A fit keeps the source it was made with.",
     ),
 }
 # How each choice is named in the dialog, and in a fit's description.

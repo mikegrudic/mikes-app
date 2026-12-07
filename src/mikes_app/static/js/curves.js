@@ -63,7 +63,7 @@ export async function curvesDialog(ctx) {
       { key: 'support_str', title: 'Support', width: '96px' },
       { key: 'n_draws', title: 'Draws', align: 'right', width: '46px', render: (c) => (c.n_draws ? String(c.n_draws) : '') },
       { key: 'current', title: 'Current for', width: '76px', render: (c) => currentIn(r.current, c) },
-      { key: 'used_str', title: 'Used by', width: '110px', tip: (c) => (c.searches ? 'Planning as searched needs the grade adjustments its search used' : '') },
+      { key: 'used_str', title: 'Used by', width: '110px', tip: (c) => (c.searches ? 'Planning a route as searched needs the grade adjustments its search used' : '') },
     ];
     const sync = () => {
       const c = list.find((x) => x.id === picked);
