@@ -62,6 +62,14 @@ Best efforts does.
 **Sport**
 : Run or ride: which efforts the steps can name, and which fits are offered.
 
+**Use on a route…**
+: Paces a route by the workout: the route's [Pacing Plan](pacing-plan.md#holding-to-a-workout) holds each step's
+  pace in turn. Choose the route, and whether its paces are held as **Pace**, **GAP** or **TAP**; TAP is greyed,
+  saying why, when the model of the route's plan has no road and trail grade curves. A step that has no pace (no
+  target, `rest`) is listed by line and the workout is not sent; nor is a ride. **OK** writes the workout into the
+  route's saved plan settings in place of its target, then shows the route's Pacing Plan on the Routes and Planning
+  tab. The plan keeps a copy, so later edits here do not change it.
+
 ## Efforts
 
 **Easy pace**, **Threshold pace**, **3k pace**, **5k pace**, **10k pace**, **FTP** and **Cadence** are what

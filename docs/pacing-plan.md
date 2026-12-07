@@ -18,7 +18,7 @@ factor is its **flat-equivalent distance**, and the time over it is the **grade-
 Two settings make a plan. The **target** sets its level, the total time. **Hold constant** sets its shape, how
 that time is shared out along the route: at an even GAP as above, at an even pace, or at an even
 [TAP](#average-tap), which runs trail slower so that it is as hard as road by heart rate. Any target goes with any
-hold.
+hold. Instead of a target, a workout can set the time step by step ([below](#holding-to-a-workout)).
 
 ## Target
 
@@ -83,6 +83,37 @@ baselines, which may include things other than running on trail, such as trail d
 at a different time of day. $\delta$ is taken at the average TAP. With $p_{\mathrm{d}} = 0$, the default, it is
 the same at any pace; under a fit with Threshold p_d, with fatigue, the pace drifts and the true $\delta$ with it, a
 little where the drift crosses $p_{\mathrm{d}}$.
+
+### Holding to a workout
+
+Instead of a target, the plan can hold its pace, GAP or TAP to a workout, step by step. **Hold to a workout…**, under
+**Hold constant**, opens an editor for one, written as on the [Predict](predict.md#workout) tab; **Use on a route…**
+there sends one here. The editor numbers its lines and marks one that cannot pace the route with **!**, with the
+reason in its tooltip and under the editor. Once the workout reads, the plan follows it as you type. **Clear** returns
+the plan to its target.
+
+- Repeats unroll in order. A distance step (`2mi`, `400m`) covers that much of the route; a time step (`10min`,
+  `1:30`) lasts that long.
+- Each step's target is resolved as Predict resolves it, with the profile's [efforts](predict.md#efforts): a pace, a
+  percentage of threshold pace, or a named effort such as `easy` or `5k`. **Hold constant** says what it is over the
+  step's stretch: the pace itself, the GAP, or the TAP, trail slowed by $\delta$ at that step's TAP. A ramp holds its
+  mean speed; a treadmill grade is ignored, since the route has its own.
+- Every step needs a pace. A step without a target, at `rest`, at a heart rate or at watts is refused, naming its
+  line; so is a ride workout.
+- A workout shorter than the route carries its last step on to the finish; a longer one stops there. A note under the
+  editor says which and by how much, for example *The workout runs 2.10 mi past the finish; its last 2 steps are not
+  used*. Past the finish, a time step counts as the distance it covers at its pace on the flat.
+
+The workout sets the time, so the target is set aside. The four target fields show the plan's results, with intervals
+when it has them, and typing in one clears the workout once you confirm. **Default** is greyed, and the note beside it
+reads like *Held to the workout (GAP), 9 steps*. **Fatigue** and **Split** are greyed, since each step sets its own
+pace, and the numbers leave out Initial and Final. The **up/down bias** and **technical sections** still apply. Each
+step's stretch is found at its unbiased held pace, a technical section taking longer; the bias then moves time between
+the climbs and descents within the stretch, keeping the stretch's time, as it does over a whole plan. With intervals,
+each draw of the grade adjustment (and, holding TAP, of the trail offset) follows the same workout, so a time step can
+end at a different place in each.
+
+The splits, plots, heart-rate strip, downloads and Predict's **Route + plan** all take the plan the workout gives.
 
 ## Effort
 
