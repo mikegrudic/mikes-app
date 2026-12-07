@@ -70,12 +70,18 @@ class Trend:
     smooth_var: np.ndarray
     innov: np.ndarray  # one-step-ahead forecast error of each session (nan for the first)
     innov_var: np.ndarray
+    ratio: float = np.nan  # q / s2
 
     def forecast(self, date):
         """(mean, var) of a new session's baseline on `date`: level variance grows by q per day after the
         last session, plus the per-session scatter s2."""
         H = max(0.0, to_days(date)[0] - self.t[-1])
         return float(self.mean[-1]), float(self.var[-1] + self.q * H + self.s2)
+
+    def level_at(self, dates):
+        """The smoothed level at other dates: straight between sessions (a random walk's mean given its
+        neighbours), held flat before the first and after the last."""
+        return np.interp(to_days(dates), self.t, self.smooth_mean)
 
     @property
     def z(self):
@@ -92,10 +98,10 @@ class Trend:
         return float(np.mean(np.abs(self.z) < 1.0))
 
 
-def fit_trend(dates, y, tau_days=None):
+def fit_trend(dates, y, tau_days=None, ratio=None):
     """Local-level trend of y (baselines) at dates. tau_days None: the timescale by maximum likelihood;
-    otherwise mapped from tau_days at the median session spacing. The scatter variance is always the maximum
-    likelihood value."""
+    otherwise mapped from tau_days at the median session spacing; ``ratio`` (q / s2) instead holds it as given. The
+    scatter variance is always the maximum likelihood value."""
     t = to_days(dates)
     y = np.asarray(y, float)
     o = np.argsort(t, kind="stable")
@@ -103,7 +109,9 @@ def fit_trend(dates, y, tau_days=None):
     if len(y) < 3:
         raise ValueError("a trend needs at least three sessions")
     sp = _spacing(t)
-    if tau_days is None:
+    if ratio is not None:
+        lam = float(ratio)
+    elif tau_days is None:
         r = minimize_scalar(lambda u: -_profile(t, y, 10.0**u)[5], bounds=(-6.0, 3.0), method="bounded")
         lam = 10.0**r.x
     else:
@@ -129,4 +137,5 @@ def fit_trend(dates, y, tau_days=None):
         smooth_var=Ps * s2,
         innov=v,
         innov_var=F * s2,
+        ratio=lam,
     )

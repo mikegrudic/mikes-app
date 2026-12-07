@@ -126,8 +126,21 @@ A run's surface is its own (set by hand in the library, else from the FIT file),
 neither surface are left out, as from any fit by the selection rules; ticked ones count as road.
 
 Trail runs sit higher at the same grade-adjusted pace. The baselines absorb that, one per session as always, so
-it is reported rather than fitted: the **trail offset**, the typical trail baseline minus the typical road
-baseline. On the author's runs it was about 5.5 bpm (95 % from 3.6 to 6.9) against road runs of the same weeks.
+it is reported rather than fitted: the **trail offset**, how much higher a trail run's baseline sits than a road
+run's at the same fitness. Each trail run's baseline is compared with the road runs' trend at its date, their
+smoothed level as [Trends](fit-results.md#trends) draws it (straight between road runs, flat beyond the first and
+last), and the offset is the weighted median of those differences. A median, as for the typical baselines, so that
+the odd run whose baseline is off for reasons of its own (a loose strap, a hot day) moves it little. Its interval is
+a bootstrap over sessions: road and trail runs resampled apart, the trend refitted to each resample with its
+timescale held.
+
+Matching by date matters because trail runs cluster in time. The typical trail baseline minus the typical road
+one, which the offset used to be, mixes in any change of fitness between the weeks of trail running and those of
+road running. On the author's runs over the whole history (144 road and 92 trail runs) that difference was 3.2 bpm,
+the time-matched offset 5.9 (95 % from 4.7 to 7.6); on the chest-strap runs alone (66 and 70), 6.1 against 5.5
+(3.7 to 6.7); over the 91 days to 6 December 2026 (25 and 21), 8.4 against 7.9 (5.1 to 10.0). With fewer than three
+road runs there is no trend, and the offset falls back to the difference, as the note under the derived quantities
+then says.
 
 Separate curves predicted trail runs as well as a trail-only fit and road runs as well as a road-only fit, held
 out on the same sessions, with 5 fewer parameters than the two fits; the trail curve is flatter (at +10 %, 1.49
@@ -210,9 +223,9 @@ Some parameters are held rather than fitted:
 
 The derived quantities (steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and the rise
 between them) are less correlated than the parameters, so they are often the better thing to follow in
-[Trends](fit-results.md#trends). A fit with separate grade curves gives them for each surface, at that surface's
-typical baseline (on trail with $s_{\mathrm{t}}$, when fitted), with the trail offset. The steady state solves the
-equations with $\mathrm{d}W/\mathrm{d}t = 0$:
+[Trends](fit-results.md#trends). A fit with separate grade curves gives them for each surface, on road at the
+road runs' typical baseline and on trail the trail offset above it (with $s_{\mathrm{t}}$, when fitted), and the
+trail offset itself. The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 
 ## Fitting

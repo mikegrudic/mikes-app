@@ -11,6 +11,7 @@ from hrmodel.sessions import GAP_S
 from pydantic import BaseModel
 
 from mikes_app.core import intervals as I
+from mikes_app.core import offset as O
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.core.trend import fit_trend
 from mikes_app.server import fmt
@@ -50,7 +51,7 @@ LABELS = {
     "f_dn5": ("f(−5 %)", ""),
     "f_up10": ("f(+10 %)", ""),
     "f_dn10": ("f(−10 %)", ""),
-    "trail_offset": ("Trail offset: typical trail baseline − typical road baseline", "bpm"),
+    "trail_offset": ("Trail offset: trail baselines − the road trend at their dates", "bpm"),
     "HR_150": ("Steady HR at 150 W", "bpm"),
     "HR_200": ("Steady HR at 200 W", "bpm"),
     "HR_250": ("Steady HR at 250 W", "bpm"),
@@ -73,6 +74,7 @@ PARAM_LABELS = {
     "c_cad2": "Cadence cost, quadratic",
     "beta_tau": "HR dependence of τ (per 10 bpm)",
 }
+BY_DATE_LABEL = "Trail offset: typical trail baseline − typical road baseline"  # the fallback, and old rolling fits
 TRAIL_SCALE_NOTE = (
     "s_t = 1: trail costs as much as road per unit of grade-adjusted speed. The additive difference "
     "is the trail offset."
@@ -363,10 +365,13 @@ def summary(pid: str, fid: str, request: Request):
             "color": colors.get(name),
         })  # fmt: skip
     derived = []
-    values = I.derived_values(model, ens, fit.derived) if hasattr(model, "derived") else fit.derived
+    off = O.of_fit(fit, F.fit_surfaces(meta)) if ens is not None and I.by_surface(model, ens) else None
+    values = I.derived_values(model, ens, fit.derived, off) if hasattr(model, "derived") else fit.derived
     if values:
-        der = I.derived_intervals(model, ens, levels) if ens is not None and hasattr(model, "derived") else {}
+        der = I.derived_intervals(model, ens, levels, off) if ens is not None and hasattr(model, "derived") else {}
         builtin = derived_labels(values)
+        if off is not None and not off.matched:
+            builtin = {**builtin, "trail_offset": (BY_DATE_LABEL, "bpm")}
         for k, v in values.items():
             label, unit = label_unit(k, labels, builtin)
             spec = ".1f" if unit == "bpm" else ".3f"
@@ -435,6 +440,7 @@ def summary(pid: str, fid: str, request: Request):
         "params": params,
         "params_note": TRAIL_SCALE_NOTE if fit.model_options.get("trail_scale") else None,
         "derived": derived,
+        "derived_note": off.note if off is not None else None,
         "comparison": comparison,
         "heldout_str": bpm(meta.get("heldout_rms"), ".2f"),
         "info": info,
@@ -571,8 +577,11 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
             label, unit = label_unit(k, labels, builtin)
             return {"key": k, "label": label, "unit": unit, "format": fmt.hint("num", unit, digits(unit))}
 
+        dlabels = derived_labels(wins[0]["derived"]) if wins else LABELS
+        if not rj.get("offset_matched"):  # stored before the offset was time-matched
+            dlabels = {**dlabels, "trail_offset": (BY_DATE_LABEL, "bpm")}
         derived = [
-            {**quantity(k, derived_labels(wins[0]["derived"]), lambda u: 1 if u == "bpm" else 3),
+            {**quantity(k, dlabels, lambda u: 1 if u == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
             for k in (wins[0]["derived"] if wins else {})
         ]  # fmt: skip
@@ -590,6 +599,10 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
                     "quantities' bands are the draws' percentiles, made before they were centred on each window's "
                     f"estimate; rerun the rolling fit with From {span.get('from')} and Until {span['until']} to "
                     "refresh them (every window then comes from the cache). ")  # fmt: skip
+        if any("trail_offset" in w["derived"] for w in wins):
+            note += ("The trail offset's band is a bootstrap over sessions. " if rj.get("offset_matched") else
+                     "The trail offset here is the difference of the typical baselines; rerun the rolling fit for the "
+                     "time-matched one (every window then comes from the cache). ")  # fmt: skip
         rolling = {
             "x": x,
             "derived": derived,

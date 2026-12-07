@@ -52,7 +52,8 @@ def test_parameters_view_of_a_joint_fit(model):
     text = model.locator(".m-views").inner_text()
     for want in ("Steady HR at 10:00 /mi GAP, road", "Steady HR at 10:00 /mi GAP, trail", "Trail offset",
                  "Trail grade, linear term", "road + trail, a grade curve each",
-                 "Derived quantities (at each surface’s typical baseline)"):  # fmt: skip
+                 "Derived quantities (road at its typical baseline, trail the trail offset above it)",
+                 "The trail offset: each trail run's baseline minus the road runs' trend at its date"):  # fmt: skip
         assert want in text, want
     heads = model.locator(".m-cols .m-tbl thead").inner_text()
     assert "Road" in heads and "Trail" in heads  # held-out RMS per surface

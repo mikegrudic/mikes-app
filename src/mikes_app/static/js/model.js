@@ -488,9 +488,10 @@ export async function mount(el, ctx) {
         { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.params.map((p) => ({ ...p, name: paramName(p) }))),
       s.params_note ? h('p', { class: 'm-note' }, s.params_note) : null,
       s.derived.length ? [h('h4', {}, s.derived.some((d) => d.key.endsWith('_trail'))
-        ? 'Derived quantities (at each surface’s typical baseline)' : 'Derived quantities (at the typical baseline)'),
+        ? 'Derived quantities (road at its typical baseline, trail the trail offset above it)' : 'Derived quantities (at the typical baseline)'),
         simpleTable([{ key: 'label', title: 'Quantity' }, { key: 'value_str', title: 'Value', num: 1 },
-          { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived)] : null,
+          { key: 'sd_str', title: '± sd', num: 1 }, { key: 'interval_str', title: '68 % interval', num: 1 }], s.derived),
+        s.derived_note ? h('p', { class: 'm-note' }, s.derived_note) : null] : null,
       s.response ? [plotHead(s.response.title,
         [['best fit', VGA.black], ['68 %', VGA.navy, 'band68'], ['95 %', VGA.navy, 'band95']], 'm-plothead m-h4'), resp] : null,
       h('p', { class: 'm-note' }, s.band_note));

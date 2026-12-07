@@ -9,7 +9,9 @@ sides, while refits on the same sessions stay centred on it. So a jackknife's in
 covariance: the estimate +- z * SE, SE the sd over the draws of the quantity's linearized change.
 
 A joint road + trail fit whose ensemble carries both surfaces' typical baselines reports its derived quantities
-per surface (``model.surface_derived``): the two baselines then go through the same machinery as parameters.
+per surface (``model.surface_derived``): the two baselines then go through the same machinery as parameters. Given
+the time-matched trail offset (``core.offset``), trail's baseline is road's plus the offset, under each draw road's
+plus a bootstrap replicate of it, and the offset's own interval is its bootstrap's.
 """
 
 import dataclasses
@@ -65,39 +67,53 @@ def by_surface(model, ens) -> bool:
     return hasattr(model, "surface_derived") and set(getattr(ens, "h_typ_by", None) or {}) >= {"road", "trail"}
 
 
-def derived_values(model, ens, own: dict) -> dict:
-    """The derived quantities as reported: per surface at each one's typical baseline (``by_surface``), else the
-    fit's ``own``."""
+def _baselines(ens, offset=None):
+    """(road, trail) typical baselines and their draws: trail's road's plus the offset, when given."""
+    by, hat = ens.h_typ_by, ens.h_typ_by_hat
+    if offset is None:
+        return (hat["road"], by["road"]), (hat["trail"], by["trail"])
+    n = len(offset.draws)
+    d = offset.draws[np.arange(len(by["road"])) % n] if n else offset.value  # no draws: only the value is used
+    return (hat["road"], by["road"]), (hat["road"] + offset.value, by["road"] + d)
+
+
+def derived_values(model, ens, own: dict, offset=None) -> dict:
+    """The derived quantities as reported: per surface (``by_surface``) at road's typical baseline and trail's,
+    else the fit's ``own``."""
     if ens is None or not by_surface(model, ens):
         return own
-    hat = ens.h_typ_by_hat
-    return {k: float(v) for k, v in model.surface_derived(ens.theta_hat, hat["road"], hat["trail"]).items()}
+    (road, _), (trail, _) = _baselines(ens, offset)
+    return {k: float(v) for k, v in model.surface_derived(ens.theta_hat, road, trail).items()}
 
 
-def _with_surfaces(ens):
+def _with_surfaces(ens, offset=None):
     """ens with the two typical baselines appended to theta, without draws that lack one (a bootstrap replicate
     that drew no session of a surface)."""
-    by, hat = ens.h_typ_by, ens.h_typ_by_hat
-    ok = np.isfinite(by["road"]) & np.isfinite(by["trail"])
+    (rh, rd), (th, td) = _baselines(ens, offset)
+    ok = np.isfinite(rd) & np.isfinite(td)
     return dataclasses.replace(
         ens,
-        theta_hat=np.r_[ens.theta_hat, hat["road"], hat["trail"]],
-        draws=np.column_stack([ens.draws, by["road"], by["trail"]])[ok],
+        theta_hat=np.r_[ens.theta_hat, rh, th],
+        draws=np.column_stack([ens.draws, rd, td])[ok],
         h_typ=None if ens.h_typ is None else np.asarray(ens.h_typ)[ok],
     )
 
 
-def derived_intervals(model, ens, levels=(68, 95)) -> dict:
+def derived_intervals(model, ens, levels=(68, 95), offset=None) -> dict:
     """``intervals`` of each quantity ``derived_values`` reports: {name: (sd, {level: (lo, hi)})}, as floats."""
     if by_surface(model, ens):
-        ens = _with_surfaces(ens)
+        ens = _with_surfaces(ens, offset)
 
         def der(th, h):
             return model.surface_derived(th[:-2], th[-2], th[-1])
     else:
         der = model.derived
+        offset = None
     keys = list(der(ens.theta_hat, ens.h_typ_hat))
     sd, b = intervals(ens, lambda th, h: [der(th, h)[k] for k in keys], levels)
-    return {
+    out = {
         k: (float(sd[i]), {lv: (float(lo[i]), float(hi[i])) for lv, (lo, hi) in b.items()}) for i, k in enumerate(keys)
     }
+    if offset is not None and "trail_offset" in out:
+        out["trail_offset"] = (float(offset.draws.std()), {lv: offset.interval(lv) for lv in b})
+    return out

@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from hrmodel.models import RunGapModel, RunGapSurfacesModel
 
+from mikes_app.core import offset
 from mikes_app.core.trend import fit_trend
 from mikes_app.jobs.kinds import fit as fit_kind
 from mikes_app.jobs.kinds import rolling_fit
@@ -118,9 +119,10 @@ def test_parameters_view_reports_each_surface(joint, client):
     assert der["HR_10"]["label"] == "Steady HR at 10:00 /mi GAP, road"
     assert der["HR_10_trail"]["label"] == "Steady HR at 10:00 /mi GAP, trail"
     off = der["trail_offset"]
-    assert off["label"].startswith("Trail offset") and off["interval"] is not None
-    with np.load(F.fit_dir(root, "me", fid) / "h_typ_by.npz") as z:
-        assert float(off["value_str"].split()[0]) == pytest.approx(float(z["trail_hat"] - z["road_hat"]), abs=0.05)
+    assert off["label"] == "Trail offset: trail baselines − the road trend at their dates"
+    o = offset.of_fit(F.load_fit(root, "me", fid), F.read_meta(root, "me", fid)["surfaces"])
+    assert o.matched and float(off["value_str"].split()[0]) == pytest.approx(o.value, abs=0.05)
+    assert off["interval"] == pytest.approx(list(o.interval(68))) and s["derived_note"] == o.note
     # same dynamics on both surfaces: flat-ground steady HR differs by the offset
     hr = {k: float(der[k]["value_str"].split()[0]) for k in ("HR_10", "HR_10_trail")}
     assert hr["HR_10_trail"] - hr["HR_10"] == pytest.approx(float(off["value_str"].split()[0]), abs=0.15)
@@ -363,9 +365,20 @@ def test_rolling_joint_fit_shows_the_trail_offset(joint, client):
     assert all(abs(w["derived"]["trail_offset"] - OFFSET) < 3 for w in wins)
     meta = F.read_meta(root, "me", fid)
     assert meta["model"]["name"] == "run_gap_surfaces" and set(meta["heldout_by_surface"]) == {"road", "trail"}
+    # each window's offset time-matched over its own runs: the stored fit is the newest window
+    o = offset.of_fit(F.load_fit(root, "me", fid), meta["surfaces"])
+    assert wins[0]["derived"]["trail_offset"] == pytest.approx(o.value, abs=1e-9)
     tr = client.get(f"/api/p/me/fits/{fid}/trends").json()
     q = {x["key"]: x for x in tr["rolling"]["derived"]}
-    assert q["trail_offset"]["label"].startswith("Trail offset") and len(q["trail_offset"]["mid"]) == 3
+    assert q["trail_offset"]["label"] == RF.LABELS["trail_offset"][0] and len(q["trail_offset"]["mid"]) == 3
+    assert "The trail offset's band is a bootstrap over sessions" in tr["rolling"]["note"]
+    # windows stored before the offset was time-matched say so
+    p = F.fit_dir(root, "me", fid) / "rolling.json"
+    rj = json.loads(p.read_text())
+    p.write_text(json.dumps({k: v for k, v in rj.items() if k != "offset_matched"}))
+    old = client.get(f"/api/p/me/fits/{fid}/trends").json()["rolling"]
+    assert next(x for x in old["derived"] if x["key"] == "trail_offset")["label"] == RF.BY_DATE_LABEL
+    assert "rerun the rolling fit for the time-matched one" in old["note"]
     # the rerun hits the cache and gives the same windows
     again = Ctx(root, params)
     rolling_fit.run(again)

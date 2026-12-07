@@ -11,8 +11,8 @@ delta method, centred on the window's estimate (``core/intervals.py``). Results 
 speed source and the (activity, file size, mtime, flagged and detected stretches, surface under a joint fit,
 weight) of every session with weight, so a repeat recomputes nothing and a new session or a changed flag
 recomputes only the windows it falls in. The bands are computed from the cached ensembles on every run, so a
-repeat also refreshes them. A joint fit's windows report per surface, the trail offset among them
-(``I.derived_values``); a window with runs of one surface only holds the other's curve.
+repeat also refreshes them. A joint fit's windows report per surface, the time-matched trail offset among them
+(``I.derived_values``, ``core.offset``); a window with runs of one surface only holds the other's curve.
 
 The newest window then gets a regular fit's checks (``fit.check_fit``: cross-validation, the fixed-curve
 comparison, the bootstrap), so the stored fit is what a regular fit through the same day would store, with no
@@ -35,6 +35,7 @@ import numpy as np
 from hrmodel.fit import Ensemble, Fit, baselines, fit, jackknife, kernel_weights
 
 from mikes_app.core import intervals as I
+from mikes_app.core import offset as O
 from mikes_app.jobs.kinds.fit import BOOT_SEED, Checks, check_fit
 from mikes_app.server.jsonutil import to_jsonable
 from mikes_app.store import activities as A
@@ -70,11 +71,11 @@ def model_key(model) -> dict:
     return key
 
 
-def bands(model, ens, ess):
+def bands(model, ens, ess, offset=None):
     """68 and 95 % bands of the parameters and derived quantities, where the ensemble supports them."""
     if ens is None or ess < MIN_ESS:
         return None
-    der = I.derived_intervals(model, ens, LEVELS) if hasattr(model, "derived") else {}
+    der = I.derived_intervals(model, ens, LEVELS, offset) if hasattr(model, "derived") else {}
     out = {}
     for level in LEVELS:
         try:
@@ -198,6 +199,9 @@ def run(ctx):
         if newest is None:
             newest, newest_w, newest_dir, newest_kw = f, w, cdir, wkw
         prev = f
+        off = None
+        if joint and I.by_surface(model, f.ensemble):
+            off = O.of_fit(f, surface, n_boot=O.N_BOOT if f.ess >= MIN_ESS else 0)
         ev = {
             "type": "window",
             "date": gd.isoformat(),
@@ -205,10 +209,10 @@ def run(ctx):
             "n_sessions": f.n_sessions,
             "names": list(f.names),
             "theta": f.theta,
-            "derived": I.derived_values(model, f.ensemble, f.derived),
+            "derived": I.derived_values(model, f.ensemble, f.derived, off),
             "h_typ": f.h_typ,
             "cost": f.cost,
-            "bands": bands(model, f.ensemble, f.ess),
+            "bands": bands(model, f.ensemble, f.ess, off),
             "cached": cached,
         }
         entries.append(to_jsonable(ev))
@@ -239,7 +243,7 @@ def run(ctx):
     F.write_baselines(d, [s.id for s in sessions], dates, hs)
     if checks is not None:
         checks.save(d, model, act, act_w)
-    write_json(d / "rolling.json", {"windows": entries[::-1], "bands_version": I.BANDS_VERSION})
+    write_json(d / "rolling.json", {"windows": entries[::-1], "bands_version": I.BANDS_VERSION, "offset_matched": True})
     until = dates_grid[0].isoformat()
     F.write_meta(
         d,

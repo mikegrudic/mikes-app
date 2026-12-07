@@ -35,9 +35,11 @@ Sessions, a menu offers it), and a double-click shows everything again.
 : Numbers that are easier to read than the parameters, at the typical baseline: for runs, the steady heart rate
   at 10:00 and 8:00 per mile GAP, the rise between them, the share of that rise on the fast timescale, and the
   grade factor at ±5 % and ±10 %; for rides, the steady heart rate at 150, 200 and 250 W, the rise from 200 to
-  250 W and its fast share. A fit with separate grade curves gives the run quantities on road and on trail, each
-  at its own surface's typical baseline, and the **trail offset**: the typical trail baseline minus the typical
-  road one. With $s_{\mathrm{t}}$, the steady heart rate on trail includes it.
+  250 W and its fast share. A fit with separate grade curves gives the run quantities on road, at the road runs'
+  typical baseline, and on trail, the **trail offset** above it, and the offset itself: each trail run's baseline
+  minus the road runs' trend at its date, their weighted median, with a bootstrap interval (see
+  [the model](models.md#road-and-trail-together)). A note under the table says how it was found. With
+  $s_{\mathrm{t}}$, the steady heart rate on trail includes it.
 
 **Steady-state heart rate**
 : The heart rate the model settles at for each flat-ground pace (runs) or power (rides), at the typical baseline,
@@ -119,9 +121,11 @@ them, and **All** or a double-click shows everything.
 
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
-  ticked (drawn in the parameter's colour); a fit with separate grade curves includes the trail offset. The band
-  list chooses 68 %, 95 % or both. Bands come from the jackknife and are drawn only where a window holds at least
-  10 effective sessions.
+  ticked (drawn in the parameter's colour); a fit with separate grade curves includes the trail offset, each
+  window's from its own runs. The band list chooses 68 %, 95 % or both. Bands come from the jackknife (the trail
+  offset's from its bootstrap) and are drawn only where a window holds at least 10 effective sessions. A rolling fit
+  made before the offset was matched by date shows the old one, the difference of the typical baselines, until it
+  is run again.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The

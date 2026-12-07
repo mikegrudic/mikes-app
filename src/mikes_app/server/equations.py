@@ -269,8 +269,9 @@ def equations(fit, model, lo, hi, h_band, units: str, colors: dict, label_unit) 
             "the typical one, their weighted median, as the derived quantities and the response use; Trends plots "
             "them all and their trend."
             + (
-                " Trail runs' baselines run higher: the derived quantities are given at each surface's own typical "
-                "baseline, with the trail offset between them."
+                " Trail runs' baselines run higher: the derived quantities are given on road at the road runs' "
+                "typical baseline and on trail the trail offset above it, each trail run measured against the road "
+                "trend at its date."
                 if fit.model_name == "run_gap_surfaces"
                 else ""
             )
