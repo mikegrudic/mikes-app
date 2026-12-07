@@ -179,6 +179,7 @@ def test_ticks_outlast_the_filter_and_the_fit_uses_them_all(lib_fit):
     expect(note).to_have_text("Fit uses the 4 ticked (2 hidden by the filter)")
     expect(head_line).to_contain_text(day("1005"))
     lib.locator(".m-form input[type=number]").nth(1).fill("0")  # bootstrap replicates
+    lib.locator(".m-form select[name=kind]").select_option("single")  # the fixture's runs are from Sept 2026
     with lib.expect_request(lambda r: r.method == "POST" and r.url.endswith("/jobs")) as req:
         lib.get_by_role("button", name="Fit", exact=True).click()
     assert sorted(req.value.post_data_json["params"]["ids"]) == ticked
