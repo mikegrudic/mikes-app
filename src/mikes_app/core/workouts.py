@@ -310,6 +310,12 @@ def parse_workout(text, sport, name=""):
     return Workout(name, sport, tuple(steps)), []
 
 
+def step_lines(text):
+    """Line numbers (from 1) of the steps of ``text``, which parses without errors, in the order of ``written``."""
+    lines = [(n, raw.strip().lower()) for n, raw in enumerate(text.splitlines(), 1)]
+    return [n for n, s in lines if s and not _REPEAT.fullmatch(s)]
+
+
 def format_duration(s):
     """``90s``, ``2min30s``, ``10min``, ``1h30min``."""
     s = float(s)
@@ -404,6 +410,11 @@ def level(target, sport, settings):
     if t.kind == "pace" or t.value in RACE_M:
         raise ValueError("a pace applies to runs")
     return {"easy": EASY_FTP, "jog": EASY_FTP, "threshold": 1.0, "rest": 0.0}[t.value] * settings.ftp
+
+
+def written(workout):
+    """The steps in the order they are written, a repeat's once each."""
+    return [x for s in workout.steps for x in (s.steps if isinstance(s, Repeat) else (s,))]
 
 
 def executed(workout):
