@@ -204,6 +204,10 @@ def test_search_draws_network_and_improving_route_then_stop_keeps_it(app):
     assert "900 ft" in progress.inner_text() and "1,100 ft" in progress.inner_text()
     n = app.evaluate("() => document.querySelector('#route-find .finder-chart canvas') !== null")
     assert n
+    # the y scale fits gains 500-900 and the bound after its first, loose value (1,500), not from zero
+    lo, hi = app.evaluate("() => { const s = document.querySelector('#route-find .finder-chart').chart.u.scales.y; "
+                          "return [s.min, s.max]; }")  # fmt: skip
+    assert 400 < lo < 500 and 1200 < hi < 1400
 
     find.locator(".finder-stop").click()
     app.wait_for_function("document.querySelector('#route-find .finder-stop').textContent === 'Kill'")

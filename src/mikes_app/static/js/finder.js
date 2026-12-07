@@ -316,15 +316,24 @@ export async function mount(el, ctx) {
     h('table', { class: 'kv' }, h('tbody', {},
       h('tr', {}, h('th', {}, 'Gain'), gainEl), h('tr', {}, h('th', {}, 'Bound'), boundEl), h('tr', {}, h('th', {}, 'Elapsed'), elapsedEl))),
     chartEl, statusEl);
+  let job = null, gotRoute = false, stopping = false, clock = null;
+  let nets = {}, latestNet = 0, pendingRoute = null, trace = [[], [], []];
+  // The y range fits the gains and the bound after its first value: the search's first bound is a loose one, often
+  // ten times the gain, and its line may run off the top. Not from zero.
+  const yRange = () => {
+    const bounds = trace[2].filter((v) => v != null);
+    const vals = [...trace[1], ...(bounds.length > 1 ? bounds.slice(1) : bounds)].filter(Number.isFinite);
+    if (!vals.length) return [0, 1];
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = Math.max(0.08 * (hi - lo), 0.01 * hi, 1);
+    return [lo - pad, hi + pad];
+  };
   const plot = chart(chartEl, {
     height: 110,
     series: [{ label: 'Gain', color: VGA.navy, step: 'after', width: 2 }, { label: 'Bound', color: VGA.maroon, step: 'after', dash: [4, 3] }],
     x: { label: 'seconds', format: schema.chart?.x_format },
-    y: { label: u.climb, format: schema.chart?.y_format },
+    y: { label: u.climb, format: schema.chart?.y_format, range: () => yRange() },
   });
-
-  let job = null, gotRoute = false, stopping = false, clock = null;
-  let nets = {}, latestNet = 0, pendingRoute = null, trace = [[], [], []];
 
   function body() {
     const b = { ...st.advanced, start: st.starts.filter((s) => s.trim()) };
