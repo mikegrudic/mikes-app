@@ -202,7 +202,7 @@ def test_a_step_that_would_break_a_record_is_highlighted(app, tmp_path):
     gutter = app.locator(".pred-gutter .warn")
     expect(gutter).to_have_text(["*2"])
     expect(gutter).to_have_css("background-color", OLIVE)
-    text = re.compile(r"5:00 from 0:00 to 5:00 \(line 2\) at \d+:\d\d /mi GAP: faster than your best 5:00 "
+    text = re.compile(r"5:00 from 0:00 to 5:00 \(line 2\) at \d+:\d\d /mi GAP: faster than your best 5:00 GAP "
                       r"\(\d+:\d\d /mi, \d{4}-\d\d-\d\d\)$")  # fmt: skip
     expect(gutter).to_have_attribute("title", text)
     warnings = app.locator(".pred-warnings")
@@ -248,7 +248,7 @@ def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp
     type_workout(app, f"10min easy\n1min @ {mmss(rep)}/mi\n30s @ {mmss(flt)}/mi\n1min @ {mmss(rep)}/mi\n5min easy\n")
     gutter = app.locator(".pred-gutter .warn")
     expect(gutter).to_have_text(["*2", "*3", "*4"])
-    what = re.compile(r"^2:\d\d from 10:00 to 12:\d\d \(lines 2–4\) at \d:\d\d /mi GAP: faster than your best 2:\d\d ")
+    what = re.compile(r"^2:\d\d from 10:00 to 12:\d\d \(lines 2–4\) at \d:\d\d /mi GAP: faster than your best 2:\d\d GAP ")
     for k in range(3):
         expect(gutter.nth(k)).to_have_attribute("title", what)
     expect(app.locator(".pred-warnings li")).to_have_text([re.compile(r"^\* " + what.pattern[1:])])
@@ -270,7 +270,7 @@ def test_intervals_that_together_beat_a_best_are_hatched_on_the_preview(app, tmp
     box = plot.locator(".u-over").bounding_box()
     tip = plot.locator(".chart-tip")
     app.mouse.move(box["x"] + box["width"] * 11.25 / 17.5, box["y"] + box["height"] / 2)
-    name = r"2:\d\d at \d:\d\d /mi GAP: faster than your best 2:\d\d, \d:\d\d /mi"
+    name = r"2:\d\d at \d:\d\d /mi GAP: faster than your best 2:\d\d GAP, \d:\d\d /mi"
     expect(tip).to_have_text(re.compile(rf"^11:\d\d\nPace \(/mi\) \d:\d\d /mi\n  {name}$"))
     app.mouse.move(box["x"] + box["width"] * 5 / 17.5, box["y"] + box["height"] / 2)
     expect(tip).to_have_text(re.compile(r"^\d:\d\d\nPace \(/mi\) 10:00 /mi$"))

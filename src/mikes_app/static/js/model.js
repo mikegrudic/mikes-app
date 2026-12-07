@@ -2,7 +2,7 @@
 // stored fit fill the rest.
 // Every number and string shown comes from the server; this module only lays out and draws.
 
-import { h, clear, load, save, saveBlob, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable } from './ui.js';
+import { h, clear, load, save, saveBlob, tabs, dialog, messageBox, confirmBox, promptBox, popupMenu, renderTable, gapTap } from './ui.js';
 import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
@@ -30,7 +30,7 @@ const DEFAULTS = {
   sport: 'run', model: 'builtin', surface: 'road', kind: 'boxcar', days: '', from: '', until: '', robust: false, hourly: false,
   slow: true, cad_form: 'linear', threshold: false, fit_p_d: false, separate_curves: false, trail_delta: true, tau_hr: true, steep_linear: true, n_boot: 200, step_days: 7, showExcluded: true, tau: 'auto',
   quantity: 'HR_10', raw: false, level: '68', trendFrom: '', trendThrough: '',
-  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '',
+  effFrom: '', effThrough: '', effCmp: '', effCmpFrom: '', effCmpThrough: '', effSurface: '', effMono: true, effCap: true, effSessions: '', effIn: 'gap',
   libSort: { key: 'date_str', dir: -1 },
 };
 const FILTER_TIP = 'Show only the activities whose date, type, place, heart-rate source or exclusion reason contain every '
@@ -975,6 +975,9 @@ export async function mount(el, ctx) {
   // runs of one surface; until chosen here, the selected fit's
   const surfSel = h('select', { 'aria-label': 'Surface' }, EFFORT_SURFACES.map(([v, l]) => h('option', { value: v }, l)));
   const surfBox = h('span', { class: 'm-effsurf' }, h('label', {}, 'Surface '), surfSel);
+  // runs' pace: GAP, or TAP when the fit has a Tap (the server says why not, and answers in GAP)
+  const effIn = gapTap('Pace', st.effIn, (v) => { st.effIn = v; keep(); renderView(); });
+  const effInBox = h('span', { class: 'm-effin' }, h('label', {}, 'Pace '), effIn.el);
   for (const [inp, k] of [[surfSel, 'effSurface'], [cmpSel, 'effCmp'], [cmpFromIn, 'effCmpFrom'], [cmpThroughIn, 'effCmpThrough']]) {
     inp.addEventListener('change', () => { st[k] = inp.value; keep(); renderView(); });
   }
@@ -1002,8 +1005,8 @@ export async function mount(el, ctx) {
     surfBox.hidden = fits.find((f) => f.id === fitId)?.sport !== 'run';
     if (st.effSurface) surfSel.value = st.effSurface;
     const capBox = check('effCap', 'Capability estimate', { onchange: () => renderView() });
-    capBox.hidden = surfBox.hidden; // runs only
-    return h('div', { class: 'toolbar m-range' }, surfBox, h('label', {}, 'Sessions '), sessSel,
+    capBox.hidden = effInBox.hidden = surfBox.hidden; // runs only
+    return h('div', { class: 'toolbar m-range' }, surfBox, effInBox, h('label', {}, 'Sessions '), sessSel,
       h('span', { class: 'm-effdates' }, effFromIn, h('label', {}, '–'), effThroughIn), // so later labels are not greyed with them
       h('label', { class: 'm-cmplabel' }, 'Compare with '), cmpSel, cmpDates,
       check('effMono', 'Monotone', { onchange: () => renderView() }), capBox);
@@ -1051,6 +1054,7 @@ export async function mount(el, ctx) {
     const e = await ctx.api.get(ctx.p(`/fits/${fitId}/efforts?${q}`), { quiet: true }).catch((err) => ({ error: err.message }));
     if (token !== viewToken) return;
     if (e.in_force?.surface) surfSel.value = e.in_force.surface;
+    if (e.mode) effIn.set(e.mode, e.tap_why);
     if (e.in_force && (effMode() === 'range' || effMode() === 'fit')) {
       // the dates in force, from the selected fit
       effFromIn.value = e.in_force.from || '';
@@ -1115,7 +1119,7 @@ export async function mount(el, ctx) {
     });
   }
 
-  const effortsQuery = () => new URLSearchParams({ sessions: effMode(), monotone: st.effMono ? 'true' : 'false', capability: st.effCap ? 'true' : 'false', surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
+  const effortsQuery = () => new URLSearchParams({ mode: st.effIn, sessions: effMode(), monotone: st.effMono ? 'true' : 'false', capability: st.effCap ? 'true' : 'false', surface: st.effSurface, from: st.effFrom, through: st.effThrough, compare: st.effCmp, cmp_from: st.effCmpFrom, cmp_through: st.effCmpThrough });
 
   // The table from the monotone curve; a row opens the session that set it. Under a plot it folds under its
   // heading; in a side column the column folds instead.

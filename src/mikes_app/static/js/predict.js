@@ -1,7 +1,7 @@
 // Predict tab: a workout (typed, imported or saved) or a route with its saved pacing plan, a fit, a date and a
 // baseline -> the HR forecast with stippled bands and a table per step. Every number comes from the server.
 
-import { h, clear, load, save, debounce, dialog, confirmBox, promptBox, renderTable } from './ui.js';
+import { h, clear, load, save, debounce, dialog, confirmBox, promptBox, renderTable, gapTap } from './ui.js';
 import { chart, VGA } from './chart.js';
 import { openRoute } from './routes.js';
 
@@ -66,6 +66,7 @@ export function mount(el, ctx) {
   for (const r of [sportRun, sportRide]) r.input.addEventListener('change', () => {
     sport = r.input.value;
     save('predict-sport', sport);
+    recordsRow.hidden = sport !== 'run';
     reparse();
     loadFits();
   });
@@ -91,6 +92,16 @@ export function mount(el, ctx) {
   });
   const errorList = h('ul', { class: 'pred-errors' });
   const warningList = h('ul', { class: 'pred-warnings' });
+  // the Best efforts curve a run workout's records are checked against; without the fit's Tap the server uses GAP
+  let recordsIn = load('predict-records-in', 'gap');
+  const recordsSwitch = gapTap('Records in', recordsIn, (v) => {
+    recordsIn = v;
+    save('predict-records-in', v);
+    reparse();
+    if (lastResult) predict();
+  });
+  const recordsRow = h('div', { class: 'field-row pred-row pred-records-in', hidden: sport !== 'run' },
+    h('span', { class: 'pred-label' }, 'Records in'), recordsSwitch.el);
   const importNotes = h('div', { class: 'pred-notes', hidden: true });
   const previewPlot = h('div', { class: 'pred-preview-plot' });
   const previewHead = h('div', { class: 'strip-head' }, h('span', { class: 'pred-preview-label' }), h('span', { class: 'pred-totals' }));
@@ -103,7 +114,7 @@ export function mount(el, ctx) {
     h('div', { class: 'button-row pred-buttons' }, newBtn, saveBtn, saveAsBtn, delBtn, importBtn),
     h('div', { class: 'field-row pred-row' }, h('span', { class: 'pred-label' }, 'Sport'), sportRun.el, sportRide.el),
     h('div', { class: 'pred-editor' }, gutter, editor),
-    errorList, warningList, importNotes, preview, syntax);
+    errorList, recordsRow, warningList, importNotes, preview, syntax);
   const useBtn = btn('Use on a route…', () => useOnRoute(ctx, editor.value, sport, load('route:' + ctx.pid) || routeSel.value),
     "Hold a route's Pacing Plan to this workout, step by step");
   workoutBox.insertBefore(h('div', { class: 'button-row pred-use' }, useBtn), errorList);
@@ -246,7 +257,7 @@ export function mount(el, ctx) {
     const fit = sport === 'run' && fitSel.dataset.sport === 'run' ? fitSel.value || null : null;
     let r;
     try {
-      r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value, fit }, { quiet: true });
+      r = await ctx.api.post(ctx.p('/workouts/parse'), { sport, text: editor.value, fit, records_in: recordsIn }, { quiet: true });
     } catch (e) {
       if (my === parseSeq) {
         clear(errorList, h('li', {}, e.message));
@@ -259,6 +270,7 @@ export function mount(el, ctx) {
     clear(errorList, r.errors.map((e) => h('li', {}, e.line ? h('b', {}, `Line ${e.line}: `) : null, e.message)));
     clear(warningList, r.warnings.map((w) => h('li', {}, h('b', {}, '*'), ' ', w.text)));
     warningList.title = r.records_note || '';
+    if (r.records_in) recordsSwitch.set(r.records_in, r.records_tap_why);
     editor.classList.toggle('has-errors', !r.ok);
     previewChart?.destroy();
     previewChart = null;
@@ -289,6 +301,7 @@ export function mount(el, ctx) {
   function setSport(s) {
     sport = s;
     save('predict-sport', s);
+    recordsRow.hidden = s !== 'run';
     sportRun.input.checked = s === 'run';
     sportRide.input.checked = s === 'ride';
   }
@@ -467,6 +480,7 @@ export function mount(el, ctx) {
       baseline: manual ? { mode: 'manual', bpm: manualIn.value === '' ? null : Number(manualIn.value) } : { mode: 'forecast' },
       threshold_bpm: thresholdIn.value === '' ? null : Number(thresholdIn.value),
       outer: outerCb.checked,
+      records_in: recordsIn,
     };
     predictBtn.disabled = true;
     root.classList.add('busy');

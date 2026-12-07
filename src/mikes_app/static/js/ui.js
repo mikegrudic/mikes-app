@@ -520,3 +520,28 @@ function iconEl(name) {
   d.innerHTML = ICONS[name] || ICONS.info;
   return d;
 }
+
+export const TAP_TIP = 'TAP: trail at the flat-road pace with the same steady heart rate, road at its GAP. A steady '
+  + 'heart-rate equivalence, so for short all-out efforts it can overstate trail ability.';
+let gapTapN = 0;
+
+// A GAP | TAP pair of radios for best efforts. set(mode, why) checks mode (when given) and greys TAP with why.
+export function gapTap(label, value, onChange) {
+  const name = `gaptap-${++gapTapN}`;
+  const inputs = {}, labels = {};
+  const parts = [['gap', 'GAP', 'Grade-adjusted pace, by the fit’s grade factor'], ['tap', 'TAP', TAP_TIP]].flatMap(([v, text, tip]) => {
+    inputs[v] = h('input', { type: 'radio', name, value: v, id: `${name}-${v}`, checked: v === value });
+    inputs[v].addEventListener('change', () => onChange(v));
+    labels[v] = h('label', { for: inputs[v].id, title: tip }, text);
+    return [inputs[v], labels[v]];
+  });
+  const el = h('span', { class: 'gap-tap', role: 'radiogroup', 'aria-label': label }, parts);
+  return {
+    el, inputs, labels,
+    set(mode, why) {
+      inputs.tap.disabled = !!why;
+      labels.tap.title = why || TAP_TIP;
+      if (mode) inputs[mode].checked = true;
+    },
+  };
+}

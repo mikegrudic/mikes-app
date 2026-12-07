@@ -186,3 +186,4 @@ body.phone .m-table th:nth-child(1) { width: 30px !important; }
 body.phone .m-table th:nth-child(3) { width: 90px !important; }
 body.phone .m-table th:nth-child(4), body.phone .m-table th:nth-child(5) { width: 66px !important; }
 body.phone .m-table th:nth-child(6), body.phone .m-table th:nth-child(8) { width: 22px !important; } /* 7: Place */
+.m-effin { display: inline-flex; align-items: center; margin: 0 6px; }

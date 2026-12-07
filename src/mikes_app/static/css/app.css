@@ -294,3 +294,5 @@ body.phone .layer-picker { width: 240px; }
 .settings-num { width: 64px; }
 .settings-default { margin-left: 6px; }
 .settings-help { margin: 2px 0 0 0; color: #404040; }
+.gap-tap { display: inline-flex; align-items: center; gap: 0; }
+.gap-tap input[type=radio] + label { margin-right: 6px; }
