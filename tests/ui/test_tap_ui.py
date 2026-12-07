@@ -3,6 +3,7 @@ linked target like the others, with Average TAP and delta among the numbers."""
 
 import importlib.util
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -69,8 +70,13 @@ def test_average_tap_target(app, import_route, tmp_path):
     expect(app.locator(".plan-driver")).to_have_text("Even GAP · Typed: average TAP")
     # a road grade adjustment: no trail, so the TAP is the GAP
     expect(app.locator("input.plan-target[name=gap]")).to_have_value("11:00")
-    expect(metric(app, "delta")).to_contain_text(" m/s (")
-    assert "trail offset" in app.locator(".plan-metric[data-key=delta]").get_attribute("title")
+    # trail GAP at the average TAP, in the plan's units with its interval; δ and the offset are in the tooltip
+    trail_gap = app.locator(".plan-metric[data-key=trail_gap]")
+    expect(trail_gap.locator(".plan-metric-label")).to_have_text("Trail GAP at TAP")
+    expect(metric(app, "trail_gap")).to_have_text(re.compile(r"^\d+:\d\d /mi \(\d+:\d\d–\d+:\d\d\)$"))
+    tip = trail_gap.get_attribute("title")
+    assert "trail offset" in tip and re.search(r"\d+:\d\d /mi slower than the TAP \(δ = \d\.\d\d m/s, ", tip)
+    expect(metric(app, "delta")).to_have_count(0)
 
     # a searched route, road and trail: TAP drives slower trail, so GAP is slower than TAP
     searched_route(app, root, fid)

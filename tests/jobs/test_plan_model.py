@@ -180,7 +180,8 @@ def test_a_chosen_curve_changes_the_gap_only(env, client):
     assert strava["settings"]["curve"] == "strava" and strava["model"]["id"] == env.joint
     assert strava["notes"]["model"] == f"GAP: Strava; TAP and heart rate: {name_of(env, env.joint)}."
     assert metric(strava, "flat")["value"] != metric(model, "flat")["value"]
-    assert metric(strava, "delta")["value"] == metric(model, "delta")["value"]  # the model's trail offset
+    assert metric(strava, "trail_gap")["delta"] == metric(model, "trail_gap")["delta"]  # the model's trail offset
+    assert metric(strava, "trail_gap")["str"] == metric(model, "trail_gap")["str"]
     hr = hr_of(client, env.labelled, curve="strava", target=GAP)
     assert hr["notes"][1].startswith(f"Fit: {name_of(env, env.joint)}")
 
@@ -219,7 +220,7 @@ def test_a_joint_model_pairs_a_found_route_planned_ordinarily(env, client):
     assert np.array_equal(c.road, R.load_searched(env.root, "me", env.found)["road"])
     p = plan_of(client, env.found, target=TAP)
     assert p["notes"]["model"].endswith("its road and trail curves by stretch.")
-    assert "the trail the search found" in metric(p, "delta")["tip"]
+    assert "the trail the search found" in metric(p, "trail_gap")["tip"]
     assert any("as the search found it" in n for n in hr_of(client, env.found, target=TAP)["notes"])
     # flags that do not fit the GPX's points: none, so one curve
     r = Ctx(env.root, "me", env.resampled, PlanSettingsIn(target=TAP))

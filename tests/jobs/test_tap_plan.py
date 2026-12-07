@@ -2,6 +2,7 @@
 heart-rate strip of a searched route that is half road and half trail. Synthetic runs as test_joint_surfaces'."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from mikes_app.core import offset as O
 from mikes_app.core.gpx import Track, write_gpx
 from mikes_app.jobs.kinds import fit as fit_kind
+from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.server.routes_plan import tap_source
 from mikes_app.store import fits as F
@@ -50,6 +52,11 @@ def by_key(rows):
     return {m["key"]: m for m in rows}
 
 
+def secs(mmss: str) -> int:
+    m, s = mmss.split(":")
+    return 60 * int(m) + int(s)
+
+
 def plan_of(client, rid, status=200, **body):
     r = client.post(f"/api/p/me/routes/{rid}/plan", json=body)
     assert r.status_code == status, r.text
@@ -69,7 +76,7 @@ def test_tap_needs_a_joint_fit(joint, client):
         F.set_current(root, "me", "run", fid)
     j = plan_of(client, rid)
     assert j["targets"]["tap"]["available"] and j["targets"]["tap"]["why"] is None
-    assert {"tap", "delta"} <= set(by_key(j["metrics"]))
+    assert {"tap", "trail_gap"} <= set(by_key(j["metrics"])) and "delta" not in by_key(j["metrics"])
 
 
 def test_all_trail_plan(joint, client):
@@ -83,8 +90,20 @@ def test_all_trail_plan(joint, client):
     fit = F.load_fit(root, "me", fid)
     delta = O.of_fit(fit, F.read_meta(root, "me", fid)["surfaces"]).value / fit.theta[0]
     m = by_key(j["metrics"])
-    assert m["tap"]["str"] == "10:00 /mi" and m["delta"]["value"] == pytest.approx(delta, rel=1e-9)
-    assert m["delta"]["str"].endswith(")") and "m/s (" in m["delta"]["str"]  # with its interval
+    tg = m["trail_gap"]  # trail GAP at the average TAP: slower than it by delta, in the plan's units
+    assert m["tap"]["str"] == "10:00 /mi" and tg["delta"] == pytest.approx(delta, rel=1e-9)
+    assert tg["label"] == "Trail GAP at TAP" and tg["value"] == pytest.approx(1 / (U - delta), rel=1e-9)
+    mid, lo, hi = re.fullmatch(r"(\d+:\d\d) /mi \((\d+:\d\d)–(\d+:\d\d)\)", tg["str"]).groups()  # with its interval
+    assert mid == fmt.pace(1 / (U - delta), "imperial").split()[0] and secs(lo) < secs(mid) < secs(hi)
+    # the interval is delta's, as trail GAP at the same TAP
+    tap, _ = tap_source(root, "me", fid)
+    d_lo, d_hi = np.quantile([tap.delta(U, k) for k in range(tap.n_draws)], [0.16, 0.84])
+    assert [lo, hi] == [fmt.pace(1 / (U - d), "imperial").split()[0] for d in (d_lo, d_hi)]
+    slower = fmt.pace(1 / (U - delta) - 1 / U, "imperial")
+    assert f"{slower} slower than the TAP (δ = {delta:.2f} m/s, {d_lo:.2f}–{d_hi:.2f})" in tg["tip"]
+    km = by_key(plan_of(client, rid, curve=cid, target=TAP, units="metric")["metrics"])["trail_gap"]  # 10:00 /km
+    assert km["value"] == pytest.approx(1 / (1000 / 600 - delta), rel=1e-9)
+    assert km["str"].startswith(fmt.pace(km["value"], "metric") + " (") and "/km slower than the TAP" in km["tip"]
     assert m["time"]["value"] == pytest.approx(m["flat"]["value"] / (U - delta), rel=1e-9)  # GAP at TAP - delta
     assert j["targets"]["driver"] == "tap" and j["targets"]["time"]["interval"]  # delta's spread reaches the time
     assert j["interval_label"] == "grade-model and trail-offset uncertainty"

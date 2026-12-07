@@ -615,7 +615,8 @@ def metrics(c: Ctx) -> list[dict]:
     if p.avg_tap_s_per_m is not None:
         if held != "tap":
             add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
-        add("delta", "Trail δ", p.tap_delta, tap_delta_str(c), tap_delta_tip(c))
+        add("trail_gap", "Trail GAP at TAP", trail_gap(c), trail_gap_str(c), trail_gap_tip(c))
+        rows[-1]["delta"] = p.tap_delta
     return rows
 
 
@@ -670,25 +671,41 @@ def recorded_out(c: Ctx) -> dict | None:
     }
 
 
-def tap_delta_str(c: Ctx) -> str:
-    p = c.plan
-    ci = p.tap_delta_ci
-    return f"{p.tap_delta:.2f} m/s" + (f" ({ci[0]:.2f}–{ci[1]:.2f})" if ci else "")
+def trail_gap(c: Ctx, delta: float | None = None) -> float | None:
+    """Trail GAP (s/m) at the plan's average TAP: slower than the TAP by ``delta`` (m/s), by default the plan's.
+    None when delta is the TAP's whole speed or more, so no trail GAP matches it."""
+    w = 1.0 / c.plan.avg_tap_s_per_m - (c.plan.tap_delta if delta is None else delta)
+    return 1.0 / w if w > 0 else None
 
 
-def tap_delta_tip(c: Ctx) -> str:
+def trail_gap_str(c: Ctx) -> str:
+    """``16:01 /mi (15:08–17:23)``: the interval is delta's, as trail GAP at the same average TAP."""
+    ci = c.plan.tap_delta_ci
+    lo, hi = (trail_gap(c, d) for d in ci) if ci else (None, None)
+    rng = pace_range(lo, hi, c.units) if lo is not None and hi is not None else None
+    return with_range(fmt.pace(trail_gap(c), c.units), rng)
+
+
+def trail_gap_tip(c: Ctx) -> str:
     p, t = c.plan, c.tap
-    u = 1.0 / p.avg_tap_s_per_m
     found = "the search found" if c.road_from == "search" else "OpenStreetMap shows"
     where = {"segments": f"on the trail {found}", "trail": "on all of it: its grade adjustment is a trail one",
              "road": "nowhere: its grade adjustment is a road one"}[t.surface]  # fmt: skip
-    trail_gap = fmt.pace(1.0 / (u - p.tap_delta), c.units) if u > p.tap_delta else fmt.MISSING
+    ci = p.tap_delta_ci
+    delta = f"δ = {p.tap_delta:.2f} m/s" + (f", {ci[0]:.2f}–{ci[1]:.2f}" if ci else "")
+    gap = trail_gap(c)
+    if gap is None:
+        what = ("No trail GAP has the steady heart rate of flat road at the average TAP: the trail offset alone is "
+                f"more ({delta}).")  # fmt: skip
+    else:
+        slower = fmt.pace(gap - p.avg_tap_s_per_m, c.units)
+        what = (f"The trail GAP with the steady heart rate of flat road at the average TAP: {slower} slower than the "
+                f"TAP ({delta}).")  # fmt: skip
     over = "the fit's draws" if t.fitted else "the fit's draws and the offset's bootstrap"
-    lvl = f" Interval: {round(100 * c.settings.level)} % over {over}." if p.tap_delta_ci else ""
+    lvl = f" Interval: {round(100 * c.settings.level)} % over {over}." if ci else ""
     off = "trail offset Δ, fitted on trail stretches" if t.fitted else "trail offset"
-    return (f"How much slower trail runs than the TAP, in flat-equivalent speed, for the same steady heart rate: the "
-            f"model's {off}, {t.offset:+.1f} bpm, over its heart rate per unit of effort at this "
-            f"pace. Trail GAP at the average TAP: {trail_gap}. This plan counts trail {where}.{lvl}")  # fmt: skip
+    return (f"{what} δ is the model's {off}, {t.offset:+.1f} bpm, over its heart rate per unit of effort at this "
+            f"pace. This plan counts trail {where}.{lvl}")  # fmt: skip
 
 
 def split_rows(c: Ctx, actual: bool) -> list[dict]:

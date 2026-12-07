@@ -253,9 +253,9 @@ def test_a_labelled_route_plans_trail_where_the_map_shows_it(lib, fits):
         assert label_job.run(sl.Ctx(root))["routes"] == 1
     with TestClient(create_app(root)) as c:
         p = c.post(f"/api/p/me/routes/{rid}/plan", json={"target": {"field": "tap", "text": "10:00"}}).json()
-        assert {r["key"] for r in p["metrics"]} >= {"tap", "delta"}
+        assert {r["key"] for r in p["metrics"]} >= {"tap", "trail_gap"}
         assert p["surface"][0][2] == "road" and p["surface"][-1][2] in ("trail", "dirt")  # the track at the end
-        delta = next(r for r in p["metrics"] if r["key"] == "delta")
+        delta = next(r for r in p["metrics"] if r["key"] == "trail_gap")
         assert "OpenStreetMap shows" in delta["tip"] and "Δ" in delta["tip"]
         hr = c.post(f"/api/p/me/routes/{rid}/plan/hr", json={}).json()
         assert hr["ok"] and any("as OpenStreetMap shows it" in n for n in hr["notes"])

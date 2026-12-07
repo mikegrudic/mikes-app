@@ -252,9 +252,10 @@ Average GAP
 Initial and Final GAP, pace or TAP
 : Where the fatigue trend of the held pace starts and ends. Without fatigue both are its average.
 
-Average TAP, Trail δ
-: Under a fit with road and trail curves: the average TAP, and $\delta$ at it in m/s with its interval over the
-  fit's draws and the offset's bootstrap. Hovering δ gives the offset and the trail GAP at the average TAP.
+Average TAP, Trail GAP at TAP
+: Under a model with road and trail grade curves: the average TAP, and the trail GAP that matches it, slower by
+  $\delta$. The interval is $\delta$'s, over the fit's draws and the offset's bootstrap. The tooltip gives $\delta$
+  as a pace difference and in m/s, and the trail offset.
 
 Distance, Time, Average pace and Average speed are the whole plan's. With intervals, each number that depends on the
 grade adjustment shows its range.
