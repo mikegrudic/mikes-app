@@ -15,6 +15,9 @@ with the factor without it. Technical sections belong to the terrain and so are 
 TAP (terrain-adjusted pace, ``Tap``) is a flat-road-equivalent pace: trail runs at the grade-adjusted speed whose
 steady heart rate, the trail offset included, is that of flat road at the TAP.
 
+A route recorded with timestamps also gets the recording's own pace, GAP and TAP (``Overlay``, ``Recorded``): in
+the plan's grade model, but apart from its target and hold.
+
 numpy and the standard library only, so the planner can also run in the browser (Pyodide).
 """
 
@@ -46,6 +49,11 @@ WAYPOINT_RADIUS_M = 100.0  # a track point this close to a waypoint is a visit
 WAYPOINT_MERGE_M = 500.0  # visits to one waypoint closer than this along the route are one visit
 OVERLAY_GRID_S = 5.0
 OVERLAY_HALF_WINDOW_S = 30.0  # centred difference over +-30 s so 1 Hz GPS jitter does not swamp the pace
+# Standing still, GNSS Doppler noise of about 0.05 m/s per axis (open sky) gives the watch's speed a Rayleigh
+# spread, and the +-2 s distance difference its average: both stay under 0.2 m/s for 99.97 % of samples or more.
+# Under trees (0.1 m/s) a few percent get through, as isolated points that draw no line. Real movement is well
+# above: 1 mph is 0.45 m/s, 70 min/mi 0.38 m/s.
+STOPPED_M_PER_S = 0.2  # a recorded speed under this is standing still: 134:07 /mi, 83:20 /km
 
 
 # ---------------------------------------------------------------- profile
@@ -227,6 +235,14 @@ class Tap:
         """delta: TAP speed u less the trail GAP speed it matches."""
         return u - self.trail_speed(u, j)
 
+    def tap_speed(self, w) -> np.ndarray:
+        """trail_speed's inverse at the estimate, per element of w: the TAP speed whose trail GAP speed is w > 0; 0
+        where none is that slow (a negative offset)."""
+        off, k, slow, p_d = self._params()
+        y = k * w + slow * np.maximum(0.0, w - p_d) + off  # _rise(w) + off: flat road's rise at the TAP
+        k = max(k, 1e-9)
+        return np.maximum(0.0, np.where(y <= k * p_d, y / k, p_d + (y - k * p_d) / (k + slow)))
+
     def trail_mask(self, profile) -> np.ndarray:
         """Per segment: on trail."""
         n = len(profile.distance) - 1
@@ -286,6 +302,36 @@ class Steps:
     gap_pace_s_per_m: np.ndarray  # distance-weighted mean of the per-point GAP pace
 
 
+def _per(time_s, length_m):
+    """Time per metre; None without a length."""
+    return time_s / length_m if length_m else None
+
+
+@dataclass(eq=False)
+class Recorded:
+    """The recording's totals over the profile's segments. Moving segments are those covered at STOPPED_M_PER_S or
+    faster. Flat-equivalent distance is by the plan's unbiased factor with technical sections. TAP-equivalent
+    distance, with a Tap: each moving segment's TAP speed times its time, where the TAP speed is the segment's GAP
+    speed on road and, on trail, the speed whose Tap.trail_speed is the segment's GAP speed; stopped segments add
+    none."""
+
+    elapsed_s: float
+    moving_s: float
+    distance_m: float
+    moving_m: float
+    flat_m: float
+    moving_flat_m: float
+    tap_m: float | None = None
+
+    def averages(self, moving=False):
+        """(pace, GAP, TAP), s/m, over the elapsed or the moving time; None where there is no such figure."""
+        if moving:
+            t, d, f = self.moving_s, self.moving_m, self.moving_flat_m
+        else:
+            t, d, f = self.elapsed_s, self.distance_m, self.flat_m
+        return _per(t, d), _per(t, f), _per(t, self.tap_m)
+
+
 @dataclass(eq=False)
 class Overlay:
     """Actual pace from the GPX timestamps."""
@@ -300,6 +346,11 @@ class Overlay:
     step_pace_s_per_m: np.ndarray  # per-unit averages on Plan.steps.edges_m
     step_vspeed_m_per_s: np.ndarray
     step_gap_pace_s_per_m: np.ndarray
+    recorded: Recorded
+    # with a Tap: the cumulative TAP-equivalent distance at the timed points (see Recorded), and per unit the time
+    # over it
+    tap_m: np.ndarray | None = None
+    step_tap_pace_s_per_m: np.ndarray | None = None
 
 
 @dataclass(eq=False)
@@ -562,7 +613,33 @@ def _mark_times(distance, elapsed, ends):
     return np.array(cum), np.array(dur)
 
 
-def _overlay(profile, factor, edges):
+def _recorded(profile, seg_factor, valid, tap, trail):
+    """(Recorded, the cumulative TAP-equivalent distance at the timed points or None without a Tap), from the first
+    timed point to the last; points between timed ones take times interpolated by distance."""
+    i0, i1 = np.flatnonzero(valid)[[0, -1]]
+    dist, time_s, ok = profile.distance[i0 : i1 + 1], profile.time_s[i0 : i1 + 1], valid[i0 : i1 + 1]
+    t = np.where(ok, time_s, np.interp(dist, dist[ok], time_s[ok]))
+    dt, ds = np.diff(t), np.diff(dist)
+    flat = seg_factor[i0:i1] * ds
+    moving = ds >= STOPPED_M_PER_S * dt
+    tap_ds = None
+    if tap is not None:
+        tap_ds = np.where(moving, flat, 0.0)  # moving road, and a segment in no time, count their flat distance
+        on = moving & trail[i0:i1] & (dt > 0)
+        tap_ds[on] = tap.tap_speed(flat[on] / dt[on]) * dt[on]
+    rec = Recorded(
+        elapsed_s=float(t[-1] - t[0]),
+        moving_s=float(np.sum(dt[moving])),
+        distance_m=float(dist[-1] - dist[0]),
+        moving_m=float(np.sum(ds[moving])),
+        flat_m=float(np.sum(flat)),
+        moving_flat_m=float(np.sum(flat[moving])),
+        tap_m=None if tap_ds is None else float(np.sum(tap_ds)),
+    )
+    return rec, None if tap_ds is None else np.r_[0.0, np.cumsum(tap_ds)][ok]
+
+
+def _overlay(profile, factor, seg_factor, edges, tap=None, trail=None):
     valid = np.isfinite(profile.time_s)
     if not np.any(valid):
         return None
@@ -582,6 +659,7 @@ def _overlay(profile, factor, edges):
         vspeed = np.where(dt > 0, dz / dt, np.nan)
     d_grid = np.interp(t_grid, t, d)
     gap_pace = pace / np.interp(d_grid, profile.distance, factor)
+    recorded, tap_m = _recorded(profile, seg_factor, valid, tap, trail)
     return Overlay(
         time_s=t,
         distance_m=d,
@@ -593,6 +671,9 @@ def _overlay(profile, factor, edges):
         step_pace_s_per_m=_bin_avg_rate(t, d, d, edges),
         step_vspeed_m_per_s=_bin_avg_rate(z, t, d, edges),
         step_gap_pace_s_per_m=_bin_avg_dist_weighted(gap_pace, d_grid, edges),
+        recorded=recorded,
+        tap_m=tap_m,
+        step_tap_pace_s_per_m=None if tap_m is None else _bin_avg_rate(t, tap_m, d, edges),
     )
 
 
@@ -848,7 +929,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         waypoint_marks=wp_marks,
         splits=splits,
         steps=steps,
-        overlay=_overlay(profile, factor, edges) if timed else None,
+        overlay=_overlay(profile, factor, seg_factor, edges, tap, trail) if timed else None,
         timed=timed,
     )
 

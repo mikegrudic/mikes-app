@@ -8,13 +8,9 @@ import math
 
 import numpy as np
 
+from mikes_app.core.pacing import STOPPED_M_PER_S  # the planner's, which counts a recording's stops too
 from mikes_app.core.workouts import UNIT_M
 
-# Standing still, GNSS Doppler noise of about 0.05 m/s per axis (open sky) gives the watch's speed a Rayleigh
-# spread, and the +-2 s distance difference its average: both stay under 0.2 m/s for 99.97 % of samples or more.
-# Under trees (0.1 m/s) a few percent get through, as isolated points that draw no line. Real movement is well
-# above: 1 mph is 0.45 m/s, 70 min/mi 0.38 m/s.
-STOPPED_M_PER_S = 0.2  # 134:07 /mi, 83:20 /km
 # Round paces (min per unit) for axis ticks: the original web calculator's, then slower for hiking and scrambling.
 PACE_TICKS = {
     "mi": (4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180),
