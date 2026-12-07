@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from mikes_app.core.pacing import STOPPED_M_PER_S, Tap
+
 MAX_S = 48 * 3600  # the longest duration on the grid
 GRID_POINTS = 360  # log-spaced points from 1 s to MAX_S, about 70 per decade, before rounding to whole seconds
 KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 14400, 28800)  # always on the grid
@@ -31,6 +33,18 @@ def duration_grid() -> np.ndarray:
 
 
 DURATIONS = duration_grid()
+
+
+def tap_effort(w: np.ndarray, trail: np.ndarray, tap: Tap, j=None) -> np.ndarray:
+    """TAP speed per sample from GAP speed ``w``: on trail, ``tap.tap_speed`` (of draw j), and 0 where w is under
+    STOPPED_M_PER_S, so that the offset never turns standing still into speed; on road, w itself."""
+    w = np.asarray(w, float)
+    out = w.copy()
+    on = np.asarray(trail, bool) & np.isfinite(w)
+    moving = on & (w >= STOPPED_M_PER_S)
+    out[moving] = tap.tap_speed(w[moving], j)
+    out[on & ~moving] = 0.0
+    return out
 
 
 @dataclass

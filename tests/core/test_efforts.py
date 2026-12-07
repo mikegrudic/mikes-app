@@ -1,10 +1,12 @@
-"""Mean-maximal (best effort) curves: known answers, pieces cut at pauses, gaps and flagged stretches, envelopes."""
+"""Mean-maximal (best effort) curves: known answers, pieces cut at pauses, gaps and flagged stretches, envelopes; and
+TAP effort per sample."""
 
 import numpy as np
 import pytest
 from hrmodel.sessions import make_session
 
 from mikes_app.core import efforts as E
+from mikes_app.core.pacing import STOPPED_M_PER_S, Tap
 from mikes_app.store.activities import drop_bad
 
 D = E.DURATIONS
@@ -187,3 +189,77 @@ def test_cover_time_takes_the_first_crossing():
     draws = np.stack([speed, speed, np.array([5.0, 5.0, 4.0, 3.2])])  # third: 50, 100: exactly at 20 s
     tc, j = E.cover_times(draws, 100.0, durations)
     assert tc.tolist() == pytest.approx([15.0, 15.0, 20.0]) and j.tolist() == [1, 1, 1]
+
+
+# --- TAP: trail samples at the flat-road speed of the same steady heart rate ----------------------------------
+
+# p_d = 0: k_ss = k + d tau_w = 24 at every pace, so a 6 bpm offset is delta = 0.25 m/s and u = w + delta
+TAP = Tap(offset=6.0, k=12.0, slow=12.0, p_d=0.0)
+DELTA = 0.25
+
+
+def trail_run(n=3600, seed=0):
+    """GAP speed per second of a run with a road stretch, trail with stops in it, and the trail mask."""
+    rng = np.random.default_rng(seed)
+    w = rng.uniform(2.0, 4.0, n)
+    trail = np.zeros(n, bool)
+    trail[600:3000] = True
+    w[1200:1260] = 0.0  # a stop on trail
+    w[2000:2010] = 0.1  # shuffling, under STOPPED_M_PER_S
+    w[300:320] = 0.0  # a stop on road
+    return w, trail
+
+
+def test_tap_effort_is_gap_raised_by_delta_on_moving_trail():
+    w, trail = trail_run()
+    u = E.tap_effort(w, trail, TAP)
+    moving = trail & (w >= STOPPED_M_PER_S)
+    assert np.allclose(u[moving], w[moving] + DELTA, rtol=0, atol=1e-12)
+    assert np.array_equal(u[~trail], w[~trail])  # road: its GAP, a stop included
+    # an all-trail moving run: the TAP curve is the GAP curve raised by delta at every duration
+    t = np.arange(1800.0)
+    w = np.random.default_rng(1).uniform(2.0, 4.0, 1800)
+    gap, _ = curve(t, w)
+    tap, _ = curve(t, E.tap_effort(w, np.ones(1800, bool), TAP))
+    ok = np.isfinite(gap)
+    assert np.allclose(tap[ok], gap[ok] + DELTA, rtol=0, atol=1e-9)
+
+
+def test_stops_on_trail_stay_zero():
+    w, trail = trail_run()
+    u = E.tap_effort(w, trail, TAP)
+    assert (u[1200:1260] == 0).all() and (u[2000:2010] == 0).all()
+    # so a window over the stop gains delta on its moving seconds only
+    assert u[1180:1280].mean() == pytest.approx(w[1180:1280].mean() + DELTA * 40 / 100, abs=1e-12)
+    # missing values stay missing
+    w[50] = np.nan
+    trail[50] = True
+    assert np.isnan(E.tap_effort(w, trail, TAP)[50])
+
+
+def test_a_road_run_is_the_same_in_both():
+    w, _ = trail_run()
+    assert np.array_equal(E.tap_effort(w, np.zeros(len(w), bool), TAP), w)
+
+
+def test_each_draw_takes_its_own_offset_and_intervals_widen_with_them():
+    """Draw j of the Tap converts with its own offset; offsets that vary widen the spread of the best efforts."""
+    w, trail = trail_run()
+    t = np.arange(len(w), dtype=float)
+    k = np.arange(40)
+    fixed = np.c_[np.full(40, 6.0), np.full(40, 12.0), np.full(40, 12.0), np.zeros(40)]
+    spread = fixed.copy()
+    spread[:, 0] = 6.0 + 2.0 * np.sin(k)  # offsets from 4 to 8 bpm
+    for j in (0, 7):
+        u = E.tap_effort(w, trail, Tap(6.0, 12.0, 12.0, 0.0, draws=spread), j)
+        moving = trail & (w >= STOPPED_M_PER_S)
+        assert np.allclose(u[moving], w[moving] + spread[j, 0] / 24, atol=1e-12)
+
+    def widths(draws):
+        tap = Tap(6.0, 12.0, 12.0, 0.0, draws=draws)
+        best = np.array([curve(t, E.tap_effort(w, trail, tap, j))[0] for j in range(40)])
+        lo, hi = np.percentile(best[:, (D >= 60) & (D <= len(w))], [16, 84], axis=0)
+        return hi - lo
+
+    assert np.max(widths(fixed)) == 0
+    assert np.all(widths(spread) > 0.02)

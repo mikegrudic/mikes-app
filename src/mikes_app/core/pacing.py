@@ -245,10 +245,10 @@ class Tap:
         """delta: TAP speed u less the trail GAP speed it matches."""
         return u - self.trail_speed(u, j)
 
-    def tap_speed(self, w) -> np.ndarray:
-        """trail_speed's inverse at the estimate, per element of w: the TAP speed whose trail GAP speed is w > 0; 0
-        where none is that slow (a negative offset)."""
-        off, k, slow, p_d = self._params()
+    def tap_speed(self, w, j=None) -> np.ndarray:
+        """trail_speed's inverse (at the estimate, or draw j), per element of w: the TAP speed whose trail GAP speed
+        is w > 0; 0 where none is that slow (a negative offset)."""
+        off, k, slow, p_d = self._params(j)
         y = k * w + slow * np.maximum(0.0, w - p_d) + off  # _rise(w) + off: flat road's rise at the TAP
         k = max(k, 1e-9)
         return np.maximum(0.0, np.where(y <= k * p_d, y / k, p_d + (y - k * p_d) / (k + slow)))

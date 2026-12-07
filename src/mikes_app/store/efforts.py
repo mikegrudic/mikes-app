@@ -8,10 +8,15 @@ parameters (the best window of each of the CONTENDERS best sessions at that dura
 windows the curve takes) and takes the highest of them, so a window elsewhere that a draw would favour is missed.
 Rides: the effort is the recorded power, with no model in it.
 
+In TAP, with a joint fit's Tap (see ``mikes_app.core.pacing.Tap``), each trail sample of a run takes its TAP speed
+instead (``E.tap_effort``), trail by the run's labels as the fit sees them; road samples keep their GAP. Each draw
+of the fit is paired with the Tap's draw of the same index, which carries its own offset.
+
 Sessions: every activity of the fit's sport that is not excluded and has the channel (runs need altitude, rides
 power), without the stretches flagged or detected now (see ``A.detect``), as a fit made now would see it. Each
 session's curve and longest window under the fitted parameters are cached, for runs in the fit's ``efforts.npz``,
-for rides in the profile's ``cache/efforts_ride.npz``, keyed by the raw file and those stretches.
+for rides in the profile's ``cache/efforts_ride.npz``, keyed by the raw file and those stretches. TAP curves are
+cached apart, in the fit's ``efforts_tap.npz``, keyed by the Tap's parameters too.
 """
 
 import io
@@ -27,6 +32,7 @@ from hrmodel.fit import Fit
 from mikes_app.core import capability as C
 from mikes_app.core import efforts as E
 from mikes_app.core import records as R
+from mikes_app.core.pacing import Tap
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store import surface_labels as L
@@ -87,9 +93,9 @@ def in_range(row: dict, lo: date | None, hi: date | None) -> bool:
 
 
 class Source:
-    """How one fit's sessions are loaded and turned into effort."""
+    """How one fit's sessions are loaded and turned into effort: GAP, or TAP under ``tap`` (runs of a joint fit)."""
 
-    def __init__(self, root: Path, pid: str, fid: str):
+    def __init__(self, root: Path, pid: str, fid: str, tap: Tap | None = None):
         d = F.fit_dir(root, pid, fid)
         self.root, self.pid = root, pid
         self.fit, self.meta = Fit.load(d), read_json(d / "meta.json")
@@ -108,6 +114,11 @@ class Source:
         else:
             self.model = None
             self.cache = A.cache_dir(root, pid) / "efforts_ride.npz"
+        self.tap = tap if self.sport == "run" else None
+        if self.tap is not None:
+            if not self.joint:
+                raise ValueError("TAP needs a fit with road and trail grade curves")
+            self.cache = d / "efforts_tap.npz"
 
     def session(self, aid: str):
         return F.load_for(self.root, self.pid, aid, {**self.params, "hourly": False}, surface=self.surfaces.get(aid))
@@ -123,17 +134,27 @@ class Source:
             return self.factor(theta, g)
         return np.where(s.channels["trail"] > 0.5, self.factor(theta, g, "trail"), self.factor(theta, g, "road"))
 
-    def effort(self, s, theta=None) -> np.ndarray:
-        if self.sport == "run":
-            return s.channels["v"] * self.factors(s, self.fit.theta if theta is None else theta)
-        return s.channels["w"]
+    def effort(self, s, theta=None, j=None) -> np.ndarray:
+        """Per sample: GAP (TAP under a Tap, with its draw j) at ``theta``, by default the fitted one; rides' power."""
+        if self.sport != "run":
+            return s.channels["w"]
+        w = s.channels["v"] * self.factors(s, self.fit.theta if theta is None else theta)
+        return w if self.tap is None else E.tap_effort(w, s.channels["trail"] > 0.5, self.tap, j)
+
+    def draws(self) -> list[tuple[np.ndarray, int | None]]:
+        """The fit's parameter draws, each with the index of its Tap draw (None without a Tap or its draws)."""
+        draws = self.fit.ensemble.draws
+        if self.tap is None or not self.tap.n_draws:
+            return [(th, None) for th in draws]
+        return [(th, j) for j, th in enumerate(draws[: self.tap.n_draws])]
 
     def fingerprint(self, aid: str) -> str:
         spans, _ = F.flagged_now(self.root, self.pid, aid, self.params, self.manual.get(aid, []))
         surface = [self.surfaces.get(aid) or "road"] if self.joint else []  # the curve a run takes
         if self.joint and self.params.get("trail_delta"):  # and where, by its map labels
             surface.append(L.digest(F.labels_for(self.root, self.pid, aid, self.params, surface[0])))
-        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION] + surface)
+        tap = [] if self.tap is None else [repr(float(x)) for x in self.tap._params()]
+        return json.dumps(A.fingerprint(self.root, self.pid, aid) + [spans, A.DETECTOR_VERSION] + surface + tap)
 
 
 def grid_of(s, x: np.ndarray) -> E.Grid:
@@ -210,7 +231,7 @@ def curves(src: Source, rows: list[dict]) -> tuple[dict, list[tuple[str, str]]]:
 def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
     """Each line's envelope under every parameter draw, from its contenders' best windows (see the module), and its
     tail points' means under every draw."""
-    draws = src.fit.ensemble.draws
+    draws = src.draws()
     K, D = len(draws), len(E.DURATIONS)
     jobs = {}  # aid -> [(line index, column, contender rank, window start, duration)]; columns from D: tail points
     vals = []
@@ -234,7 +255,7 @@ def draw_envelopes(src: Source, lines: list[Line], by_id: dict) -> None:
         at = np.searchsorted(g.t, t0)
         dur = dur.astype(int)
         for k0 in range(0, K, DRAW_BLOCK):
-            x = np.array([src.effort(s, th)[g.rec] for th in draws[k0 : k0 + DRAW_BLOCK]])
+            x = np.array([src.effort(s, th, j)[g.rec] for th, j in draws[k0 : k0 + DRAW_BLOCK]])
             c = np.concatenate([np.zeros((len(x), 1)), np.cumsum(x, axis=1)], axis=1)
             w = E.window_means(c, at, dur)  # (block, windows)
             for q in range(len(todo)):
@@ -261,13 +282,14 @@ def fit_range(meta: dict) -> tuple[date | None, date | None]:
 
 
 def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=None, capability: bool = False,
-                 draws: bool = True):  # fmt: skip
+                 draws: bool = True, tap: Tap | None = None):  # fmt: skip
     """(source, [Line per range], skipped): the best efforts of the fit's sport in each range. A range is (from,
     through), inclusive local dates (None for open), over the runs of ``surface`` (see ``candidates``; None: the
     fit's own, see ``fit_surface``, which ``source.surface`` then holds); or (from, through, ids), exactly the
     sessions in ``ids``, whatever their dates and surface. With ``capability``, runs' first line has its estimate.
-    Without ``draws``, no line has envelopes under the fit's parameter draws (the slow part)."""
-    src = Source(root, pid, fid)
+    Without ``draws``, no line has envelopes under the fit's parameter draws (the slow part). With ``tap``, runs'
+    efforts are in TAP."""
+    src = Source(root, pid, fid, tap)
     src.surface = None if src.sport != "run" else surface or fit_surface(src.meta)
     if src.surface not in (None, *SURFACES):
         raise ValueError(f"surface must be one of {', '.join(SURFACES)}, not {surface!r}")
@@ -306,13 +328,13 @@ def best_efforts(root: Path, pid: str, fid: str, ranges: list[tuple], surface=No
 _ALL_TIME = threading.Lock()
 
 
-def all_time_best(root: Path, pid: str, fid: str) -> tuple[R.Best | None, Source]:
+def all_time_best(root: Path, pid: str, fid: str, tap: Tap | None = None) -> tuple[R.Best | None, Source]:
     """(the monotone curve over every run of a run fit's surface, with the sessions' longest windows, as the Best
-    efforts table reads it; None without an effort) and the fit's source."""
+    efforts table reads it, in TAP with ``tap``; None without an effort) and the fit's source."""
     if F.read_meta(root, pid, fid).get("sport") != "run":
         raise ValueError(f"fit {fid} is not a run fit")
     with _ALL_TIME:  # a cold cache is filled once, not by every request waiting on it
-        src, (line,), _ = best_efforts(root, pid, fid, [(None, None)], draws=False)
+        src, (line,), _ = best_efforts(root, pid, fid, [(None, None)], draws=False, tap=tap)
     d, env, _ = E.with_tail(line.env, line.tail)
     ok = np.isfinite(env.best)
     if not ok.any():
