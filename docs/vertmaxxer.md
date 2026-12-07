@@ -20,7 +20,7 @@ shows on the map as a pin marked S, which you can drag; a right-click on the map
 **Distance**
 : The longest route, in miles or kilometres.
 
-**Time at GAP pace**
+**Time at GAP**
 : A time (H:MM) at a grade-adjusted pace (M:SS): climbs cost more time, so a hillier route is shorter.
 
 **Time at TAP**
@@ -83,7 +83,7 @@ allowed on roads (0.1 when empty).
 
 **Minimize (flattest route)**
 : The route with the least climbing instead of the most. So that it is not simply short, it must cover at least
-  98 % of the budget: of the distance, or with **Time at GAP pace** or **Time at TAP**, of the grade-adjusted
+  98 % of the budget: of the distance, or with **Time at GAP** or **Time at TAP**, of the grade-adjusted
   distance the time allows. When no route that long turns up quickly, the longest one found sets the minimum instead. Not with a
   climb target or the repeat shape. It works best for loops and road routes; elsewhere it starts from a hilly
   route and works down, so give it a longer **Time limit**.

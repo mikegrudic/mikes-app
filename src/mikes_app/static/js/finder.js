@@ -7,7 +7,7 @@ import { chart, VGA } from './chart.js';
 
 const LIVE = new Set(['queued', 'running']);
 const KINDS = new Set(['route_search', 'spurify']);
-const BUDGETS = [['distance', 'Distance'], ['time_gap', 'Time at GAP pace'], ['time_tap', 'Time at TAP'], ['time_pace', 'Time at pace'], ['climb', 'Climb target']];
+const BUDGETS = [['distance', 'Distance'], ['time_gap', 'Time at GAP'], ['time_tap', 'Time at TAP'], ['time_pace', 'Time at pace'], ['climb', 'Climb target']];
 const PACE_KEY = { time_gap: 'gap', time_tap: 'tap', time_pace: 'pace' };
 const TAP_TIP = "Terrain-adjusted pace: GAP on roads; trail slower by the model's δ, so that its heart rate matches flat road";
 const SURFACES = [['trails', 'Trails'], ['roads', 'Trails + roads'], ['roads_only', 'Roads only']];
