@@ -112,6 +112,7 @@ def test_opening_a_session_draws_hr_and_its_errors(model):
 
 
 def test_starting_a_fit_shows_the_job(model):
+    model.locator(".m-form select[name=kind]").select_option("single")  # the default window ends today
     model.locator(".m-form input[type=number]").nth(1).fill("4")  # bootstrap replicates
     model.get_by_role("button", name="Fit", exact=True).click()
     status = model.locator("#status-job")
