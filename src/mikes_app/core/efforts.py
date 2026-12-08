@@ -20,6 +20,12 @@ from mikes_app.core.pacing import STOPPED_M_PER_S, Tap
 
 MAX_S = 48 * 3600  # the longest duration on the grid
 GRID_POINTS = 360  # log-spaced points from 1 s to MAX_S, about 70 per decade, before rounding to whole seconds
+# Strava's Best Efforts durations for cycling power, the lengths a session's records (medals) are given at
+MEDAL_DURATIONS = (5, 15, 30, 60, 120, 180, 300, 480, 600, 900, 1200, 1800, 2700, 3600, 7200)
+# A run's GAP is unreliable over shorter windows: its grade is the slope over tens of metres, GPS distance errors
+# of a few metres are a large share of a short window, and the grade factor, fitted at training intensity, is
+# extrapolated to a sprint's.
+MEDAL_RUN_MIN_S = 60
 KEY_DURATIONS = (5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200, 14400, 28800)  # always on the grid
 TICKS = {1: "1 s", 5: "5 s", 15: "15 s", 60: "1 min", 300: "5 min", 1200: "20 min", 3600: "1 h", 7200: "2 h",
          14400: "4 h", 28800: "8 h", 86400: "24 h"}  # fmt: skip
@@ -30,7 +36,7 @@ GAP_EXTRA_S = 4.0  # a step this much longer than the recording's usual step is 
 def duration_grid() -> np.ndarray:
     """Whole-second durations, log-spaced from 1 s to MAX_S, with the key durations."""
     d = np.round(np.logspace(0, np.log10(MAX_S), GRID_POINTS)).astype(int)
-    return np.unique(np.r_[d, KEY_DURATIONS])
+    return np.unique(np.r_[d, KEY_DURATIONS, MEDAL_DURATIONS])
 
 
 DURATIONS = duration_grid()

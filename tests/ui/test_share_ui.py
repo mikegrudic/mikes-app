@@ -65,3 +65,23 @@ def test_no_share_image_for_a_ride(model):
     model.locator(".m-sessstats th", has_text="Power avg / max").wait_for()
     assert model.locator(".m-sessstats button", has_text="Send to routes").count() == 1
     assert model.locator(".m-sessstats button", has_text="Share image…").count() == 0
+
+
+def test_medals_on_the_session_and_its_share_image(model, tmp_path):
+    model.get_by_role("tab", name="Sessions").click()
+    rows = mu.rows(model, ".m-perf")
+    rows.first.wait_for()
+    dates = [rows.nth(i).locator("td").first.inner_text() for i in range(rows.count())]
+    rows.nth(dates.index(min(dates))).click()  # the oldest run: each length's first effort is a record
+    model.locator(".m-hr canvas").first.wait_for()
+    medals = model.locator(".m-sessstats .m-medal")
+    medals.first.wait_for()
+    names = medals.all_inner_texts()
+    assert names[0] == "1 min" and "5 min" in names  # from a minute: shorter GAP is not trusted
+    assert "the first effort this long" in medals.first.get_attribute("title")
+    model.locator(".m-sessstats").screenshot(path=str(tmp_path / "medals.png"))
+    with model.expect_download() as dl:
+        model.locator(".m-sessstats").get_by_role("button", name="Share image…").click()
+    img = Image.open(dl.value.path())
+    img.save(tmp_path / "share.png")
+    assert pixels(img, (255, 215, 0)) > 300  # the medal's gold

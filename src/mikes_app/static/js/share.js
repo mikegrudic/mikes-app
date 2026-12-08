@@ -97,6 +97,26 @@ function stats(g, items, top, rowH, cols) {
   });
 }
 
+// The session view's medal, three times over, its top left at (x, y): a ribbon over a gold disc.
+function medal(g, x, y) {
+  const p = (pts, c) => {
+    g.beginPath();
+    pts.forEach(([a, b], i) => (i ? g.lineTo : g.moveTo).call(g, x + a * K, y + b * K));
+    g.closePath();
+    g.fillStyle = c;
+    g.fill();
+  };
+  p([[1, 0], [4, 0], [6.5, 5], [3.5, 5]], VGA.navy);
+  p([[10, 0], [7, 0], [4.5, 5], [7.5, 5]], VGA.maroon);
+  g.beginPath();
+  g.arc(x + 5.5 * K, y + 9.5 * K, 4 * K, 0, 2 * Math.PI);
+  g.fillStyle = '#ffd700';
+  g.fill();
+  g.lineWidth = K;
+  g.strokeStyle = VGA.black;
+  g.stroke();
+}
+
 function icon() {
   return new Promise((resolve) => {
     const img = new Image();
@@ -129,6 +149,15 @@ export async function render(d) {
   let y = tb.y + tb.h + 18;
   stats(g, d.stats, y, 112, 3);
   y += 2 * 112 + 6;
+  if (d.medals?.length) {
+    y += 46;
+    medal(g, PAD, y - 33);
+    g.font = font(33, true);
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = VGA.black;
+    g.fillText(fit(g, `Records: ${d.medals.join(' · ')}`, W - 2 * PAD - 45), PAD + 45, y);
+    y += 6;
+  }
   g.font = font(33);
   g.textBaseline = 'alphabetic';
   g.fillStyle = VGA.black;

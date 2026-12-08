@@ -599,3 +599,39 @@ def efforts_csv(
     name = f"best efforts {out['set']}{' TAP' if out['mode'] == 'tap' else ''}.csv"
     return Response(table_csv(out["sport"], out["table"]).encode(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=utf-8''{quote(name)}"})  # fmt: skip
+
+
+def medal_name(s: int) -> str:
+    """As Strava names its lengths: ``30 s``, ``8 min``, ``2 h``."""
+    return f"{s} s" if s < 60 else f"{s // 60} min" if s < 3600 else f"{s // 3600} h"
+
+
+def medals_out(root, pid: str, fid: str, aid: str, units: str) -> dict:
+    """The records a session set (see ``SE.medals``), each with its length's name, its value, where it lies (minutes
+    into the session) and a tooltip; ``tip`` says how they are found."""
+    meta = F.read_meta(root, pid, fid)
+    run = meta.get("sport") == "run"
+    out = []
+    for m in SE.medals(root, pid, fid, aid):
+        name = medal_name(m.duration_s)
+
+        def val(x):
+            return f"{fmt.pace(1 / x, units)} GAP" if run else f"{x:.0f} W"
+
+        before = (f"the best before was {val(m.previous)}, on {m.previous_on.isoformat()}" if m.previous is not None
+                  else "the first effort this long")  # fmt: skip
+        out.append({"duration_s": m.duration_s, "name": name, "value_str": val(m.value),
+                    "from_min": m.start_s / 60, "to_min": (m.start_s + m.duration_s) / 60,
+                    "tip": f"Best {name}: {val(m.value)} from {fmt.duration(m.start_s)}; {before}."})  # fmt: skip
+    lengths = "from 1 min, where grade-adjusted pace holds up" if run else "from 5 s"
+    what = f"GAP under fit {meta.get('name') or fid!r}" if run else "power"
+    tip = (f"Records in {what}, at Strava's Best Efforts lengths ({lengths}): the session's best for the length beat "
+           "every earlier session's.")  # fmt: skip
+    return {"medals": out, "tip": tip}
+
+
+@router.get("/api/p/{pid}/fits/{fid}/sessions/{aid}/medals")
+def session_medals(pid: str, fid: str, aid: str, request: Request):
+    """The records the session set (see ``medals_out``); none when the fit is of the other sport."""
+    root = request.app.state.root
+    return NumpyJSONResponse(medals_out(root, pid, fid, A.check_aid(aid), get_profile(root, pid)["units"]))

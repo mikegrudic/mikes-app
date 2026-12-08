@@ -585,10 +585,32 @@ export async function mount(el, ctx) {
     }
     if (token !== statsToken) return;
     // a run under a run fit, which models its heart rate
-    const runFit = s.values.sport === 'run' && fits.find((x) => x.id === fid)?.sport === 'run';
-    clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), s.note ? h('p', { class: 'm-note' }, s.note) : null,
+    const sameSport = fits.find((x) => x.id === fid)?.sport === s.values.sport;
+    const runFit = s.values.sport === 'run' && sameSport;
+    const medalRow = h('div', { class: 'm-medals', hidden: true });
+    clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), medalRow, s.note ? h('p', { class: 'm-note' }, s.note) : null,
       h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-sendroute', title: SEND_TIP, onclick: () => sendToRoutes(aid) }, 'Send to routes'),
         runFit ? h('button', { type: 'button', class: 'm-share', title: SHARE_TIP, onclick: (ev) => share(ev.currentTarget, fid, aid) }, 'Share image…') : null)));
+    if (sameSport) drawMedals(medalRow, aid, fid, token);
+  }
+
+  // The records the session set, without holding up the rest: the first look under a fit reads every earlier
+  // session.
+  async function drawMedals(row, aid, fid, token) {
+    const m = await ctx.api.get(ctx.p(`/fits/${fid}/sessions/${aid}/medals`), { quiet: true }).catch(() => null);
+    if (token !== statsToken || !m?.medals.length) return;
+    clear(row, h('span', { class: 'm-medals-label', title: m.tip }, 'Records'), m.medals.map((x) =>
+      h('button', { type: 'button', class: 'm-medal', title: `${x.tip} Click to show it.`, onclick: () => openSessionAt(aid, x.from_min, x.to_min) },
+        medalIcon(), x.name)));
+    row.hidden = false;
+  }
+
+  // A small medal: a ribbon over a gold disc.
+  function medalIcon() {
+    const el = h('span', { class: 'medal', 'aria-hidden': 'true' });
+    el.innerHTML = '<svg width="11" height="14" viewBox="0 0 11 14"><path d="M1 0h3l2.5 5h-3z" fill="#000080"/>'
+      + '<path d="M10 0H7L4.5 5h3z" fill="#800000"/><circle cx="5.5" cy="9.5" r="4" fill="#ffd700" stroke="#000"/></svg>';
+    return el;
   }
 
   async function share(btn, fid, aid) {

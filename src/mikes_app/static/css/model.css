@@ -46,6 +46,11 @@ tr.m-excluded.highlighted td { color: #fff; }
 .m-views h4 { margin: 6px 0 3px; font-size: 11px; }
 .m-empty { padding: 12px 4px; }
 .m-note { color: var(--shadow); margin: 2px 0 0; }
+/* the records a session set: a medal per length */
+.m-medals { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin-top: 3px; }
+.m-medals-label { font-weight: bold; margin-right: 2px; }
+.m-medal { min-width: 0; min-height: 0; padding: 0 4px 0 2px; display: inline-flex; align-items: center; gap: 3px; }
+.medal { display: inline-flex; }
 .m-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .m-kv th { white-space: nowrap; vertical-align: top; }
 .m-kv td { word-break: break-word; white-space: normal; }

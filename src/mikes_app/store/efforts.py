@@ -347,3 +347,50 @@ def fit_capability(root: Path, pid: str, fid: str) -> tuple[C.Capability | None,
     meta = F.read_meta(root, pid, fid)
     _, (line,), _ = best_efforts(root, pid, fid, [fit_range(meta)], None, capability=True, draws=False)
     return line.cap, meta
+
+
+@dataclass(frozen=True)
+class Medal:
+    """A record a session set: its best effort over ``duration_s`` (GAP speed in m/s, or power in W), from
+    ``start_s`` on its clock, beat every earlier session's; ``previous`` is the best before it and ``previous_on``
+    the day it was set, both None for the first effort that long."""
+
+    duration_s: int
+    value: float
+    start_s: float
+    previous: float | None
+    previous_on: date | None
+
+
+def medals(root: Path, pid: str, fid: str, aid: str) -> list[Medal]:
+    """The records session ``aid`` set, as Strava gives them: at each of ``E.MEDAL_DURATIONS`` (runs from
+    ``E.MEDAL_RUN_MIN_S``), its best effort beat that of every session before it. The sessions are those Best efforts
+    uses (of the fit's sport; runs of the fit's surface, at GAP under its fitted parameters); one they leave out, such
+    as an excluded run, has none."""
+    meta = F.read_meta(root, pid, fid)
+    surface = fit_surface(meta) if meta.get("sport") == "run" else "all"
+    rows = candidates(root, pid, meta.get("sport"), surface)
+    k = next((i for i, r in enumerate(rows) if r["id"] == aid), None)
+    if k is None:
+        return []
+    with _ALL_TIME:  # shares the cache Best efforts fills
+        by_id, _ = curves(Source(root, pid, fid), rows[: k + 1])
+    if aid not in by_id:
+        return []
+    lo = E.MEDAL_RUN_MIN_S if meta["sport"] == "run" else 0
+    durations = [d for d in E.MEDAL_DURATIONS if d >= lo]
+    cols = np.searchsorted(E.DURATIONS, durations)
+    mine, start = by_id[aid][0][cols], by_id[aid][1][cols]
+    earlier = [r for r in rows[:k] if r["id"] in by_id]
+    before = np.array([by_id[r["id"]][0][cols] for r in earlier]).reshape(len(earlier), len(cols))
+    out = []
+    for j, d in enumerate(durations):
+        if not np.isfinite(mine[j]):
+            continue
+        prev = before[:, j]
+        if not np.isfinite(prev).any():
+            out.append(Medal(d, float(mine[j]), float(start[j]), None, None))
+        elif mine[j] > np.nanmax(prev):
+            i = int(np.nanargmax(prev))
+            out.append(Medal(d, float(mine[j]), float(start[j]), float(prev[i]), local_date(earlier[i])))
+    return out

@@ -87,9 +87,18 @@ under the selected fit, gain and loss, heart rate, heart-rate source and surface
 leaving flagged stretches out. **Send to routes** puts the activity on the route list. **This session** gives
 its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle folds this column away.
 
+**Records**, under those numbers, gives a medal for each length at which the session beat every earlier session,
+as Strava does: its best for the length against the best of every session that started before it. The lengths are
+Strava's for cycling power: 5, 15 and 30 s; 1, 2, 3, 5, 8, 10, 15, 20, 30 and 45 min; 1 and 2 h. Runs count from
+1 min, in GAP under the selected fit: over shorter windows the grade, measured over tens of metres, and GPS
+distance are too rough, and the grade factor, fitted at training intensity, is stretched to a sprint. The sessions
+compared are those Best efforts uses, runs of the fit's surface; an excluded session has none, and the first
+effort of a length is a record. A medal's tooltip gives the effort and the best it beat; a click zooms the plots
+to it. The first look under a new fit reads every earlier session, so the medals can come a moment after the rest.
+
 **Share image…** (a run, under a run fit) saves a picture of the run to post, 1080 by 1350 pixels and named after
-its date and place. It holds the numbers from **Activity**, the model's error on the run, the fit's name, and three
-plots against distance:
+its date and place. It holds the numbers from **Activity**, its records, the model's error on the run, the fit's
+name, and three plots against distance:
 
 - heart rate, measured and modeled (the held-out line where cross-validation made one). The axis leaves out the climb
   from resting heart rate at the start. It spans the 1st to the 99.5th percentile of the heart rate, counted from the
