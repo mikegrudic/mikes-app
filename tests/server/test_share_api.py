@@ -135,7 +135,7 @@ def test_share_matches_the_sessions_view(lib):
     assert rows["Gain / loss"].startswith(shown["Gain"].split()[0] + " / ")
     assert shown["Avg pace"].endswith("/mi") and j["stats"][3]["unit"] == "/mi"
     # the held-out line and its error, as This session gives it
-    assert j["hr"]["model_label"] == "Model (held-out)" and j["hr"]["held_out"]
+    assert j["hr"]["model_label"] == "Predicted (held-out)" and j["hr"]["held_out"]
     assert nums["Held-out RMS error"] in j["model_lines"][0] and "after the first 2 min" in j["model_lines"][0]
     assert j["model_lines"][1].startswith("Fit: ")
     assert j["title"].endswith(" · Cold Spring, NY")
@@ -161,7 +161,7 @@ def test_share_series_and_axes(lib):
 
 def test_share_out_of_sample_and_metric(lib):
     j = get(lib, "701")
-    assert j["hr"]["model_label"] == "Model (out-of-sample)" and "(out-of-sample)" in j["model_lines"][0]
+    assert j["hr"]["model_label"] == "Predicted (out-of-sample)" and "(out-of-sample)" in j["model_lines"][0]
     assert j["filename"] == "2026-09-22 run.png" and " · " not in j["title"]
     update_profile(lib["root"], "me", units="metric")
     try:

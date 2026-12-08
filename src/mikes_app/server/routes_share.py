@@ -245,7 +245,7 @@ def share(pid: str, fid: str, aid: str, request: Request):
         "credit": "Mike's App",
         "x": {"label": f"Distance, {unit}", "range": [0.0, float(x[-1]) if n else 1.0]},
         "hr": {"title": "Heart rate, bpm", "x": per["x"], "measured": per["hr"], "model": per["model"],
-               "measured_label": "Measured", "model_label": f"Model ({sample})", "held_out": held,
+               "measured_label": "Measured", "model_label": f"Predicted ({sample})", "held_out": held,
                "axis": {"range": hr_rng, "ticks": round_ticks(hr_rng)}},
         "elevation": None if alt is None else {
             "title": f"Elevation, {ele_unit}", "x": per["x"], "y": per["ele"],
