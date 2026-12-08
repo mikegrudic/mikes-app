@@ -76,14 +76,18 @@ def install_info(dist=None) -> dict:
     return info
 
 
+# Where uv's installer, Homebrew (Apple silicon, Intel) and cargo put uv. An app started from the Dock or Spotlight
+# gets a PATH with none of these.
+UV_PLACES = ("~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", "~/.cargo/bin/uv")
+
+
 def find_uv() -> str | None:
-    """The uv program: ``MIKES_APP_UV``, else on PATH, else where uv's installer puts it."""
+    """The uv program: ``MIKES_APP_UV``, else on PATH, else the first of UV_PLACES that is there."""
     if p := os.environ.get("MIKES_APP_UV"):
         return p
     if p := shutil.which("uv"):
         return p
-    p = Path.home() / ".local" / "bin" / "uv"
-    return str(p) if os.access(p, os.X_OK) else None
+    return next((str(q) for q in (Path(s).expanduser() for s in UV_PLACES) if os.access(q, os.X_OK)), None)
 
 
 # ---- the check -----------------------------------------------------------------------------------------------

@@ -251,3 +251,19 @@ def test_restart_is_refused_while_a_job_runs(client, relaunch):
 def test_restart_needs_the_command_line(client):
     r = client.post("/api/restart")
     assert r.status_code == 409 and "not started by the mikes-app command" in r.json()["error"]
+
+
+def test_uv_is_found_where_installers_put_it_without_path(tmp_path, monkeypatch):
+    """An app started from the Dock or Spotlight has a bare PATH; uv in, say, Homebrew's bin is still found."""
+    from mikes_app import updates
+
+    assert "/opt/homebrew/bin/uv" in updates.UV_PLACES
+    monkeypatch.delenv("MIKES_APP_UV", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    brew = tmp_path / "brew" / "uv"
+    brew.parent.mkdir()
+    monkeypatch.setattr(updates, "UV_PLACES", (str(tmp_path / "none" / "uv"), str(brew)))
+    assert updates.find_uv() is None
+    brew.write_text("#!/bin/sh\n")
+    brew.chmod(0o755)
+    assert updates.find_uv() == str(brew)

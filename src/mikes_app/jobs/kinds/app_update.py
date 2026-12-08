@@ -22,7 +22,8 @@ def run(ctx):
         raise JobError("Only a copy installed with `uv tool install` can update itself.")
     uv = updates.find_uv()
     if not uv:
-        raise JobError("uv was not found on PATH or in ~/.local/bin.")
+        places = ", ".join(p.rsplit("/", 1)[0] for p in updates.UV_PLACES)
+        raise JobError(f"uv was not found on PATH or in {places}.")
     cmd = [uv, "tool", "upgrade", "mikes-app"]
     ctx.emit({"type": "progress", "message": "uv tool upgrade mikes-app"})
     ctx.log("running " + " ".join(cmd))
