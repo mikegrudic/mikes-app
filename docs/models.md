@@ -18,11 +18,13 @@ $$
 \begin{aligned}
 \mathrm{d}\mathrm{HR}/\mathrm{d}t &= (\mathrm{HR}_{\mathrm{eq}} - \mathrm{HR})\,/\,\tau \\
 \mathrm{HR}_{\mathrm{eq}} &= h + k\,P + d\,W \\
-\mathrm{d}W/\mathrm{d}t &= \max(0,\ P - p_{\mathrm{d}}) - W/\tau_{\mathrm{w}}
+\mathrm{d}W/\mathrm{d}t &= P - W/\tau_{\mathrm{w}}
 \end{aligned}
 $$
 
-[Symbols and units](#symbols-and-units) lists every symbol.
+With a fitted threshold $p_{\mathrm{d}}$ ([The slow-stage threshold](#the-slow-stage-threshold)), the slow stage
+is driven by $\max(0,\ P - p_{\mathrm{d}})$ in place of $P$. [Symbols and units](#symbols-and-units) lists every
+symbol.
 
 For runs, the effort is speed times a grade factor $f(g)$: the cost of a metre at grade $g$ relative to the flat.
 It is a quadratic on each side of flat, floored at 0.1:
@@ -250,7 +252,7 @@ $\Delta_{\mathrm{t}}$, refits included.
 | $\tau$ | fast time constant (rides: while heart rate rises); with τ depends on HR, its value at 145 bpm | s | s |
 | $\tau_{\downarrow}$ | fast time constant while heart rate falls (not with τ depends on HR) | | s |
 | $\beta_\tau$ | change of $\tau$ with heart rate (τ depends on HR) | per 10 bpm | per 10 bpm |
-| $W$ | slow stage: effort above $p_{\mathrm{d}}$, accumulated | m | 100 J |
+| $W$ | slow stage: effort (above $p_{\mathrm{d}}$, when that is fitted), accumulated | m | 100 J |
 | $d$ | slow-stage gain | bpm per m | bpm per 100 J |
 | $p_{\mathrm{d}}$ | slow-stage threshold, 0 unless fitted (Threshold p_d) | m/s | 100 W |
 | $\tau_{\mathrm{w}}$ | slow time constant | s | s |
@@ -287,6 +289,7 @@ Some parameters are held rather than fitted:
 The derived quantities are the steady heart rate at 10:00 and 8:00 per mile GAP, or at 150, 200 and 250 W, and
 the rise between them. They are less correlated than the parameters, so they are often the better thing to follow
 in [Trends](fit-results.md#trends). The steady state solves the equations with $\mathrm{d}W/\mathrm{d}t = 0$:
+$\mathrm{HR} = h + (k + d\,\tau_{\mathrm{w}})\,P$, or with a fitted threshold
 $\mathrm{HR} = h + k\,P + d\,\tau_{\mathrm{w}} \max(0,\ P - p_{\mathrm{d}})$.
 
 A fit with separate grade curves gives the derived quantities for each surface: on road at the road runs' typical
@@ -296,8 +299,16 @@ the trail offset reported is the remainder beyond $\Delta_{\mathrm{t}}$.
 
 ### The slow-stage threshold
 
-$p_{\mathrm{d}}$ is held at 0 unless **Threshold p_d** is ticked, for runs as for rides. Fitted, a run's
-$p_{\mathrm{d}}$ is at least 1 m/s (26:49 per mile).
+$p_{\mathrm{d}}$ is held at 0 unless **Threshold p_d** is ticked, for runs as for rides. Fitted, it sets the effort
+above which the slow stage builds,
+
+$$
+\mathrm{d}W/\mathrm{d}t = \max(0,\ P - p_{\mathrm{d}}) - W/\tau_{\mathrm{w}}
+$$
+
+and a run's $p_{\mathrm{d}}$ is at least 1 m/s (26:49 per mile). Held at 0, the $\max$ has nothing to act on: a
+run's effort is never negative. A ride's can dip below zero for moments of slow pedaling at almost no power, when
+it has a cadence term; the slow stage takes those as zero, and Parameters then shows $\max(0,\ P)$.
 
 Holding it at 0 was compared with fitting it on the author's chest-strap runs, held out (three-fold
 cross-validation by session, with paired session-bootstrap intervals). Over the whole history, holding it at 0

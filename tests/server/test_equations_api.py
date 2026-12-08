@@ -93,6 +93,7 @@ def seeded(tmp_path_factory):
     fits = {
         "run_off": run_fit(root, ids=ids[:4], slow=False),
         "run_on": run_fit(root, ids=ids[:4], slow=True),
+        "run_no_threshold": run_fit(root, ids=ids[:4], slow=True, fit_p_d=False),
         "boot12": run_fit(root, ids=ids[:4], slow=False, n_boot=12),
         **{
             f"ride_{f}": run_fit(root, sport="ride", ids=rides, slow=True, cad_form=f, threshold=f == "quad")
@@ -188,6 +189,16 @@ def test_run_with_the_slow_stage_on(client, seeded):
     assert len(e["notes"]) == 2  # nothing held
 
 
+def test_run_without_a_threshold_has_no_clip(client, seeded):
+    """A run's effort is never negative, so with p_d held at 0 the slow stage is driven by P itself."""
+    root, _, fits = seeded
+    e = client.get(f"/api/p/me/fits/{fits['run_no_threshold']}").json()["equations"]
+    assert e["latex"] == tex(HR, r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P + @d\,W",
+                             r"\mathrm{d}W/\mathrm{d}t &= P - W/@tau_w", *GRADE)  # fmt: skip
+    fit = stored(root, fits["run_no_threshold"])
+    assert "p_d" not in fit.free and fit.theta[fit.names.index("p_d")] == 0.0
+
+
 @pytest.mark.parametrize("form", ["linear", "quad", "cubic", "none"])
 def test_ride_in_each_cadence_form(client, seeded, form):
     root, _, fits = seeded
@@ -195,9 +206,10 @@ def test_ride_in_each_cadence_form(client, seeded, form):
     threshold = form == "quad"
     effort = (r"P &= \text{power}\,/\,100\ \mathrm{W}",) if form == "none" else (
         r"P &= (\text{power} + C)\,/\,100\ \mathrm{W}", CADENCE[form])  # fmt: skip
+    # the clip stays while something can take P below it: the threshold, or with none the cadence term
+    drive = r"\max(0,\ P - @p_d)" if threshold else "P" if form == "none" else r"\max(0,\ P)"
     assert e["latex"] == tex(HR_RIDE, r"\mathrm{HR}_{\mathrm{eq}} &= @h + @k\,P + @d\,W",
-                             rf"\mathrm{{d}}W/\mathrm{{d}}t &= \max(0,\ {'P - @p_d' if threshold else 'P'}) - W/@tau_w",
-                             *effort)  # fmt: skip
+                             rf"\mathrm{{d}}W/\mathrm{{d}}t &= {drive} - W/@tau_w", *effort)  # fmt: skip
     fit = stored(root, fits[f"ride_{form}"])
     held = {"linear": ("p_d", "c_cad2"), "quad": (), "cubic": ("p_d", "c_cad2"), "none": ("p_d", "c_cad", "c_cad2")}
     assert fit.names == RIDE and set(fit.free) == set(RIDE) - set(held[form])

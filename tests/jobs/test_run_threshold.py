@@ -101,7 +101,7 @@ def test_fits_hold_or_fit_p_d(seeded, client):
     s = client.get(f"/api/p/me/fits/{fits['zero']}").json()
     assert next(i["value"] for i in s["info"] if i["label"] == "Held fixed") == "p_d = 0"
     e = s["equations"]
-    assert r"\max(0,\ P) - W/" in e["latex"] and "param=p_d" not in e["latex"]
+    assert r"&= P - W/" in e["latex"] and r"\max(0,\ P" not in e["latex"] and "param=p_d" not in e["latex"]
     p = next(p for p in e["params"] if p["name"] == "p_d")
     assert (p["value_str"], p["held"], p["unit"]) == ("0", True, "m/s")
     assert e["notes"][-1] == "Held, not fitted: p_d = 0 (no threshold)."

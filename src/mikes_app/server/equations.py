@@ -168,8 +168,14 @@ def _builtin(name: str, opts: dict, held: dict) -> str:
         + (r" + @d\,W" if slow else ""),
     ]
     if slow:
-        over = "P" if held.get("p_d") == 0.0 else "P - @p_d"
-        lines.append(rf"\mathrm{{d}}W/\mathrm{{d}}t &= \max(0,\ {over}) - W/@tau_w")
+        # With no threshold the clip acts only where a ride's cadence term takes P below zero.
+        if held.get("p_d") != 0.0:
+            drive = r"\max(0,\ P - @p_d)"
+        elif name == "ride_power" and opts.get("cad_form") is not None:
+            drive = r"\max(0,\ P)"
+        else:
+            drive = "P"
+        lines.append(rf"\mathrm{{d}}W/\mathrm{{d}}t &= {drive} - W/@tau_w")
     if name in ("run_gap", "run_gap_surfaces"):
         steep = opts.get("grade_form", "quad") != "quad"
         q = r"\,q(g)" if steep else r"\,g^2"
