@@ -139,8 +139,9 @@ them, and **All** or a double-click shows everything.
 
 **Rolling** (a rolling fit only)
 : One quantity per window end, with its band: a derived quantity, or a parameter itself with **Raw parameters**
-  ticked (drawn in the parameter's colour). A fit with separate grade curves includes the trail offset, each
-  window's from its own runs. With **Trail offset Δ**, $\Delta_{\mathrm{t}}$ is among the raw parameters, with a
+  ticked (drawn in the parameter's colour). A fit with separate grade curves gives the run quantities on road and
+  on trail, each labelled so, and the trail offset, each window's from its own runs. A window whose runs are all
+  on one surface has that surface's quantities only; the other's lines break there. With **Trail offset Δ**, $\Delta_{\mathrm{t}}$ is among the raw parameters, with a
   jackknife band, and the derived trail offset is the remainder beyond it. The band list chooses 68 %, 95 % or
   both. Bands come from the jackknife (the trail offset's from its bootstrap) and are drawn only where a window
   holds at least 10 effective sessions. A rolling fit made before the offset was matched by date shows the old

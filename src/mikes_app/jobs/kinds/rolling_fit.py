@@ -72,6 +72,17 @@ def model_key(model) -> dict:
     return key
 
 
+class TrailOnly:
+    """A joint model's derived quantities on trail, keyed as its trail ones, for a window whose runs are all trail:
+    its road curve is held there, not fitted."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def derived(self, theta, h_typ):
+        return {f"{k}_trail": v for k, v in self.model.derived(theta, h_typ, "trail").items()}
+
+
 def bands(model, ens, ess, offset=None):
     """68 and 95 % bands of the parameters and derived quantities, where the ensemble supports them."""
     if ens is None or ess < MIN_ESS:
@@ -202,9 +213,12 @@ def run(ctx):
         if newest is None:
             newest, newest_w, newest_dir, newest_kw = f, w, cdir, wkw
         prev = f
-        off = None
+        off, wmodel, own = None, model, f.derived
         if joint and I.by_surface(model, f.ensemble):
             off = O.of_fit(f, surface, n_boot=O.N_BOOT if f.ess >= MIN_ESS else 0)
+        elif joint and {surface[a] for a in f.session_ids} == {"trail"}:
+            wmodel = TrailOnly(model)
+            own = wmodel.derived(f.theta, f.h_typ)
         ev = {
             "type": "window",
             "date": gd.isoformat(),
@@ -212,10 +226,10 @@ def run(ctx):
             "n_sessions": f.n_sessions,
             "names": list(f.names),
             "theta": f.theta,
-            "derived": I.derived_values(model, f.ensemble, f.derived, off),
+            "derived": I.derived_values(wmodel, f.ensemble, own, off),
             "h_typ": f.h_typ,
             "cost": f.cost,
-            "bands": bands(model, f.ensemble, f.ess, off),
+            "bands": bands(wmodel, f.ensemble, f.ess, off),
             "cached": cached,
         }
         entries.append(to_jsonable(ev))

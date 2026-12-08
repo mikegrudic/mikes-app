@@ -428,3 +428,51 @@ def test_both_fits_with_one_curve(joint, client):
     assert client.post(f"/api/p/me/fits/{fid}/publish", json={"name": "old"}).status_code == 200
     r = client.post(f"/api/p/me/fits/{fid}/publish", json={"name": "old", "curve": "trail"})
     assert r.status_code == 400 and "no trail curve" in r.text
+
+
+def test_trends_lists_the_trail_quantities_when_the_first_window_has_none(joint, client):
+    root = joint[0]
+    params = {**FAST, "n_boot": 0, **SEPARATE, "window": {"kind": "boxcar", "days": 14, "until": UNTIL},
+              "grid": {"from": "2026-09-08", "to": "2026-09-12", "step_days": 2}}  # fmt: skip
+    fid = rolling_fit.run(Ctx(root, params))["fit_id"]
+    # as a window with road runs only stores them: the road quantities alone
+    p = F.fit_dir(root, "me", fid) / "rolling.json"
+    rj = json.loads(p.read_text())
+    first = rj["windows"][0]
+    first["derived"] = {k: v for k, v in first["derived"].items() if not k.endswith("_trail") and k != "trail_offset"}
+    for b in (first["bands"] or {}).values():
+        b["derived"] = {k: v for k, v in b["derived"].items() if k in first["derived"]}
+    p.write_text(json.dumps(rj))
+    q = {x["key"]: x for x in client.get(f"/api/p/me/fits/{fid}/trends").json()["rolling"]["derived"]}
+    assert q["f_up5"]["label"] == "f(+5 %), road" and q["f_up5_trail"]["label"] == "f(+5 %), trail"
+    assert q["f_up5_trail"]["mid"][0] is None and all(v is not None for v in q["f_up5_trail"]["mid"][1:])
+    assert "trail_offset" in q
+
+
+def test_a_window_of_trail_runs_only_reports_trail_quantities(tmp_path):
+    """Road runs, then trail runs a week later: the windows over each block alone have that surface's quantities
+    only, and a trail-only window's are on the trail curve, not the held road one."""
+    create_profile(tmp_path, "Me", pid="me")
+    files = []
+    for i in range(3):
+        files.append((f"{2100 + i}_ACTIVITY.fit", fx.synth_run(i, fx.T0 + timedelta(days=i), minutes=30, h=100 + i)))
+        files.append((f"{3100 + i}_ACTIVITY.fit", fx.synth_run(50 + i, fx.T0 + timedelta(days=9 + i), minutes=30,
+                                                               h=106 + i, theta=TRAIL_THETA, sub_sport="trail")))  # fmt: skip
+    assert not A.add_files(tmp_path, "me", files)["skipped"]
+    first, last = (fx.T0 + timedelta(days=d) for d in (2, 11))
+    params = {**FAST, "n_boot": 0, **SEPARATE,
+              "window": {"kind": "boxcar", "days": 4, "until": last.date().isoformat()},
+              "grid": {"from": first.date().isoformat(), "to": last.date().isoformat(), "step_days": 9}}  # fmt: skip
+    ctx = Ctx(tmp_path, params)
+    rolling_fit.run(ctx)
+    road_w, trail_w = sorted((e for e in ctx.events if e["type"] == "window"), key=lambda e: e["date"])
+    assert road_w["n_sessions"] == trail_w["n_sessions"] == 3
+    assert "f_up5" in road_w["derived"] and not any(k.endswith("_trail") for k in road_w["derived"])
+    assert set(trail_w["derived"]) == {f"{k}_trail" for k in RF.ROAD_KEYS}
+    # on the trail curve, flatter than the road one
+    model = RunGapSurfacesModel()
+    theta = np.array(trail_w["theta"])
+    want = model.derived(theta, trail_w["h_typ"], "trail")
+    assert trail_w["derived"]["f_up5_trail"] == pytest.approx(want["f_up5"])
+    assert want["f_up5"] != pytest.approx(model.derived(theta, trail_w["h_typ"])["f_up5"])
+    assert trail_w["bands"] is None or set(trail_w["bands"]["68"]["derived"]) == set(trail_w["derived"])

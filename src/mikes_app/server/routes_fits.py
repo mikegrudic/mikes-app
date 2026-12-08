@@ -602,7 +602,11 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
             label, unit = label_unit(k, labels, builtin)
             return {"key": k, "label": label, "unit": unit, "format": fmt.hint("num", unit, digits(unit))}
 
-        dlabels = derived_labels(wins[0]["derived"]) if wins else LABELS
+        # every quantity any window has: a window with runs of one surface only has that surface's alone
+        keys = list(max((w["derived"] for w in wins), key=len, default={}))
+        keys += [k for w in wins for k in w["derived"] if k not in keys]
+        keys = list(dict.fromkeys(keys))
+        dlabels = derived_labels(dict.fromkeys(keys))
         if not rj.get("offset_matched"):  # stored before the offset was time-matched
             dlabels = {**dlabels, "trail_offset": (BY_DATE_LABEL, "bpm")}
         elif fit.model_options.get("trail_delta"):
@@ -610,7 +614,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         derived = [
             {**quantity(k, dlabels, lambda u: 1 if u == "bpm" else 3),
              **series(lambda w, k=k: w["derived"].get(k), lambda b, k=k: b["derived"].get(k))}
-            for k in (wins[0]["derived"] if wins else {})
+            for k in keys
         ]  # fmt: skip
         names = wins[0]["names"] if wins else []
         params = [
