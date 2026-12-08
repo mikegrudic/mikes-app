@@ -40,8 +40,8 @@ def test_strava_and_minetti_match_legacy_bitwise(legacy_profile):
 @needs_legacy
 def test_garmin_matches_datafield_reference():
     gap_model = _load_module("legacy_gap_model", LEGACY / "gap_datafield" / "reference" / "gap_model.py")
-    grid = np.r_[GRID, -24.0, 14.0, -24.5, 14.5, -23.999, 13.999]
-    expected = np.array([gap_model.factor(float(g)) for g in grid])
+    grid = np.r_[GRID, -24.0, 14.0, -24.5, 14.5, -23.999, 13.999, 20.0, 25.0, 30.0]
+    expected = np.array([gap_model.garmin(float(g)) for g in grid])
     assert np.array_equal(GradeCurve.load("garmin")(grid), expected)
 
 
@@ -249,3 +249,13 @@ def test_bad_tables_raise(tmp_path):
         GradeCurve.load(_table(tmp_path / "neg.dat", [0.0, 1.0], [1.0, -1.0]))
     with pytest.raises(ValueError, match="unknown built-in"):
         builtin("nope")
+
+
+def test_garmin_tail_rises_to_its_cap_then_holds():
+    from mikes_app.core.curves import GARMIN_CAP, GARMIN_F, GARMIN_TAIL_SLOPE
+
+    c = GradeCurve.load("garmin")
+    assert c(14.0) == pytest.approx(GARMIN_F[-1])
+    assert c(20.0) == pytest.approx(GARMIN_F[-1] + 6 * GARMIN_TAIL_SLOPE)
+    assert c(GARMIN_CAP) == c(30.0) == c(60.0)
+    assert c(-30.0) == pytest.approx(GARMIN_F[0] - 6 * (GARMIN_F[1] - GARMIN_F[0]))  # downhill: the end segment

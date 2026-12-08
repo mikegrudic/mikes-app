@@ -31,14 +31,17 @@ STRAVA_TABLE = DATA_DIR / "strava.dat"
 BUILTINS = ("strava", "minetti", "garmin")
 
 # Garmin's factor on a 1 %-grade grid from GARMIN_G0: fitted to the GAP speed an Enduro 3 records
-# (gap_datafield/reference/gap_model.py).
+# (gap_datafield/reference/gap_model.py). Above the grid it rises by GARMIN_TAIL_SLOPE per % up to GARMIN_CAP and is
+# flat beyond, as fitted to whole runs' recorded GAP distance.
 GARMIN_G0 = -24.0
 GARMIN_F = (
-    1.0370, 1.0157, 0.9955, 0.9767, 0.9594, 0.9439, 0.9303, 0.9186, 0.9089, 0.9012,
-    0.8954, 0.8916, 0.8896, 0.8895, 0.8910, 0.8943, 0.8991, 0.9056, 0.9136, 0.9232,
-    0.9345, 0.9475, 0.9625, 0.9795, 0.9989, 1.0210, 1.0462, 1.0750, 1.1080, 1.1458,
-    1.1892, 1.2391, 1.2965, 1.3623, 1.4380, 1.5247, 1.6241, 1.7377, 1.8673,
+    1.0335, 1.0119, 0.9920, 0.9739, 0.9575, 0.9428, 0.9300, 0.9188, 0.9094, 0.9018,
+    0.8959, 0.8919, 0.8895, 0.8890, 0.8902, 0.8932, 0.8980, 0.9046, 0.9130, 0.9232,
+    0.9352, 0.9489, 0.9642, 0.9809, 0.9991, 1.0203, 1.0459, 1.0753, 1.1076, 1.1433,
+    1.1878, 1.2403, 1.3027, 1.3777, 1.4659, 1.5595, 1.6493, 1.7299, 1.7968,
 )  # fmt: skip
+GARMIN_TAIL_SLOPE = 0.1014
+GARMIN_CAP = 25.0
 MINETTI_SUPPORT = 45.0  # |grade| % over which Minetti et al. (2002) measured
 FLOOR = 0.1  # hrmodel's floor on the quadratic grade factor
 TABLE_GRADES = np.arange(-60.0, 61.0)  # the grades a published fitted curve and a table for the route finder span
@@ -116,14 +119,17 @@ def minetti_factor(grade_pct):
 
 
 def garmin_factor(grade_pct):
-    """Garmin's curve: linear on its 1 % grid, extended linearly past the ends."""
+    """Garmin's curve: linear on its 1 % grid, its first segment carried on downhill, and uphill the fitted tail,
+    held from GARMIN_CAP."""
     F = np.array(GARMIN_F)
     n = len(F)
-    u = np.asarray(grade_pct, dtype=float) - GARMIN_G0
+    g = np.asarray(grade_pct, dtype=float)
+    u = g - GARMIN_G0
     i = np.clip(np.floor(u), 0, n - 2).astype(int)
     out = F[i] + (F[i + 1] - F[i]) * (u - i)
     out = np.where(u <= 0, F[0] + (F[1] - F[0]) * u, out)
-    return np.where(u >= n - 1, F[n - 1] + (F[n - 1] - F[n - 2]) * (u - (n - 1)), out)
+    g1 = GARMIN_G0 + n - 1
+    return np.where(u > n - 1, F[n - 1] + GARMIN_TAIL_SLOPE * (np.minimum(g, GARMIN_CAP) - g1), out)
 
 
 @dataclass(eq=False)
