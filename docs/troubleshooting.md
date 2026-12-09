@@ -48,7 +48,8 @@ A model file is greyed in the **Model** list
 
 A session is marked **flags differ**, or a fit is marked for other settings
 : The session's flagged stretches, or the profile's grade window or speed source, changed after the fit was made.
-  Refit to apply them.
+  **Refit…** under **Result** applies changed flags, keeping the fit's own grade window and speed source; to
+  take up changed settings, fit again with **Fit**.
 
 "The saved settings were not usable … showing the defaults"
 : A route's saved plan referred to something gone, such as a deleted grade adjustment. The plan is shown with the

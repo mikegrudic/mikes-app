@@ -411,6 +411,26 @@ def test_grow_question_says_what_the_window_leaves_out(tmp_path):
     with TestClient(create_app(tmp_path)) as c:
         r = c.post(f"/api/p/me/fits/{fid}/grow", json={"ids": [new[2], old[1]]}).json()
     assert r["question"].endswith(
-        "Its window is 30-day boxcar through today: 2 of the 5 ticked sessions are older and get no weight, "
+        "Its window is 30-day boxcar through today: 2 of the 5 ticked sessions fall outside it and get no weight, "
         "1 of them new."
     )
+    with TestClient(create_app(tmp_path)) as c:
+        r = c.post(f"/api/p/me/fits/{fid}/refit").json()
+    assert r["params"]["ids"] == new[:2] + old[:1] and r["params"]["replaces"] == fid
+    assert r["question"].startswith(f"Refit “{F.read_meta(tmp_path, 'me', fid)['name']}”?")
+    assert "from its 3 ticked sessions" in r["question"]
+    assert r["question"].endswith("1 of the 3 ticked sessions fall outside it and get no weight.")
+
+
+def test_refit_gives_the_request_and_the_question_and_starts_nothing(client, seeded):
+    root, ids, fid = seeded
+    before = F.read_meta(root, "me", fid)
+    assert next(f for f in client.get("/api/p/me/fits").json()["fits"] if f["id"] == fid)["no_refit"] is None
+    r = client.post(f"/api/p/me/fits/{fid}/refit").json()
+    assert r["params"]["ids"] == ids[:4] and r["params"]["replaces"] == r["params"]["start_from"] == fid
+    assert "takes the place of the stored fit" in r["question"] and "window" not in r["question"]
+    assert F.read_meta(root, "me", fid) == before
+    rules = run_fit(root, n_boot=0, cv=False)
+    q = client.post(f"/api/p/me/fits/{rules}/refit").json()
+    assert q["params"]["ids"] is None and "the sessions the selection rules choose now" in q["question"]
+    client.delete(f"/api/p/me/fits/{rules}")

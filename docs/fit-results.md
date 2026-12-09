@@ -120,7 +120,8 @@ under **Flagged as bad data**, and kept with the activity; **Remove** uses a str
 
 Every fit made afterwards leaves flagged stretches out, restarting the modeled heart rate at the measured value
 after each. A fit records the stretches it left out, so one of its sessions whose flags have changed since is
-marked **flags differ** until you refit.
+marked **flags differ** until you refit: **Refit…** under **Result** makes the fit again in its place (see
+[Refitting a fit](data-and-modeling.md#refitting-a-fit)).
 
 Samples no person produces are found automatically and left out the same way, with 5 s either side: a heart rate
 outside 30 to 250 bpm and, on a run, a speed over 12.5 m/s, a grade steeper than 100 %, or a vertical speed (speed

@@ -1,5 +1,5 @@
-"""Adding sessions to a fit made from ticked ones: the request, the job that stores it in the fit's place, and the
-offer when new sessions arrive."""
+"""Adding sessions to a fit made from ticked ones, and refitting any fit: the requests, the job that stores the
+result in the fit's place, and the offer when new sessions arrive."""
 
 import importlib.util
 from datetime import timedelta
@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from mikes_app.jobs.kinds import fit as fit_kind
+from mikes_app.store import activities as A
 from mikes_app.store import fits as F
 from mikes_app.store.profiles import create_profile
 
@@ -135,3 +136,36 @@ def test_arrival_offers_to_add_new_sessions_to_a_ticked_current_fit(root):
     F.set_current(root, "me", "run", rules)
     out = F.on_arrival(root, "me", later(root, 1, first_id=3000, days=40))
     assert out["grow"] is None and out["refit"]["run"]["start_from"] == rules and "replaces" not in out["refit"]["run"]
+
+
+def test_refit_makes_a_ticked_fit_again_in_its_place_with_the_flags_of_the_day(root):
+    runs = fx.seed_runs(root, "me", 6)
+    fid = run(root, ids=runs[:5], name="Autumn", window={"kind": "single", "until": fj.UNTIL})["fit_id"]
+    before = F.read_meta(root, "me", fid)
+    A.annotate(root, "me", runs[1], bad=[{"from": 300, "to": 360, "reason": "strap"}])
+    assert [x["id"] for x in F.performance(root, "me", fid) if x["bad_differs"]] == [runs[1]]
+
+    p = F.remake_request(before)
+    assert p["ids"] == runs[:5] and p["replaces"] == p["start_from"] == fid and p["name"] is None
+    assert p["window"]["until"] == fj.UNTIL and (p["n_boot"], p["cv"]) == (6, True)  # as the fit was made
+    assert fit_kind.run(FakeCtx(root, p))["fit_id"] == fid
+    meta = F.read_meta(root, "me", fid)
+    assert meta["name"] == "Autumn" and meta["n_sessions"] == 5 and meta["window"]["until"] == fj.UNTIL
+    assert meta["bad"] == {runs[1]: [[300.0, 360.0]]} and meta["created"] >= before["created"]
+    assert not any(x["bad_differs"] for x in F.performance(root, "me", fid))
+    assert [m["id"] for m in F.list_fits(root, "me")] == [fid]
+
+
+def test_refit_of_a_fit_by_the_selection_rules_takes_the_library_of_the_day(root):
+    runs = fx.seed_runs(root, "me", 5)
+    fid = run(root, n_boot=0, cv=False)["fit_id"]  # through today
+    new = later(root, 2)
+    assert F.no_remake(F.read_meta(root, "me", fid)) is None
+    assert fit_kind.run(FakeCtx(root, F.remake_request(F.read_meta(root, "me", fid))))["fit_id"] == fid
+    assert F.load_fit(root, "me", fid).session_ids == [*runs, *new]
+    assert F.read_meta(root, "me", fid)["params"]["ids"] is None
+
+    rolling = {**F.read_meta(root, "me", fid), "kind": "rolling"}
+    assert "Rolling fit" in F.no_remake(rolling)
+    with pytest.raises(ValueError, match="cannot be refitted in its place"):
+        F.remake_request(rolling)

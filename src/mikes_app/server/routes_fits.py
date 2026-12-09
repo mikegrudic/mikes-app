@@ -1,5 +1,5 @@
 """Stored fits: list, summary, the series behind each result view, per-session inspection, publishing the
-grade curve, which fit is current, adding sessions to one; and the models a fit can use."""
+grade curve, which fit is current, refitting one and adding sessions to one; and the models a fit can use."""
 
 import dataclasses
 from datetime import datetime
@@ -229,6 +229,7 @@ def fit_row(m: dict, current: dict, settings: dict) -> dict:
         "estimator": m.get("estimator"),
         "current": current.get(m["sport"]) == m["id"],
         "no_grow": F.no_grow(m),  # why sessions cannot be added to it; None when they can
+        "no_refit": F.no_remake(m),  # why it cannot be refitted in its place; None when it can
     }
 
 
@@ -272,28 +273,51 @@ def rename_fit(pid: str, fid: str, body: dict, request: Request):
     return fit_row(m, _current(root, pid), get_settings(root, pid))
 
 
+IN_PLACE = "It keeps its name and takes the place of the stored fit, which cannot be brought back."
+
+
+def window_note(root, pid: str, p: dict, new=()) -> list[str]:
+    """For a request of ticked sessions, how many of them its window gives no weight (it holds for ticked sessions
+    too), ``new`` being those just added: one sentence, or nothing."""
+    at = F.window_end(p["window"]["until"])
+    since = F.window_span(p["window"], at)
+    if not p.get("ids") or (since is None and not p["window"]["until"]):
+        return []
+    lo = -np.inf if since is None else since.timestamp()
+    starts = {r["id"]: r["start"] for r in A.list_activities(root, pid)}
+    when = {i: datetime.fromisoformat(starts[i]).timestamp() for i in p["ids"] if starts.get(i)}
+    out = [i for i, x in when.items() if not lo <= x < at.timestamp()]
+    if not out:
+        return []
+    k = sum(i in new for i in out)
+    window = window_str({**p["window"], "until": p["window"]["until"] or "today"})
+    return [
+        f"Its window is {window}: {len(out)} of the {len(p['ids'])} ticked sessions fall outside it and get no "
+        + f"weight{f', {k} of them new' if k else ''}."
+    ]
+
+
 def grow_question(root, pid: str, meta: dict, p: dict, new: list) -> str:
     """What adding sessions ``new`` to a fit with request ``p`` does, as the question to confirm it with."""
     n = len(new)
     out = [
         f"Add {n} {'session' if n == 1 else 'sessions'} to “{meta['name']}”?",
         f"The fit is made again with {'it' if n == 1 else 'them'}, with its own settings and checks and starting "
-        + "from its parameters. "
-        + "It keeps its name and takes the place of the stored fit, which cannot be brought back.",
+        + f"from its parameters. {IN_PLACE}",
     ]
-    since = F.window_span(p["window"], F.window_end(None))
-    if since is not None:  # the window holds for ticked sessions too
-        starts = {r["id"]: r["start"] for r in A.list_activities(root, pid)}
-        old = [
-            i for i in p["ids"] if starts.get(i) and datetime.fromisoformat(starts[i]).timestamp() < since.timestamp()
-        ]
-        if old:
-            k = sum(i in new for i in old)
-            out.append(
-                f"Its window is {window_str({**p['window'], 'until': 'today'})}: {len(old)} of the {len(p['ids'])} "
-                + f"ticked sessions are older and get no weight{f', {k} of them new' if k else ''}."
-            )
-    return "\n\n".join(out)
+    return "\n\n".join(out + window_note(root, pid, p, new))
+
+
+def refit_question(root, pid: str, meta: dict, p: dict) -> str:
+    """What making a fit again in its place with request ``p`` does, as the question to confirm it with."""
+    n = len(p["ids"] or [])
+    sessions = f"its {n} ticked sessions" if n else "the sessions the selection rules choose now"
+    out = [
+        f"Refit “{meta['name']}”?",
+        f"The fit is made again from {sessions}, with its own settings and checks and starting from its parameters. "
+        + f"Flagged stretches and map labels are taken as they are now. {IN_PLACE}",
+    ]
+    return "\n\n".join(out + window_note(root, pid, p))
 
 
 @router.post("/api/p/{pid}/fits/{fid}/grow")
@@ -306,6 +330,16 @@ def grow(pid: str, fid: str, body: Grow, request: Request):
     p = F.grow_request(root, pid, meta, body.ids)
     new = p["ids"][len(meta["params"]["ids"]) :]
     return {"params": p, "added": new, "question": grow_question(root, pid, meta, p, new)}
+
+
+@router.post("/api/p/{pid}/fits/{fid}/refit")
+def refit(pid: str, fid: str, request: Request):
+    """The fit request that makes a fit again in its place (``F.remake_request``) and the question to confirm it
+    with. Nothing is started: the request goes to the fit job."""
+    root = _root(request)
+    meta = F.read_meta(root, pid, fid)
+    p = F.remake_request(meta)
+    return {"params": p, "question": refit_question(root, pid, meta, p)}
 
 
 @router.delete("/api/p/{pid}/fits")
@@ -898,7 +932,7 @@ def session(pid: str, fid: str, aid: str, request: Request):
     bad_note = None
     if v["in_fit"] and v["bad"] != v["bad_used"]:
         bad_note = (f"Flags differ from the fit's: it left out {spans_str(v['bad_used'])}; flagged now: "
-                    f"{spans_str(v['bad'])}. The model shown is the fit's; refit to apply the flags.")  # fmt: skip
+                    f"{spans_str(v['bad'])}. The model shown is the fit's; Refit… under Result applies the flags.")  # fmt: skip
     out = {
         "id": aid,
         "date_str": row["date_str"],

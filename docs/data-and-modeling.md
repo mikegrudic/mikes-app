@@ -255,9 +255,22 @@ by default. The plan takes its grade adjustment, Average TAP and heart-rate stri
 [Model](pacing-plan.md#model)); a search takes its grade curves and Time at TAP (see
 [Options](vertmaxxer.md#options)).
 
-**Set as current**, **Rename…** (an empty name gives back the automatic one) and **Delete** act on the selected
-fit. A fit made with another grade window or speed source than the profile's settings says so in the list (see
+**Set as current**, **Rename…** (an empty name gives back the automatic one), **Delete** and **Refit…** act on
+the selected fit. A fit made with another grade window or speed source than the profile's settings says so in the list (see
 [Settings](settings.md)). **Profile > Delete all fits…** deletes them all (see [Profiles](settings.md#profiles)).
+
+### Refitting a fit
+
+**Refit…** makes the selected fit again in its place: from the same sessions (its ticked activities, or whatever
+the selection rules choose now), with the options, window, bootstrap and checks, grade window and speed source it
+was made with, starting from its parameters. What has changed since comes in: stretches flagged or found
+automatically, map labels and, under the selection rules, new activities. A window with no **Through** date ends
+today; one with a date keeps it. The message says what will happen before anything starts.
+
+The result takes the stored fit's place, as when [sessions are added](#adding-sessions-to-a-fit): it keeps its
+name, stays current if it was, and **Stop** before the checks have finished keeps the stored fit. Use it when
+sessions are marked **flags differ** (see [Flagging bad data](fit-results.md#flagging-bad-data)). A rolling fit is
+made again with **Rolling fit**.
 
 ### Adding sessions to a fit
 
@@ -282,5 +295,5 @@ The window
 Stopping
 : **Stop** before the checks have finished keeps the stored fit as it was.
 
-A fit made by the selection rules, or a rolling fit, has no list to add to: **Fit** or **Rolling fit** again brings
-in new sessions, as a new result.
+A fit made by the selection rules, or a rolling fit, has no list to add to: **Refit…** brings new sessions into
+the first in its place, **Fit** makes a new result, and **Rolling fit** makes a rolling fit again.

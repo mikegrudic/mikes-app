@@ -948,12 +948,13 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
     return {"forecasts": out, "refit": refit or None, "grow": grow or None}
 
 
-def _again(meta: dict) -> dict:
-    """A stored fit's request, to fit again through today: with what it lacks from before an option existed, set
-    as the fit was made."""
+def _again(meta: dict, today: bool = True) -> dict:
+    """A stored fit's request, to fit again: with what it lacks from before an option existed, set as the fit was
+    made. ``today``: its window ends today, else where the request put it."""
     p = json.loads(json.dumps(meta["params"]))
     p.pop("replaces", None)
-    p["window"]["until"] = None
+    if today:
+        p["window"]["until"] = None
     p.setdefault("strap_only", False)  # fits from before the rule existed used every run
     # joint fits made before the choice existed: Road + trail meant the joint model then
     p.setdefault("separate_curves", is_joint((meta.get("model") or {}).get("name")))
@@ -967,6 +968,23 @@ def refit_request(meta: dict) -> dict:
     p = _again(meta)
     # a refit is a new fit, so it takes the profile's grade window and speed source of the day
     p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None, speed=None)
+    return p
+
+
+def no_remake(meta: dict) -> str | None:
+    """Why a stored fit cannot be made again in its place, or None when it can."""
+    return None if meta.get("kind", "fit") == "fit" else "a rolling fit is made again as a whole, with Rolling fit"
+
+
+def remake_request(meta: dict) -> dict:
+    """The fit request that makes a stored fit again in its place (``replaces``): its own request (its sessions,
+    ticked or by the selection rules; its window, ending where the request put it; options, checks, grade window and
+    speed source), warm-started from its parameters. What has changed since comes in: flagged and detected
+    stretches, map labels and, under the selection rules, the library."""
+    if why := no_remake(meta):
+        raise ValueError(f"“{meta['name']}” cannot be refitted in its place: {why}.")
+    p = _again(meta, today=False)
+    p.update(start_from=meta["id"], replaces=meta["id"], name=None)
     return p
 
 

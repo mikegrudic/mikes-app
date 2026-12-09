@@ -365,8 +365,9 @@ export async function mount(el, ctx) {
   const currentBtn = button('Set as current', () => setCurrent());
   const renameBtn = button('Rename…', () => renameFit());
   const deleteBtn = button('Delete', () => deleteFit());
+  const refitBtn = button('Refit…', () => refitFit(), { class: 'm-refit' });
   const resultBox = h('fieldset', { class: 'm-result' }, h('legend', {}, 'Result'),
-    h('div', { class: 'm-row' }, fitSel), h('div', { class: 'm-row' }, currentBtn, renameBtn, deleteBtn));
+    h('div', { class: 'm-row' }, fitSel), h('div', { class: 'm-row' }, currentBtn, renameBtn, deleteBtn, refitBtn));
   const views = tabs([
     { id: 'params', label: 'Parameters' },
     { id: 'sessions', label: 'Sessions' },
@@ -394,14 +395,30 @@ export async function mount(el, ctx) {
     renderView();
   }
 
-  // Add ticked to fit: the fit selected under Result, when it was made from ticked sessions.
+  // Refit, and Add ticked to fit when the fit was made from ticked sessions: both act on the fit selected under
+  // Result, in its place.
   function syncGrow() {
     const f = fits.find((x) => x.id === fitId);
+    refitBtn.disabled = !f || !!f.no_refit;
+    refitBtn.title = !f ? '' : f.no_refit ? `“${f.name}” cannot be refitted in its place: ${f.no_refit}.`
+      : 'Make this fit again in its place: the same sessions, settings and checks, with flagged stretches as they are now.';
     growBtn.disabled = !f || !!f.no_grow || !checked.size;
     growBtn.title = !f ? 'There is no fit to add to yet.'
       : f.no_grow ? `Sessions cannot be added to “${f.name}”: ${f.no_grow}.`
         : `Add the ticked activities to “${f.name}”, the fit selected under Result. It is made again with them, with `
           + 'its own settings and checks, and keeps its name and place.' + (checked.size ? '' : ' Tick the activities to add first.');
+  }
+
+  async function refitFit() {
+    const f = fits.find((x) => x.id === fitId);
+    if (!f) return;
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p(`/fits/${f.id}/refit`), {});
+    } catch {
+      return; // the message box has the reason
+    }
+    if (await confirmBox(r.question, { title: 'Refit', ok: 'Refit' })) await startFit('fit', r.params);
   }
 
   async function growFit() {
@@ -667,7 +684,7 @@ export async function mount(el, ctx) {
       { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px', cls: 'm-hcol' },
       { key: 'n_bad', title: 'Bad', render: (r) => (r.n_bad ? [badMark(r), ` ${r.n_bad}`] : ''), tip: (r) => r.bad_str, width: '36px' },
       { key: 'status', title: 'Sample', render: (r) => [r.status, r.bad_mark ? h('span', { class: 'm-differs' }, ` · ${r.bad_mark}`) : null],
-        tip: (r) => (r.bad_differs ? 'Its flagged stretches are not the ones this fit left out: refit to apply them.' : null) },
+        tip: (r) => (r.bad_differs ? 'Its flagged stretches are not the ones this fit left out: Refit… under Result applies them.' : null) },
     ].map((c) => ({ sort: true, ...c }));
     const t = renderTable(cols, perfRows, {
       selected: selectedAid, onSelect: (r) => openSession(r.id), empty: 'No sessions.',

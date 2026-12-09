@@ -1,4 +1,4 @@
-"""Add ticked to fit…: adding sessions to a fit made from ticked ones."""
+"""Refit… and Add ticked to fit…: making a fit again in its place, as it is or with more sessions."""
 
 import importlib.util
 import re
@@ -70,3 +70,28 @@ def test_a_fit_by_the_selection_rules_takes_no_ticks(model):
     expect(add).to_have_attribute("title", re.compile("selection rules"))
     model.locator(".m-fitsel").select_option(model.fid)  # the one made from ticked sessions
     expect(add).to_be_enabled()
+
+
+def test_refit_makes_the_selected_fit_again_in_its_place(model):
+    option = model.locator(".m-fitsel option")
+    name = re.match(r"★ (.*?) — ", option.inner_text()).group(1)
+    made = model.evaluate("() => fetch('/api/p/me/fits').then((r) => r.json()).then((d) => d.fits[0].created)")
+    refit = model.get_by_role("button", name="Refit…")
+    expect(refit).to_be_enabled()
+    refit.click()
+    box = model.locator(".dialog")
+    expect(box).to_contain_text(f"Refit “{name}”?")
+    expect(box).to_contain_text("from its 4 ticked sessions")
+    box.get_by_role("button", name="Cancel").click()
+    assert model.evaluate("() => fetch('/api/p/me/fits').then((r) => r.json()).then((d) => d.fits[0].created)") == made
+
+    model.wait_for_timeout(1100)  # a fit's time of making is kept to the second
+    refit.click()
+    model.locator(".dialog").get_by_role("button", name="Refit", exact=True).click()
+    model.wait_for_function(
+        "(made) => fetch('/api/p/me/fits').then((r) => r.json()).then((d) => d.fits.length === 1 && d.fits[0].created > made)",
+        arg=made, timeout=120_000,
+    )  # fmt: skip
+    expect(option).to_have_count(1)
+    expect(option).to_contain_text(re.compile(r"^★ .* — 4 sessions"))
+    assert model.evaluate("() => document.querySelector('.m-fitsel').value") == model.fid
