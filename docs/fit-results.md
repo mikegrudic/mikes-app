@@ -128,6 +128,12 @@ times grade) over 1 m/s climbing or 1.5 m/s descending. An altitude jump gives s
 does: the vertical kilometre record climbs at about 0.6 m/s. These samples are hatched in maroon and listed as
 automatic, with the value that gave them away; they cannot be removed.
 
+So are heart rates the watch's two sensors disagree on. With a chest strap paired, a Garmin watch records the
+strap's heart rate while it trusts the strap and the wrist sensor's otherwise, and keeps the strap's own reading
+beside it. Where the recorded value is 10 bpm or more from the strap's reading, one of the two is wrong and the
+file does not say which, so the stretch is left out, listed as **heart rate +25 bpm from the chest strap's**.
+A file without strap readings has nothing to compare.
+
 ## Trends
 
 ```{image} images/trends.png

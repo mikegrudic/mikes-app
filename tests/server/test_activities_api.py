@@ -117,12 +117,14 @@ def synth_run(
     strap_frac=None,
     start_ll=None,
     no_fix=0,
+    off_strap=None,
 ):
     """FIT bytes of a run whose HR follows the running model at theta with baseline h, over rolling hills.
     corrupt(t, hr, v) -> (hr, v) spoils the recording after the model has made the HR (a strap or GPS fault).
     strap_frac records the HR source: the strap's reading on that share of the records (the first ones), the
     wrist's on all; None records neither. start_ll (lat, lon) in degrees records a GPS track heading north from
-    there, without a fix on the first ``no_fix`` records; None records no position."""
+    there, without a fix on the first ``no_fix`` records; None records no position. off_strap (from s, to s, bpm):
+    a strap run in which the watch records the wrist's reading between those times, bpm above the strap's."""
     rng = np.random.default_rng(seed)
     t = np.arange(0, minutes * 60, step)
     ph = rng.uniform(0, 2 * np.pi)
@@ -140,6 +142,11 @@ def synth_run(
     if strap_frac is not None:
         n_strap = round(strap_frac * len(t))
         src = {"wrist": hr, "strap": np.where(np.arange(len(t)) < n_strap, hr, np.nan)} if n_strap else {"wrist": hr}
+    if off_strap is not None:
+        a, b, bpm = off_strap
+        strap = np.round(hr)
+        hr = np.where((t >= a) & (t < b), strap + bpm, strap)
+        src = {"wrist": hr, "strap": strap}
     if start_ll is not None:
         north = start_ll[0] + np.r_[0, np.cumsum(v[1:] * step)] / 111_320
         fix = np.arange(len(t)) >= no_fix

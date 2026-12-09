@@ -270,7 +270,7 @@ def load_session(
     """The parsed, cached session, cleaned for the model of its sport. A run's grade uses the window
     ``grade_half_m`` and its speed the source ``speed``, each by default the profile's setting."""
     p = raw_path(root, pid, aid)
-    summary, _ = S.decode_cached(p, session_cache(root, pid))
+    summary, cols = S.decode_cached(p, session_cache(root, pid))
     sport = SPORTS.get(summary["sport"])
     if sport == "run":
         if grade_half_m is None or speed is None:
@@ -279,7 +279,9 @@ def load_session(
             st = get_settings(root, pid)
             grade_half_m = st["grade_half_m"] if grade_half_m is None else grade_half_m
             speed = st["speed"] if speed is None else speed
-        return S.load_run(p, session_cache(root, pid), grade_half_m=grade_half_m, speed=speed)
+        s = S.load_run(p, session_cache(root, pid), grade_half_m=grade_half_m, speed=speed)
+        s.off_strap = off_strap(cols)  # for ``detect``
+        return s
     if sport == "ride":
         return S.load_ride(p, session_cache(root, pid))
     raise ValueError(f"activity {aid} is a {summary['sport']} activity, not a run or ride")
@@ -403,10 +405,11 @@ def fingerprint(root: Path, pid: str, aid: str) -> list:
 
 
 # --- stretches detected automatically -------------------------------------------------------------------------
-# Samples no person can produce are left out like flagged stretches. They are found on the session as loaded (a
-# run's grade and speed depend on the grade window and speed source), never stored, and listed as "automatic".
+# Samples no person can produce, and heart rates the watch's two sensors disagree on, are left out like flagged
+# stretches. They are found on the session as loaded (a run's grade and speed depend on the grade window and speed
+# source), never stored, and listed as "automatic".
 
-DETECTOR_VERSION = 2  # bump when a rule changes, so caches of detected stretches are rebuilt
+DETECTOR_VERSION = 3  # bump when a rule changes, so caches of detected stretches are rebuilt
 HR_MIN_BPM = 30.0  # nobody running or riding is below this; lower readings are a strap losing contact
 HR_MAX_BPM = 250.0  # above the highest heart rates measured in people (about 220-230 bpm)
 MAX_RUN_SPEED = 12.5  # m/s: faster than the fastest human sprint (about 12.4 m/s): a GPS or distance jump
@@ -414,17 +417,36 @@ MAX_GRADE_PCT = 100.0  # steeper than 45 degrees is climbing, not running: altit
 # Vertical speed v * grade, m/s: the vertical-kilometre record climbs at about 0.6 m/s; faster means an altitude jump.
 MAX_CLIMB, MAX_DESCENT = 1.0, 1.5
 AUTO_MARGIN_S = 5.0  # neighbours go too: speed is a +-2 s difference, so a glitch spreads into the next records
+# The watch records the strap's heart rate while it trusts the strap, else the wrist sensor's. A recorded value
+# this far from a strap reading in the same record means one of the two is wrong, and the file does not say which.
+SENSOR_GAP_BPM = 10.0
+
+
+def off_strap(cols: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(t s from the first record, recorded minus strap, bpm) of the records whose heart rate is at least
+    SENSOR_GAP_BPM from the chest strap's reading there. Empty for a file without strap readings."""
+    hr, strap = cols.get("heart_rate"), cols.get(S.STRAP_HR)
+    if hr is None or strap is None:
+        return np.zeros(0), np.zeros(0)
+    with np.errstate(invalid="ignore"):
+        gap = np.asarray(hr, float) - np.asarray(strap, float)
+        i = np.flatnonzero(np.abs(gap) >= SENSOR_GAP_BPM)  # NaN, a record without one of the two, never is
+    return (cols["timestamp"] - cols["timestamp"][0])[i], gap[i]
 
 
 def detect(s: S.Session) -> list[dict]:
-    """Stretches of a loaded session that cannot be real: [{"from", "to", "reason", "auto": True}], seconds from
-    the first record. Each offending sample is widened by AUTO_MARGIN_S and overlapping ones merged; the reason
-    names the worst value of each rule in the stretch."""
+    """Stretches of a loaded session that cannot be real, or whose heart rate the watch's sensors disagree on
+    (``off_strap``, for a session from ``load_session``): [{"from", "to", "reason", "auto": True}], seconds from the
+    first record. Each offending sample is widened by AUTO_MARGIN_S and overlapping ones merged; the reason names
+    the worst value of each rule in the stretch."""
     t = np.asarray(s.t, float)
     found = []  # (time, rule, value, badness)
     hr = np.asarray(s.hr, float)
     for i in np.flatnonzero(np.isfinite(hr) & ((hr < HR_MIN_BPM) | (hr > HR_MAX_BPM))):
         found.append((t[i], "hr", hr[i], max(HR_MIN_BPM - hr[i], hr[i] - HR_MAX_BPM)))
+    found += [
+        (float(ti), "sensors", float(gap), abs(float(gap))) for ti, gap in zip(*getattr(s, "off_strap", ((), ())))
+    ]
     if "v" in s.channels:
         v, g = np.asarray(s.channels["v"], float), np.asarray(s.channels["g"], float)
         found += [(t[i], "speed", v[i], v[i]) for i in np.flatnonzero(v > MAX_RUN_SPEED)]
@@ -434,8 +456,8 @@ def detect(s: S.Session) -> list[dict]:
     if not found:
         return []
     span = float(t[-1]) if len(t) else 0.0
-    text = {"hr": "heart rate {:.0f} bpm", "speed": "speed {:.1f} m/s", "grade": "grade {:+.0f} %",
-            "vertical": "vertical speed {:+.1f} m/s"}  # fmt: skip
+    text = {"hr": "heart rate {:.0f} bpm", "sensors": "heart rate {:+.0f} bpm from the chest strap's",
+            "speed": "speed {:.1f} m/s", "grade": "grade {:+.0f} %", "vertical": "vertical speed {:+.1f} m/s"}  # fmt: skip
     out, worst = [], []
     for ti, rule, value, badness in sorted(found):
         a, b = round(max(0.0, ti - AUTO_MARGIN_S), 1), round(min(span, ti + AUTO_MARGIN_S), 1)

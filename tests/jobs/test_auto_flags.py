@@ -1,5 +1,6 @@
-"""Samples no person produces, found automatically: each rule and its margin, never on clean recordings, left out
-of fits like flagged stretches, shown in the Sessions view, recorded with a fit, and in the cache keys."""
+"""Samples no person produces, and heart rates far from the chest strap's, found automatically: each rule and its
+margin, never on clean recordings, left out of fits like flagged stretches, shown in the Sessions view, recorded
+with a fit, and in the cache keys."""
 
 import importlib.util
 from datetime import timedelta
@@ -207,3 +208,41 @@ def test_a_steep_hike_and_a_fast_steep_descent_as_recorded_are_not_flagged(tmp_p
     hike, down = (s.t > 700) & (s.t < 1400), (s.t > 1750) & (s.t < 1950)
     assert np.median(vz[hike]) == pytest.approx(0.24, abs=0.01) and np.median(vz[down]) == pytest.approx(-0.9, abs=0.01)
     assert A.detect(s) == []
+
+
+WRIST = (600, 660, 25.0)  # s, s, bpm: the watch drops the strap for the wrist sensor, which reads 25 bpm high
+
+
+def test_a_heart_rate_far_from_the_straps_reading_is_left_out(tmp_path):
+    create_profile(tmp_path, "Me", pid="me")
+    day = fx.T0 + timedelta(days=40)
+    near = (*WRIST[:2], A.SENSOR_GAP_BPM - 1)
+    files = [
+        ("8000_ACTIVITY.fit", fx.synth_run(1, day, off_strap=WRIST)),
+        ("8001_ACTIVITY.fit", fx.synth_run(2, day + timedelta(days=1), off_strap=near)),  # the sensors nearly agree
+        ("8002_ACTIVITY.fit", fx.synth_run(3, day + timedelta(days=2), strap_frac=1.0)),  # the strap throughout
+        ("8003_ACTIVITY.fit", fx.synth_run(4, day + timedelta(days=3), strap_frac=0.5)),  # no strap reading later on
+        ("8004_ACTIVITY.fit", fx.synth_run(5, day + timedelta(days=4), strap_frac=0.0)),  # the wrist alone
+    ]
+    ids = [r["id"] for r in A.add_files(tmp_path, "me", files)["added"]]
+    (r,) = A.detect(A.load_session(tmp_path, "me", ids[0]))
+    # records every 2 s from 600 to 658, and the margin either side
+    assert (r["from"], r["to"], r["reason"], r["auto"]) == (
+        595.0,
+        663.0,
+        "heart rate +25 bpm from the chest strap's",
+        True,
+    )
+    for aid in ids[1:]:
+        assert A.detect(A.load_session(tmp_path, "me", aid)) == []
+    assert A.auto_stretches(tmp_path, "me", ids[0]) == [r]
+
+    fid = fit_kind.run(bd.Ctx(tmp_path, {**bd.PARAMS, "ids": ids[:3]}))["fit_id"]
+    assert F.read_meta(tmp_path, "me", fid)["bad"] == {ids[0]: [[595.0, 663.0]]}
+    s = F.load_for(tmp_path, "me", ids[0], F.read_meta(tmp_path, "me", fid)["params"])
+    assert not np.any((s.t >= 595) & (s.t <= 663)) and np.nanmax(s.hr) < np.nanmax(
+        A.load_session(tmp_path, "me", ids[0]).hr
+    )
+    with TestClient(create_app(tmp_path)) as client:
+        (b,) = client.get(f"/api/p/me/fits/{fid}/sessions/{ids[0]}").json()["bad"]
+        assert b["auto"] and b["reason"] == "heart rate +25 bpm from the chest strap's"
