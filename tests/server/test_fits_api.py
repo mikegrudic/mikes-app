@@ -2,7 +2,7 @@
 
 import importlib.util
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -379,3 +379,38 @@ def test_models_endpoint(client, seeded):
     (root / "models" / "broken.py").write_text("x = 1\n")
     ms = client.get("/api/models").json()["models"]
     assert ms[0]["id"] == "builtin" and ms[1]["id"] == "broken.py" and ms[1]["problems"]
+
+
+def test_grow_gives_the_request_and_the_question_and_starts_nothing(client, seeded):
+    root, ids, fid = seeded  # made from the four ticked ids[:4]
+    assert next(f for f in client.get("/api/p/me/fits").json()["fits"] if f["id"] == fid)["no_grow"] is None
+    r = client.post(f"/api/p/me/fits/{fid}/grow", json={"ids": [ids[3], ids[4], ids[5]]}).json()
+    assert r["added"] == ids[4:] and r["params"]["ids"] == ids and r["params"]["replaces"] == fid
+    name = F.read_meta(root, "me", fid)["name"]
+    assert r["question"].startswith(f"Add 2 sessions to “{name}”?") and "window" not in r["question"]
+    assert F.normalize_for(root, "me", r["params"])["replaces"] == fid  # as the fit job reads it
+    assert F.load_fit(root, "me", fid).session_ids == ids[:4]
+
+    e = client.post(f"/api/p/me/fits/{fid}/grow", json={"ids": ids[:2]})
+    assert e.status_code == 400 and "already has those sessions" in e.json()["error"]
+    rules = run_fit(root, n_boot=0, cv=False)
+    row = next(f for f in client.get("/api/p/me/fits").json()["fits"] if f["id"] == rules)
+    assert "selection rules" in row["no_grow"]
+    e = client.post(f"/api/p/me/fits/{rules}/grow", json={"ids": ids[:1]})
+    assert e.status_code == 400 and "selection rules" in e.json()["error"]
+    client.delete(f"/api/p/me/fits/{rules}")
+
+
+def test_grow_question_says_what_the_window_leaves_out(tmp_path):
+    create_profile(tmp_path, "Me", pid="me")
+    today = datetime.now().astimezone().replace(hour=7, minute=0, second=0, microsecond=0)
+    old = fx.seed_runs(tmp_path, "me", 2, first_id=100, start=today - timedelta(days=60))
+    new = fx.seed_runs(tmp_path, "me", 3, first_id=200, start=today - timedelta(days=9))
+    fid = run_fit(tmp_path, ids=new[:2] + old[:1], n_boot=0, cv=False, window={"kind": "boxcar", "days": 30})
+    assert F.load_fit(tmp_path, "me", fid).session_ids == new[:2]  # the window holds for ticked sessions
+    with TestClient(create_app(tmp_path)) as c:
+        r = c.post(f"/api/p/me/fits/{fid}/grow", json={"ids": [new[2], old[1]]}).json()
+    assert r["question"].endswith(
+        "Its window is 30-day boxcar through today: 2 of the 5 ticked sessions are older and get no weight, "
+        "1 of them new."
+    )

@@ -41,8 +41,9 @@ picker and your activity library; the selected fit's [results](fit-results.md) f
 A new session gets its forecast error under the current fit of its sport when it is later than every session of
 that fit, and of a surface and heart-rate source the fit admits. The error is shown in
 [Calibration](fit-results.md#calibration), and the sync or import message then offers to refit the fit's newest
-window with the session, as a warm start with bands from the jackknife. Older sessions get no forecast and prompt
-no refit.
+window with the session, as a warm start with bands from the jackknife. When the current fit was made from ticked
+activities, the message offers instead to add the new sessions to it
+(see [Adding sessions to a fit](#adding-sessions-to-a-fit)). Older sessions get no forecast and no offer.
 
 The summary suggests fitting the model, with a button that opens this tab, after the first sync into an empty
 library or a sync that brings more than 10 activities from the last 90 days.
@@ -140,7 +141,8 @@ heart rate, power and at least 15 minutes; an excluded activity is never used.
 
 A click on an activity opens it in [Sessions](fit-results.md#sessions). The tick box in the first column picks
 activities for a fit by hand: the foot of the table says **Fit uses the N ticked** or **Fit uses the selection
-rules**. **Clear ticks** clears them.
+rules**. **Clear ticks** clears them, and **Add ticked to fit…** adds them to the fit selected under **Result**
+(see [Adding sessions to a fit](#adding-sessions-to-a-fit)).
 
 **Exclude…**
 : Leaves the selected activity out of every fit, with a reason you give. **Include** takes it back.
@@ -256,3 +258,29 @@ by default. The plan takes its grade adjustment, Average TAP and heart-rate stri
 **Set as current**, **Rename…** (an empty name gives back the automatic one) and **Delete** act on the selected
 fit. A fit made with another grade window or speed source than the profile's settings says so in the list (see
 [Settings](settings.md)). **Profile > Delete all fits…** deletes them all (see [Profiles](settings.md#profiles)).
+
+### Adding sessions to a fit
+
+A fit made from ticked activities can take more of them later, so one fit follows a block of training as its
+sessions come in. Tick the activities to add and press **Add ticked to fit…** under the library, or answer **Add**
+when a sync or import brings sessions later than the fit's newest. The message says what will happen before
+anything starts.
+
+What is fitted
+: The fit's own list of ticked activities and the new ones, with the options, window, bootstrap and checks, grade
+  window and speed source it was made with, starting from its parameters. Its window ends today.
+
+What it replaces
+: The result takes the stored fit's place. It keeps a name you gave it (an automatic name gets its new end date),
+  stays current if it was, and whatever uses it follows: Predict, a plan set to it. The earlier version is not
+  kept. Grade adjustments published from it are copies and stay as they were; publish again to update them.
+
+The window
+: It holds for ticked activities too. With a 90-day boxcar the fit moves forward as you add to it: ticked sessions
+  older than 90 days get no weight. To keep every session you add, make the fit with **Every session**.
+
+Stopping
+: **Stop** before the checks have finished keeps the stored fit as it was.
+
+A fit made by the selection rules, or a rolling fit, has no list to add to: **Fit** or **Rolling fit** again brings
+in new sessions, as a new result.

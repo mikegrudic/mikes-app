@@ -148,14 +148,15 @@ def forecast_out(rec: dict) -> dict:
 @router.post("/api/p/{pid}/activities")
 def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
     """FIT files (or zips of them). New sessions of a sport with a current fit get their forecast error
-    recorded; ``refit`` offers the fit request that would absorb them. Their places are looked up when the user
+    recorded; ``refit`` offers the fit request that would absorb them, and ``grow`` names the fit it adds them to
+    when that fit was made from ticked sessions (``F.on_arrival``). Their places are looked up when the user
     has agreed to that (``places_job``); ``ask_places`` says whether to ask, when the profile was never asked. New
     trail runs are labelled road or trail (``surfaces_job``), with map tiles downloaded when the user has agreed to
     that; ``ask_surfaces`` says whether to ask."""
     root, units = request.app.state.root, _units(request, pid)
     runner = request.app.state.runner
     out = A.add_files(root, pid, [(f.filename or "upload.fit", f.file.read()) for f in files])
-    arr = F.on_arrival(root, pid, [r["id"] for r in out["added"]]) if out["added"] else {"forecasts": [], "refit": None}
+    arr = F.on_arrival(root, pid, [r["id"] for r in out["added"]]) if out["added"] else F.NO_ARRIVAL
     places_job = start_lookup(root, runner, pid, auto=True) if out["added"] else None
     trail = [r for r in out["added"] if L.wanted(r)]
     surfaces_job = start_labels(root, runner, pid, fetch=True) if trail else None
@@ -164,6 +165,7 @@ def upload(pid: str, request: Request, files: list[UploadFile] = File(...)):
         "skipped": out["skipped"],
         "forecasts": [forecast_out(r) for r in arr["forecasts"]],
         "refit": arr["refit"],
+        "grow": arr["grow"],
         "places_job": places_job,
         "ask_places": P.should_ask(root, pid, out["added"]),
         "surfaces_job": surfaces_job,

@@ -19,7 +19,7 @@ Events besides ``progress``: ``{"type": "found", "sport", "found", "new"}`` per 
 "present": n, "skipped": n, "dates": [first, last] | null, "library_was_empty": bool (no activity, synced or
 imported, before this sync), "recent": {sport: n new within RECENT_DAYS}, "fit_note": str | null (see ``fit_note``),
 "summary": str, "ask_places": bool (``places.should_ask``), "ask_surfaces": bool (``surface_labels.should_ask``),
-"forecasts": [...], "refit": {sport: fit request} | null}.
+"forecasts": [...], "refit": {sport: fit request} | null, "grow": {sport: fit name} | null}.
 """
 
 import fcntl
@@ -282,7 +282,7 @@ def run(ctx):
             ctx.log(f"{type(e).__name__}: {str(e).replace(key, '***')}")
     if new_ids:  # what did arrive is kept and forecast even when the sync failed partway
         progress(0.97, f"Reading {len(new_ids)} new {'file' if len(new_ids) == 1 else 'files'} into the library")
-    arrival = F.on_arrival(root, pid, new_ids, log=ctx.log) if new_ids else {"forecasts": [], "refit": None}
+    arrival = F.on_arrival(root, pid, new_ids, log=ctx.log) if new_ids else F.NO_ARRIVAL
     if failure is not None:
         raise failure
     rows = {r["id"]: r for r in A.list_activities(root, pid)}

@@ -5,6 +5,7 @@
 import { h, dialog, messageBox, confirmBox } from './ui.js';
 import { question as placesQuestion } from './places.js';
 import { question as surfacesQuestion } from './surfaces.js';
+import { refitQuestion } from './refit.js';
 
 // Show the dialog; resolves to the started job, or null when nothing was started.
 export async function garminSync(ctx) {
@@ -95,7 +96,7 @@ function sinceControl() {
 }
 
 // A finished sync job, wherever it was started: its summary in the status bar and in one box, which also carries
-// the job's suggestion to fit the model and the offer to refit current fits with the new sessions, when there are.
+// the job's suggestion to fit the model and the offer to fit current fits again with the new sessions, when there are.
 export async function finished(ctx, job) {
   if (job.kind !== 'garmin_sync' || (job.status !== 'done' && job.status !== 'stopped')) return;
   let res;
@@ -108,12 +109,10 @@ export async function finished(ctx, job) {
   ctx.status(res.summary);
   const refits = Object.entries(res.refit || {});
   const lines = [res.summary, res.fit_note];
-  if (refits.length) {
-    lines.push(`Refit the newest window of the current ${refits.map(([sport]) => sport).join(' and ')} fit with the ` +
-      'new sessions? (Warm start; the bands come from the jackknife, centred on the estimate.)');
-  }
+  const q = refitQuestion(res.refit, res.grow);
+  if (refits.length) lines.push(q.text);
   const buttons = refits.length
-    ? [{ label: 'Refit', value: 'refit', default: true }]
+    ? [{ label: q.ok, value: 'refit', default: true }]
     : [{ label: 'OK', value: false, default: true }];
   if (res.fit_note) buttons.push({ label: 'Open Data and Modeling', value: 'open' });
   if (refits.length) buttons.push({ label: 'Not now', value: false });

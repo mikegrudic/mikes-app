@@ -1,5 +1,5 @@
 """Stored fits: list, summary, the series behind each result view, per-session inspection, publishing the
-grade curve, which fit is current; and the models a fit can use."""
+grade curve, which fit is current, adding sessions to one; and the models a fit can use."""
 
 import dataclasses
 from datetime import datetime
@@ -130,6 +130,10 @@ class CurrentPut(BaseModel):
     fid: str
 
 
+class Grow(BaseModel):
+    ids: list[str]
+
+
 class Publish(BaseModel):
     name: str
     surface: str | None = None
@@ -224,6 +228,7 @@ def fit_row(m: dict, current: dict, settings: dict) -> dict:
         "window_str": window_str(m["window"], m.get("kind", "fit")),
         "estimator": m.get("estimator"),
         "current": current.get(m["sport"]) == m["id"],
+        "no_grow": F.no_grow(m),  # why sessions cannot be added to it; None when they can
     }
 
 
@@ -265,6 +270,42 @@ def rename_fit(pid: str, fid: str, body: dict, request: Request):
     root = _root(request)
     m = F.rename_fit(root, pid, fid, body["name"])
     return fit_row(m, _current(root, pid), get_settings(root, pid))
+
+
+def grow_question(root, pid: str, meta: dict, p: dict, new: list) -> str:
+    """What adding sessions ``new`` to a fit with request ``p`` does, as the question to confirm it with."""
+    n = len(new)
+    out = [
+        f"Add {n} {'session' if n == 1 else 'sessions'} to “{meta['name']}”?",
+        f"The fit is made again with {'it' if n == 1 else 'them'}, with its own settings and checks and starting "
+        + "from its parameters. "
+        + "It keeps its name and takes the place of the stored fit, which cannot be brought back.",
+    ]
+    since = F.window_span(p["window"], F.window_end(None))
+    if since is not None:  # the window holds for ticked sessions too
+        starts = {r["id"]: r["start"] for r in A.list_activities(root, pid)}
+        old = [
+            i for i in p["ids"] if starts.get(i) and datetime.fromisoformat(starts[i]).timestamp() < since.timestamp()
+        ]
+        if old:
+            k = sum(i in new for i in old)
+            out.append(
+                f"Its window is {window_str({**p['window'], 'until': 'today'})}: {len(old)} of the {len(p['ids'])} "
+                + f"ticked sessions are older and get no weight{f', {k} of them new' if k else ''}."
+            )
+    return "\n\n".join(out)
+
+
+@router.post("/api/p/{pid}/fits/{fid}/grow")
+def grow(pid: str, fid: str, body: Grow, request: Request):
+    """The fit request that adds activities to a fit made from ticked sessions and stores the result in its place
+    (``F.grow_request``), the ids it adds, and the question to confirm it with. Nothing is started: the request
+    goes to the fit job."""
+    root = _root(request)
+    meta = F.read_meta(root, pid, fid)
+    p = F.grow_request(root, pid, meta, body.ids)
+    new = p["ids"][len(meta["params"]["ids"]) :]
+    return {"params": p, "added": new, "question": grow_question(root, pid, meta, p, new)}
 
 
 @router.delete("/api/p/{pid}/fits")

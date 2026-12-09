@@ -10,8 +10,10 @@ threshold (rides: fit p_d, else it is 0), fit_p_d (runs: the same; fitted when t
 the option), tau_hr (the fast time constant depends on HR; rides: in place of tau_dn), grade_form (runs: hrmodel's
 grade form, "quad" or "quad_linear"), n_boot (0: a jackknife ensemble instead), cv, compare (cross-validate the
 fixed Strava, Garmin and flat curves too, with the fit's dynamics; runs), workers, start_from (a fit id to
-warm-start from, single start), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it
-left out as ``strap_left_out``).
+warm-start from, single start), replaces (the id of a stored fit of the sport that the new one takes the place of,
+keeping its id and, unless the request names it, a name it was given; a Stop that cuts a check short then keeps the
+stored fit), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it left out as
+``strap_left_out``).
 
 Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
 finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.
@@ -33,6 +35,7 @@ from hrmodel.models import RunGapModel
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.server.pace import STOPPED_M_PER_S
 from mikes_app.store import fits as F
+from mikes_app.store.fs import NotFound
 
 MIN_DRAWS = 10  # a stopped bootstrap with fewer replicates falls back to the jackknife
 BOOT_SEED = 0
@@ -220,9 +223,23 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95), pool=Non
     return Checks(held, cv, comparison, ens, not_run, by_surface)
 
 
+def kept_name(root, pid, fid) -> str | None:
+    """The name a stored fit was given (None: its automatic one, or the fit is gone), read as late as possible so
+    that a rename made while its replacement was fitted holds."""
+    try:
+        return F.given_name(F.read_meta(root, pid, fid))
+    except NotFound:
+        return None
+
+
 def run(ctx):
     p = F.normalize_for(ctx.data_root, ctx.pid, ctx.params)
     root, pid = ctx.data_root, ctx.pid
+    replaces = p.pop("replaces", None)  # not part of the fit's own request, which is stored with it
+    if replaces:
+        old = F.read_meta(root, pid, replaces)
+        if old["sport"] != p["sport"] or old.get("kind", "fit") != "fit":
+            raise ValueError(f"fit {replaces} is not a {p['sport']} fit that a fit can take the place of")
     model, kw, sessions, w, at, skipped, bad, strap_out = select(ctx, p)
     n = len(sessions)
     until = (at - timedelta(days=1)).date().isoformat()
@@ -245,17 +262,21 @@ def run(ctx):
             return {"stopped": True}
         checks = check_fit(ctx, p, model, kw, sessions, w, fitted, pool=pool)
     fitted.ensemble = ens = checks.ensemble
+    if replaces and checks.not_run:
+        ctx.log("stopped before the checks finished: the stored fit is kept")
+        return {"stopped": True}
 
-    fid, d = F.new_fit_dir(root, pid)
+    fid, d = (replaces, F.staging_dir(root, pid)) if replaces else F.new_fit_dir(root, pid)
     fitted.save(d)
     F.write_baselines(d, fitted.session_ids, fitted.dates, fitted.h)
     checks.save(d, model, sessions, w)
     meta = F.write_meta(
         d,
         {
+            "id": fid,
             "sport": p["sport"],
             "kind": "fit",
-            "name": p["name"] or F.auto_name(p, until, "fit"),
+            "name": p["name"] or (replaces and kept_name(root, pid, replaces)) or F.auto_name(p, until, "fit"),
             "window": {**p["window"], "until": until},
             "surface": p["surface"],
             "heldout_rms": checks.heldout("rms"),
@@ -278,6 +299,8 @@ def run(ctx):
             **checks.not_run_meta(),
         },
     )
+    if replaces:
+        F.replace_fit(root, pid, fid, d)
     if F.get_current(root, pid, p["sport"]) is None:
         F.set_current(root, pid, p["sport"], fid)
     ctx.emit({"type": "progress", "fraction": 1.0, "message": "saved"})

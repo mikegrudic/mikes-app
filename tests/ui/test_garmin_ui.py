@@ -221,6 +221,18 @@ def test_many_recent_with_a_refit_offer_is_one_message(garmin):
     expect(garmin.get_by_role("tab", name="Data and Modeling", exact=True)).to_have_attribute("aria-selected", "true")
 
 
+def test_a_ticked_fit_is_offered_the_new_sessions(garmin):
+    request = {"start_from": "f1", "replaces": "f1", "ids": ["1", "2", "9"]}
+    garmin.result.update(refit={"run": request}, grow={"run": "Cold Spring"})
+    box = sync_now(garmin)
+    expect(box).to_contain_text("Add the new sessions to “Cold Spring”?")
+    expect(box).not_to_contain_text("Refit the newest window")
+    assert [b.inner_text() for b in box.locator(".dialog-buttons button").all()] == ["Add", "Not now"]
+    box.get_by_role("button", name="Add").click()
+    expect(garmin.locator(".dialog")).to_have_count(0)
+    assert garmin.fits == [{"kind": "fit", "params": request}]
+
+
 def test_no_note_no_button(garmin):
     box = sync_now(garmin)
     expect(box).to_be_visible()

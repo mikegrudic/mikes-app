@@ -23,11 +23,13 @@ One directory per fit, ``fits/<fid>/``:
 - ``perf.json``       cache of per-session errors under this fit, keyed by file and flagged stretches (deletable)
 
 ``fits/current.json`` = {"run": fid, "ride": fid}; ``fits/forecasts.json`` = {aid: record} holds each new
-activity's forecast error under the fit that was current when it arrived.
+activity's forecast error under the fit that was current when it arrived. ``fits/.staging/`` holds fits being
+built to take a stored fit's place (``replace_fit``); what a killed job leaves there is deletable.
 """
 
 import fcntl
 import json
+import os
 import re
 import shutil
 import threading
@@ -137,6 +139,34 @@ def rename_fit(root: Path, pid: str, fid: str, name: str | None) -> dict:
         meta["name"] = name or auto_name(meta["params"], meta["window"]["until"], meta.get("kind", "fit"))
         write_json(d / "meta.json", meta)
     return meta
+
+
+def given_name(meta: dict) -> str | None:
+    """A stored fit's name when it was given one, else None: it has its automatic name."""
+    auto = auto_name(meta["params"], meta["window"]["until"], meta.get("kind", "fit"))
+    return None if meta["name"] == auto else meta["name"]
+
+
+STAGING = ".staging"  # fits/.staging/<id>: fits being built to take another's place, which no listing sees
+
+
+def staging_dir(root: Path, pid: str) -> Path:
+    """A new directory to build a fit in for ``replace_fit``."""
+    return make_unique_dir(fits_dir(root, pid) / STAGING)[1]
+
+
+def replace_fit(root: Path, pid: str, fid: str, new: Path) -> None:
+    """Move the complete fit in ``new`` (a ``staging_dir``, its meta.json naming ``fid``) to id ``fid`` and delete
+    the fit that was there. Whatever names the id stays with it: the current fit, plans pinned to it, its recorded
+    forecasts."""
+    parent = fits_dir(root, pid)
+    target = parent / check_id(fid, "fit id")
+    old = new.with_name(new.name + "-old")
+    with _locked(parent / ".meta.lock"):
+        if target.exists():
+            os.rename(target, old)
+        os.rename(new, target)
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def delete_fit(root: Path, pid: str, fid: str) -> None:
@@ -393,7 +423,8 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
     for runs), fit_p_d (built-in run models, else None: fit p_d, else hold it at 0; true when the request leaves it
     out, as run fits did before the option, whose stored requests carry ``threshold: false``), tau_hr (built-in
     models; false when the request leaves it out, as before the option), grade_form (built-in run models, else None;
-    "quad" when the request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, name,
+    "quad" when the request leaves it out, as before the option), n_boot, cv, compare, workers, start_from, replaces
+    (only when the request has it: the id of a stored fit this one takes the place of, see ``grow_request``), name,
     grade_half_m and speed (runs; the request's, else the profile ``settings``, else their defaults), strap_only (the
     request's, else ``strap_only_default``; only for runs chosen by the selection rules, not by ids, else false),
     separate_curves (runs of both surfaces: the joint model; else false) and trail_delta (with separate_curves: trail
@@ -467,6 +498,7 @@ def normalize(params: dict, settings: dict | None = None, strap_only_default: bo
         "compare": bool(p.get("compare", True)),
         "workers": p.get("workers"),
         "start_from": p.get("start_from"),
+        **({"replaces": check_id(p["replaces"], "fit id")} if p.get("replaces") else {}),
         "name": (p.get("name") or "").strip() or None,
         "grade_half_m": float(p.get("grade_half_m") or st["grade_half_m"]) if sport == "run" else None,
         "speed": speed if sport == "run" else None,
@@ -643,7 +675,8 @@ def fit_bad(meta: dict, aid: str) -> list:
 
 
 def write_meta(d: Path, meta: dict) -> dict:
-    """meta.json, last: the fit becomes visible."""
+    """meta.json, last: the fit becomes visible. Its id is the directory's name unless ``meta`` gives one (a fit
+    built in a ``staging_dir``)."""
     meta = {"id": d.name, "created": now_iso(), **meta}
     write_json(d / "meta.json", meta)
     return meta
@@ -825,14 +858,18 @@ def _fit_dates(d: Path) -> tuple[Path, dict, datetime | None]:
     return d, read_json(d / "meta.json"), max(map(datetime.fromisoformat, dates)) if dates else None
 
 
+NO_ARRIVAL = {"forecasts": [], "refit": None, "grow": None}  # on_arrival of nothing
+
+
 def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
     """For new activities: under the current fit of each one's sport, fit the session's baseline with the
     parameters held and record the forecast error, before the session is used in any fit: modeled HR with the
     baseline the trend forecasts (the true forecast) and with the session's own fitted baseline. Only sessions
     after the fit's newest one are forecast; older ones, as from a backfill, get nothing. Returns
-    {"forecasts": [record], "refit": {sport: fit request} for each sport that got a new session}. A refit is
-    offered, never started."""
-    out, refit = [], {}
+    {"forecasts": [record], "refit": {sport: fit request} for each sport that got a new session, "grow": {sport:
+    the fit's name} for those of them that add the sessions to a fit made from ticked ones (``grow_request``)}. A
+    refit is offered, never started."""
+    out, refit, add = [], {}, {}
     rows = {r["id"]: r for r in A.list_activities(root, pid)}
     with _locked(fits_dir(root, pid) / ".forecasts.lock"):
         try:
@@ -897,20 +934,63 @@ def on_arrival(root: Path, pid: str, aids, log=print) -> dict:
             out.append(rec)
             if meta["params"]["ids"] is None:
                 refit[r["sport"]] = refit_request(meta)
+            elif no_grow(meta) is None:
+                add.setdefault(r["sport"], []).append(aid)
         if out:
             write_json(forecasts_path(root, pid), recs)
-    return {"forecasts": out, "refit": refit or None}
+    grow = {}
+    for sport, ids in add.items():
+        meta = current[sport][1]
+        try:
+            refit[sport], grow[sport] = grow_request(root, pid, meta, ids), meta["name"]
+        except ValueError as e:  # an offer only: what arrived is kept whatever becomes of it
+            log(f"no offer to add to fit {meta['id']}: {e}")
+    return {"forecasts": out, "refit": refit or None, "grow": grow or None}
 
 
-def refit_request(meta: dict) -> dict:
-    """The fit request that refits a fit's newest window, warm-started from its parameters, with the fast
-    jackknife band instead of the bootstrap."""
+def _again(meta: dict) -> dict:
+    """A stored fit's request, to fit again through today: with what it lacks from before an option existed, set
+    as the fit was made."""
     p = json.loads(json.dumps(meta["params"]))
+    p.pop("replaces", None)
     p["window"]["until"] = None
     p.setdefault("strap_only", False)  # fits from before the rule existed used every run
     # joint fits made before the choice existed: Road + trail meant the joint model then
     p.setdefault("separate_curves", is_joint((meta.get("model") or {}).get("name")))
     p.setdefault("trail_delta", False)  # joint fits from before the option: run-level surfaces, no delta_t
+    return p
+
+
+def refit_request(meta: dict) -> dict:
+    """The fit request that refits a fit's newest window, warm-started from its parameters, with the fast
+    jackknife band instead of the bootstrap."""
+    p = _again(meta)
     # a refit is a new fit, so it takes the profile's grade window and speed source of the day
     p.update(start_from=meta["id"], n_boot=0, cv=False, compare=False, name=None, grade_half_m=None, speed=None)
+    return p
+
+
+def no_grow(meta: dict) -> str | None:
+    """Why sessions cannot be added to a stored fit, or None when they can: only a fit made from ticked sessions
+    has a list to add to."""
+    if meta.get("kind", "fit") != "fit":
+        return "a rolling fit is made again as a whole, with Rolling fit"
+    if not meta["params"].get("ids"):
+        return "it chooses its sessions by the selection rules, so Fit brings in new ones"
+    return None
+
+
+def grow_request(root: Path, pid: str, meta: dict, ids) -> dict:
+    """The fit request that adds activities ``ids`` to a fit made from ticked sessions: the fit's own request
+    (its window, options, checks, grade window and speed source) with the longer list, its window ending today,
+    warm-started from its parameters and stored in its place (``replaces``), where it keeps a given name."""
+    if why := no_grow(meta):
+        raise ValueError(f"Sessions cannot be added to “{meta['name']}”: {why}.")
+    p = _again(meta)
+    new = [i for i in dict.fromkeys(map(str, ids)) if i not in p["ids"]]
+    if not new:
+        raise ValueError(f"“{meta['name']}” already has {'that session' if len(ids) == 1 else 'those sessions'}.")
+    p["ids"] = [*p["ids"], *new]
+    p.update(start_from=meta["id"], replaces=meta["id"], name=None)
+    candidate_rows(root, pid, normalize_for(root, pid, p), None, window_end(None))  # each exists, of the fit's sport
     return p

@@ -7,6 +7,7 @@ import { chart, VGA, fmtValue } from './chart.js';
 import { garminSync } from './garmin.js';
 import { follow as followPlaces, question as placesQuestion } from './places.js';
 import { follow as followSurfaces, question as surfacesQuestion } from './surfaces.js';
+import { refitQuestion, mergeRefits } from './refit.js';
 import { openRoute } from './routes.js';
 import { equationsPanel } from './equations.js';
 import { shareImage } from './share.js';
@@ -107,13 +108,15 @@ export async function mount(el, ctx) {
     button('Import FIT…', () => importDialog()),
     button('Sync Garmin…', () => garminDialog()),
     filterIn);
+  const growBtn = button('Add ticked to fit…', () => growFit(), { class: 'm-addticked' });
   const rowBar = h('div', { class: 'toolbar' },
     button('Exclude…', () => excludeSelected(), { id: `m-exclude-${uid}`, class: 'm-exclude' }),
     button('Include', () => annotate(selectedAid, { exclude: false })),
     button('Surface…', (ev) => surfaceMenu(ev)),
     button('Send to routes', () => sendToRoutes(selectedAid), { class: 'm-toroutes', title: SEND_TIP }),
     h('span', { class: 'm-grow' }),
-    button('Clear ticks', () => { checked.clear(); renderActivities(); }));
+    button('Clear ticks', () => { checked.clear(); renderActivities(); }),
+    growBtn);
   const libFoot = h('div', { class: 'm-libfoot' }, countEl, checkedNote);
 
   let activitiesSeq = 0;
@@ -191,6 +194,7 @@ export async function mount(el, ctx) {
     const hidden = filteredOut.filter((a) => checked.has(a.id)).length;
     checkedNote.textContent = !checked.size ? 'Fit uses the selection rules'
       : `Fit uses the ${checked.size} ticked` + (hidden ? ` (${hidden} hidden by the filter)` : '');
+    syncGrow();
   }
 
   async function annotate(aid, patch) {
@@ -386,7 +390,33 @@ export async function mount(el, ctx) {
       : h('option', { value: '' }, 'No fits yet: press Fit'));
     pickFit(fitId);
     currentBtn.disabled = renameBtn.disabled = deleteBtn.disabled = !fitId;
+    syncGrow();
     renderView();
+  }
+
+  // Add ticked to fit: the fit selected under Result, when it was made from ticked sessions.
+  function syncGrow() {
+    const f = fits.find((x) => x.id === fitId);
+    growBtn.disabled = !f || !!f.no_grow || !checked.size;
+    growBtn.title = !f ? 'There is no fit to add to yet.'
+      : f.no_grow ? `Sessions cannot be added to “${f.name}”: ${f.no_grow}.`
+        : `Add the ticked activities to “${f.name}”, the fit selected under Result. It is made again with them, with `
+          + 'its own settings and checks, and keeps its name and place.' + (checked.size ? '' : ' Tick the activities to add first.');
+  }
+
+  async function growFit() {
+    const f = fits.find((x) => x.id === fitId);
+    if (!f || !checked.size) return;
+    let r;
+    try {
+      r = await ctx.api.post(ctx.p(`/fits/${f.id}/grow`), { ids: [...checked] });
+    } catch {
+      return; // the message box has the reason
+    }
+    if (!(await confirmBox(r.question, { title: 'Add sessions', ok: 'Add' }))) return;
+    checked.clear();
+    renderActivities();
+    await startFit('fit', r.params);
   }
 
   function pickFitForSport(sport) {
@@ -399,6 +429,7 @@ export async function mount(el, ctx) {
   function showFit(id) {
     fitId = id;
     pickFit(id);
+    syncGrow();
     renderView();
   }
 
@@ -1217,7 +1248,7 @@ export async function mount(el, ctx) {
     }).result;
     if (v !== true || !file.files.length) return;
     const files = [...file.files];
-    const out = { added: [], skipped: [], forecasts: [], refit: null };
+    const out = { added: [], skipped: [], forecasts: [], refit: null, grow: null };
     // several files per request, so the server decodes them in parallel; batches keep the progress line moving
     const BATCH = 16;
     for (let i = 0; i < files.length; i += BATCH) {
@@ -1227,7 +1258,8 @@ export async function mount(el, ctx) {
       out.added.push(...r.added);
       out.skipped.push(...r.skipped);
       out.forecasts.push(...r.forecasts);
-      if (r.refit) out.refit = { ...(out.refit || {}), ...r.refit };
+      if (r.refit) out.refit = mergeRefits(out.refit, r.refit);
+      if (r.grow) out.grow = { ...(out.grow || {}), ...r.grow };
       followPlaces(ctx, r.places_job); // the server looks up new starts once the user has agreed to that
       out.ask_places ||= r.ask_places; // or, the first time, the message asks
       followSurfaces(ctx, r.surfaces_job); // new trail runs are labelled road or trail, likewise
@@ -1238,7 +1270,8 @@ export async function mount(el, ctx) {
     await arrived(out);
   }
 
-  // Report what arrived and offer, never force, a refit of the current fit's newest window.
+  // Report what arrived and offer, never force, to fit the current fit again with it: a refit of its newest
+  // window, or for a fit made from ticked sessions, the new ones added to it.
   async function arrived(out) {
     const n = out.count ?? out.added.length;
     const lines = [`${n} new ${n === 1 ? 'activity' : 'activities'}.`];
@@ -1250,8 +1283,8 @@ export async function mount(el, ctx) {
     const asks = () => [placesQuestion(ctx, out.ask_places), surfacesQuestion(ctx, out.ask_surfaces)];
     if (!out.refit) return messageBox([lines.join('\n'), ...asks()], { title: 'Import' });
     for (const [sport, params] of Object.entries(out.refit)) {
-      const ok = await confirmBox([`${lines.join('\n')}\n\nRefit the newest window of the current ${sport} fit with the new sessions? ` +
-        '(Warm start; the bands come from the jackknife, centred on the estimate.)', ...asks()], { title: 'New sessions', ok: 'Refit', cancel: 'Not now' });
+      const q = refitQuestion({ [sport]: params }, out.grow);
+      const ok = await confirmBox([`${lines.join('\n')}\n\n${q.text}`, ...asks()], { title: 'New sessions', ok: q.ok, cancel: 'Not now' });
       if (ok) await startFit('fit', params);
     }
   }
