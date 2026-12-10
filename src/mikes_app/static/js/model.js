@@ -740,7 +740,6 @@ export async function mount(el, ctx) {
     const data = [s.t_min, s.hr, s.model];
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
     if (s.own) { series.push({ label: 'Fitted alone', color: VGA.green }); data.push(s.own); }
-    if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
     const rs = [{ label: 'Model − measured', color: VGA.navy }];
     const rd = [s.t_min, s.residual];
     if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }

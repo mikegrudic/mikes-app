@@ -71,7 +71,7 @@ The plots, one above the other on one time axis:
 
 Heart rate
 : Measured, the model, the held-out model (its parameters refitted without this session's cross-validation
-  fold), the session fitted alone, and the model without its slow stage.
+  fold), and the session fitted alone.
 
 Error
 : Model minus measured, held-out minus measured, and alone minus measured.

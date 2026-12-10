@@ -924,7 +924,7 @@ def session(pid: str, fid: str, aid: str, request: Request):
     (``auto``, see ``A.detect``); ``bad_note`` says when they are not the ones the fit left out of this session."""
     units = _units(request, pid)
     v = F.session_under_fit(_root(request), pid, fid, A.check_aid(aid))
-    s, full, keep, model, fit = v["session"], v["full"], v["keep"], v["model"], v["fit"]
+    full, keep, model, fit = v["full"], v["keep"], v["model"], v["fit"]
     row = activity_out(A.get_activity(_root(request), pid, aid), units)
     status = "in-sample" if v["in_fit"] else "out-of-sample"
 
@@ -964,17 +964,12 @@ def session(pid: str, fid: str, aid: str, request: Request):
         "own": own,
         "residual_own": own - full.hr if own is not None else None,
         "own_numbers": own_numbers(alone[0], alone[1], fit, model) if own is not None else None,
-        "no_slow": None,
         "bad": bad_out(row["bad"] + v["auto"]),
         "bad_note": bad_note,
         "t_format": fmt.hint("clock", scale=60.0),
         "hr_format": fmt.hint("num", "bpm", 0),
         "residual_format": fmt.hint("num", "bpm", 1),
     }  # fmt: skip
-    if fit.model_name in F.BUILTIN_NAMES and fit.theta[2] > 0:
-        th = fit.theta.copy()
-        th[2] = 0.0
-        out["no_slow"] = spread(model.predict(th, v["h"][s.seg], s))
     inputs = []
     ch = full.channels
     out["inputs_axis"] = None  # the pace and GAP plot's y axis (runs)
