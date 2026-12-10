@@ -434,3 +434,43 @@ def test_refit_gives_the_request_and_the_question_and_starts_nothing(client, see
     q = client.post(f"/api/p/me/fits/{rules}/refit").json()
     assert q["params"]["ids"] is None and "the sessions the selection rules choose now" in q["question"]
     client.delete(f"/api/p/me/fits/{rules}")
+
+
+def test_sessions_fitted_alone_reach_the_session_and_trends_views(client, seeded):
+    root, ids, fid = seeded  # four sessions in the fit, two not
+    own = F.read_own(F.fit_dir(root, "me", fid))
+    assert own["free"] == ["k"] and list(own["sessions"]) == ids[:4]
+
+    s = client.get(f"/api/p/me/fits/{fid}/sessions/{ids[1]}").json()
+    assert len(s["own"]) == len(s["hr"]) == len(s["residual_own"]) and s["own"][-1] is not None
+    labels = [n["label"] for n in s["own_numbers"]]
+    assert labels[0] == "RMS error" and "HR per unit effort (k)" in labels and "Baseline" in labels
+    k = next(n for n in s["own_numbers"] if n["label"].endswith("(k)"))
+    assert " ± " in k["value"] and "(the fit's " in k["value"]
+    out = client.get(f"/api/p/me/fits/{fid}/sessions/{ids[5]}").json()  # not in the fit: no fit of its own
+    assert out["own"] is None and out["own_numbers"] is None and out["residual_own"] is None
+
+    rows = {r["id"]: r for r in client.get(f"/api/p/me/fits/{fid}/sessions").json()["sessions"]}
+    assert rows[ids[0]]["rms_own_str"] and rows[ids[0]]["rms_own"] <= rows[ids[0]]["rms"] + 0.02
+    assert rows[ids[5]]["rms_own"] is None and rows[ids[5]]["rms_own_str"] == ""
+
+    t = client.get(f"/api/p/me/fits/{fid}/trends").json()
+    runs = t["runs"]
+    assert runs["ids"] == ids[:4] and [q["key"] for q in runs["params"]] == ["k", "h"]
+    assert [q["key"] for q in runs["derived"]][:2] == ["HR_10", "HR_8"] and "5 minutes" in runs["note"]
+    for q in runs["derived"] + runs["params"]:
+        (one,) = q["series"]  # one grade curve: the sessions together
+        assert one["surface"] is None and len(one["value"]) == 4 and None not in one["value"]
+        assert all(lo < v < hi for lo, v, hi in zip(one["lo68"], one["value"], one["hi68"]))
+        assert one["trend"] and len(one["trend"]["mid"]) == 4
+
+    # a fit made before sessions were fitted alone has none of it
+    d = F.fit_dir(root, "me", fid)
+    kept = (d / "own.json").read_bytes()
+    (d / "own.json").unlink()
+    try:
+        assert client.get(f"/api/p/me/fits/{fid}/trends").json()["runs"] is None
+        assert client.get(f"/api/p/me/fits/{fid}/sessions/{ids[1]}").json()["own"] is None
+        assert client.get(f"/api/p/me/fits/{fid}/sessions").json()["sessions"][0]["rms_own"] is None
+    finally:
+        (d / "own.json").write_bytes(kept)

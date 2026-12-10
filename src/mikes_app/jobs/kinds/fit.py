@@ -15,8 +15,11 @@ keeping its id and, unless the request names it, a name it was given; a Stop tha
 stored fit), name, strap_only (runs: only those with chest-strap HR; meta.json lists the runs it left out as
 ``strap_left_out``).
 
-Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "cv" | "compare" | "ensemble", ...}`` and
-finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.
+Events besides ``progress``: ``{"type": "stage", "stage": "fit" | "runs" | "cv" | "compare" | "ensemble", ...}``
+and finally ``{"type": "fit", "fit_id": fid}``. Result: {"fit_id", "n_sessions", "heldout_rms"} or {"stopped": true}.
+
+After the fit, each of its sessions is fitted alone (``run_fits``): its own gain, slow-stage gain and baseline,
+with intervals from a block jackknife within the session, for the Sessions and Trends views.
 
 The checks after the fit (cross-validation, the fixed-curve comparison, the bootstrap) are ``check_fit``, which
 the rolling fit runs on its newest window too.
@@ -29,9 +32,21 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import numpy as np
-from hrmodel.fit import Ensemble, SessionPool, bootstrap, cross_validate, fit, grade_curve_table, jackknife, scored
+from hrmodel.fit import (
+    BLOCK_S,
+    Ensemble,
+    SessionPool,
+    block_jackknife,
+    bootstrap,
+    cross_validate,
+    fit,
+    grade_curve_table,
+    jackknife,
+    scored,
+)
 from hrmodel.models import RunGapModel
 
+from mikes_app.core import intervals as I
 from mikes_app.core.curves import TABLE_GRADES, GradeCurve
 from mikes_app.server.pace import STOPPED_M_PER_S
 from mikes_app.store import fits as F
@@ -223,6 +238,60 @@ def check_fit(ctx, p, model, kw, sessions, w, fitted, span=(0.2, 0.95), pool=Non
     return Checks(held, cv, comparison, ens, not_run, by_surface)
 
 
+def run_fits(ctx, model, kw, sessions, fitted) -> dict | None:
+    """Each session fitted alone: its baseline and ``F.own_free`` (the gain and the slow-stage gain) free, every
+    other parameter held at the fit's. As ``F.write_own`` stores it, with "pred" the sessions' modeled HR. A
+    quantity's interval is the block jackknife's (``core.intervals``). A session with less measured heart rate
+    than F.OWN_MIN_BLOCKS blocks is left out: it determines neither its parameters nor their spread. None for a
+    model with neither parameter free in the fit, and on a Stop."""
+    free = F.own_free(fitted)
+    if not free:
+        return None
+    base = dict(zip(fitted.names, map(float, fitted.theta)))
+    held = {n: v for n, v in base.items() if n not in free}
+    start = {n: base[n] for n in free}
+    loss = {k: kw[k] for k in ("robust", "f_scale", "stride")}
+    joint = F.is_joint(model)
+    out, preds = {}, []
+    for s in sessions:
+        if ctx.should_stop():
+            return None
+        if np.sum(s.dt[np.isfinite(s.hr)]) < F.OWN_MIN_BLOCKS * BLOCK_S:
+            continue
+        f = fit(model, [s], fix=held, start=start, multistart=False, **loss)
+        surface = (F.surface_of(s),) if joint else ()
+        jf = [fitted.names.index(n) for n in free]
+
+        def q(theta, h, jf=jf, surface=surface):
+            der = model.derived(theta, h, *surface) if hasattr(model, "derived") else {}
+            return np.array([*theta[jf], h, *der.values()], float)
+
+        keys = [*free, "h", *(model.derived(f.theta, 100.0, *surface) if hasattr(model, "derived") else {})]
+        values = q(f.theta, float(np.mean(f.h[0])))
+        try:
+            sd, bands = I.intervals(block_jackknife(f), q)
+        except ValueError:  # its heart rate all in one block
+            sd, bands = np.full(len(keys), np.nan), {}
+        quantities = {}
+        for j, key in enumerate(keys):
+            # a derived quantity the session's own parameters move (rounding alone moves the others)
+            if key in free or key == "h" or sd[j] > 1e-9 * max(1.0, abs(values[j])):
+                band = {f"{side}{lv}": float(b[i][j]) for lv, b in bands.items() for i, side in enumerate(("lo", "hi"))}
+                quantities[key] = {
+                    "value": float(values[j]),
+                    "sd": float(sd[j]) if np.isfinite(sd[j]) else None,
+                    **band,
+                }
+        out[s.id] = {
+            "theta": {n: float(f.theta[j]) for n, j in zip(free, jf)},
+            "h": [float(x) for x in f.h[0]],
+            "rms": float(f.rms[0]),
+            "quantities": quantities,
+        }
+        preds.append(f.pred[0])
+    return {"free": free, "block_s": BLOCK_S, "sessions": out, "pred": preds}
+
+
 def kept_name(root, pid, fid) -> str | None:
     """The name a stored fit was given (None: its automatic one, or the fit is gone), read as late as possible so
     that a rename made while its replacement was fitted holds."""
@@ -260,7 +329,12 @@ def run(ctx):
                   "derived": fitted.derived, "cost": fitted.cost})  # fmt: skip
         if ctx.should_stop():
             return {"stopped": True}
+        ctx.emit({"type": "progress", "fraction": 0.15, "message": f"fitting each of the {n} sessions alone"})
+        own = run_fits(ctx, model, kw, sessions, fitted)
+        ctx.emit({"type": "stage", "stage": "runs", "n": len(own["sessions"]) if own else 0})
         checks = check_fit(ctx, p, model, kw, sessions, w, fitted, pool=pool)
+        if own is None and F.own_free(fitted):
+            checks.not_run.append("runs")
     fitted.ensemble = ens = checks.ensemble
     if replaces and checks.not_run:
         ctx.log("stopped before the checks finished: the stored fit is kept")
@@ -270,6 +344,8 @@ def run(ctx):
     fitted.save(d)
     F.write_baselines(d, fitted.session_ids, fitted.dates, fitted.h)
     checks.save(d, model, sessions, w)
+    if own is not None:
+        F.write_own(d, own)
     meta = F.write_meta(
         d,
         {

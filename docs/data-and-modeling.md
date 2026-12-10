@@ -233,8 +233,10 @@ rules**. **Clear ticks** clears them, and **Add ticked to fit…** adds them to 
 
 **Fit**
 : Fits the window ending at **Through**, as a job shown in the status bar and under the form. A fit needs at
-  least two sessions. After the fit come its checks: cross-validation (with three sessions or more), the
-  comparison with fixed grade adjustments (runs) and the bootstrap. **Stop** in the status bar during the checks
+  least two sessions. Each session is then fitted alone, for the
+  [Sessions](fit-results.md#a-session-fitted-alone) and [Trends](fit-results.md#trends) views, and after that come
+  the checks: cross-validation (with three sessions or more), the comparison with fixed grade adjustments (runs)
+  and the bootstrap. **Stop** in the status bar during the checks
   skips the rest and stores the fit. A stopped bootstrap keeps its replicates once it has 10; otherwise the bands
   come from the jackknife. During the fit itself, **Stop** stores nothing.
 

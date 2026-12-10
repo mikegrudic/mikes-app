@@ -146,7 +146,11 @@ def test_charts_fill_the_height(model):
     model.set_viewport_size({"width": 1400, "height": 900})
     model.get_by_role("tab", name="Trends").click()
     model.locator(".m-base canvas").first.wait_for()
-    model.wait_for_function("document.querySelector('.m-base').getBoundingClientRect().height >= 360")
+    # two charts share the height: the sessions fitted alone, the taller, over the baselines
+    model.wait_for_function(
+        "['.m-runs', '.m-base'].reduce((h, c) => h + document.querySelector(c).getBoundingClientRect().height, 0) >= 560"
+    )
+    assert height(model, ".m-runs") > height(model, ".m-base") >= 200
     assert model.locator(".m-base").bounding_box()["y"] + height(model, ".m-base") <= 900
     model.get_by_role("tab", name="Sessions").click()
     rows(model, ".m-perf").first.click()

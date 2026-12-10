@@ -417,7 +417,8 @@ def response_curve(model, fit: Fit, units: str):
     return out
 
 
-CHECK_NAMES = {"cv": "cross-validation", "compare": "the comparison", "bootstrap": "the bootstrap"}
+CHECK_NAMES = {"cv": "cross-validation", "compare": "the comparison", "bootstrap": "the bootstrap",
+               "runs": "the sessions' own fits"}  # fmt: skip
 
 
 def checks_str(meta: dict) -> str:
@@ -650,10 +651,14 @@ def surface_calibration(dates, h, rows, tau) -> tuple[dict | None, str | None]:
 @router.get("/api/p/{pid}/fits/{fid}/trends")
 def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
     """Rolling windows (derived quantities and raw parameters, 68 and 95 % jackknife bands where the window
-    has enough sessions, as the rolling fit stored them) and per-session baselines with their smoothed trend.
-    tau: "auto" or days."""
+    has enough sessions, as the rolling fit stored them), each session's own fit where the fit has them (``runs``,
+    see ``runs_out``), and per-session baselines with their smoothed trend. tau: "auto" or days."""
     d, fit, meta = _load(request, pid, fid)
     colors = param_colors(fit.names)
+    try:
+        labels = model_labels(F.model_for(fit))
+    except Exception:  # a model file since removed or broken still leaves its stored results readable
+        labels = {}
     rolling = None
     if (d / "rolling.json").is_file():
         rj = read_json(d / "rolling.json")
@@ -667,11 +672,6 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
                 s[f"lo{level}"] = [v[0] if v else None for v in b]
                 s[f"hi{level}"] = [v[1] if v else None for v in b]
             return s
-
-        try:
-            labels = model_labels(F.model_for(fit))
-        except Exception:  # a model file since removed or broken still leaves its stored windows readable
-            labels = {}
 
         def quantity(k, builtin, digits):
             label, unit = label_unit(k, labels, builtin)
@@ -727,6 +727,7 @@ def trends(pid: str, fid: str, request: Request, tau: str = "auto"):
         tr, note = trend_out(dates, np.array(b["h"]), tau)
     return NumpyJSONResponse({
         "rolling": rolling,
+        "runs": runs_out(d, meta, fit, b["ids"], dates, tau, labels) if rolling is None else None,
         "baselines": {"x": [t.timestamp() for t in dates], "h": b["h"], "ids": b["ids"]},
         "surfaces": surfaces,
         "x_format": fmt.hint("date"),
@@ -868,13 +869,16 @@ def publish(pid: str, fid: str, body: Publish, request: Request):
 @router.get("/api/p/{pid}/fits/{fid}/sessions")
 def sessions(pid: str, fid: str, request: Request):
     """Every session of the fit's sport under the fit: its own sessions (in-sample, with the held-out error
-    where cross-validation ran) and every other eligible activity (baseline fitted with the parameters held:
-    out-of-sample); how many stretches each has flagged as bad data, and whether those of a session in the fit
-    differ from the ones the fit left out."""
+    where cross-validation ran and the error of the session fitted alone, ``rms_own``, where the fit has that)
+    and every other eligible activity (baseline fitted with the parameters held: out-of-sample); how many stretches
+    each has flagged as bad data, and whether those of a session in the fit differ from the ones the fit left
+    out."""
     units = _units(request, pid)
     rows = []
+    own = (F.read_own(F.fit_dir(_root(request), pid, fid)) or {}).get("sessions", {})
     for p in F.performance(_root(request), pid, fid):
         a = activity_out(p["row"], units)
+        rms_own = own.get(p["id"], {}).get("rms")
         rows.append({
             "id": p["id"],
             "start": a["start"],
@@ -888,6 +892,8 @@ def sessions(pid: str, fid: str, request: Request):
             "rms_str": num(p["rms"], ".2f"),
             "rms_heldout": p["rms_heldout"],
             "rms_heldout_str": num(p["rms_heldout"], ".2f") if p["rms_heldout"] is not None else "",
+            "rms_own": rms_own,
+            "rms_own_str": num(rms_own, ".2f") if rms_own is not None else "",
             "mean": p["mean"],
             "mean_str": num(p["mean"], "+.2f"),
             "baseline": p["baseline"],
@@ -911,7 +917,9 @@ def spans_str(sp) -> str:
 def session(pid: str, fid: str, aid: str, request: Request):
     """One activity under the fit: measured HR, modeled HR (in-sample if the session was in the fit, else with
     its baseline fitted under the fit's parameters: out-of-sample), the held-out prediction from cross-
-    validation, residuals, the model's inputs, and the errors. Every series covers every record; the modeled
+    validation, the session fitted alone where the fit has that (``own``, with ``own_numbers``: its own gain,
+    slow-stage gain and baseline, the rest held at the fit's), residuals, the model's inputs, and the errors. Every
+    series covers every record; the modeled
     ones are null across the stretches left out. ``bad`` lists the stretches flagged now and those detected
     (``auto``, see ``A.detect``); ``bad_note`` says when they are not the ones the fit left out of this session."""
     units = _units(request, pid)
@@ -929,6 +937,8 @@ def session(pid: str, fid: str, aid: str, request: Request):
         return out
 
     pred, held = spread(v["pred"]), spread(v["heldout"])
+    alone = F.own_of(F.fit_dir(_root(request), pid, fid), aid) if v["in_fit"] else None
+    own = spread(alone[2]) if alone else None
     bad_note = None
     if v["in_fit"] and v["bad"] != v["bad_used"]:
         bad_note = (f"Flags differ from the fit's: it left out {spans_str(v['bad_used'])}; flagged now: "
@@ -951,6 +961,9 @@ def session(pid: str, fid: str, aid: str, request: Request):
         "heldout": held,
         "residual": pred - full.hr,
         "residual_heldout": held - full.hr if held is not None else None,
+        "own": own,
+        "residual_own": own - full.hr if own is not None else None,
+        "own_numbers": own_numbers(alone[0], alone[1], fit, model) if own is not None else None,
         "no_slow": None,
         "bad": bad_out(row["bad"] + v["auto"]),
         "bad_note": bad_note,
@@ -1010,6 +1023,87 @@ def session(pid: str, fid: str, aid: str, request: Request):
     out["colors"] = param_colors(fit.names)
     out["surface_band"] = surface_band(v["labels"], full.t) if v["labels"] else None
     return NumpyJSONResponse(out)
+
+
+OWN_LABELS = {"h": ("Baseline", "bpm")}
+
+
+def own_label(key: str, fit: Fit, labels: dict) -> tuple[str, str]:
+    """(label, unit) of a quantity of a session's own fit: a parameter, the baseline or a derived quantity."""
+    return label_unit(key, labels, {**LABELS, **param_labels(fit.model_options), **OWN_LABELS})
+
+
+def pm(q: dict, digits: str, unit: str) -> str:
+    """value ± sd of a stored quantity; the value alone without an sd."""
+    sd = q.get("sd")
+    return num(q["value"], digits) + (f" ± {num(sd, '.2g')}" if sd else "") + (f" {unit}" if unit else "")
+
+
+def own_numbers(own: dict, rec: dict, fit: Fit, model) -> list[dict]:
+    """The Sessions view's lines for a session fitted alone: its error, then each quantity with its sd, the
+    parameters beside the fit's values."""
+    labels, colors = model_labels(model), param_colors(fit.names)
+    theirs = dict(zip(fit.names, fit.theta))
+    out = [{"label": "RMS error", "value": bpm(rec["rms"], ".2f")}]
+    for key, q in rec["quantities"].items():
+        label, unit = own_label(key, fit, labels)
+        raw = key in own["free"]
+        value = pm(q, ".4g" if raw else ".1f" if unit == "bpm" else ".3g", unit)
+        if raw:
+            value += f" (the fit's {num(theirs[key], '.4g')})"
+        out.append({"label": label + (f" ({key})" if raw else ""), "value": value, "color": colors.get(key)})
+    return out
+
+
+def runs_out(d, meta: dict, fit: Fit, ids: list, dates: list, tau: str, labels: dict) -> dict | None:
+    """Each session's own fit over the fit's sessions, for the Trends view: per quantity (``derived`` ones, then
+    the raw ``params`` and the baseline) and per surface of a joint fit, the values with their 68 and 95 %
+    intervals at the session times ``x`` (null where a session has none) and the smoothed trend of the values,
+    each session counting the same. ``labels``: the model's own (``model_labels``). None for a fit without own
+    fits."""
+    own = F.read_own(d)
+    if own is None:
+        return None
+    recs = [own["sessions"].get(a, {}).get("quantities", {}) for a in ids]
+    groups = F.surface_rows(meta, ids) or {None: list(range(len(ids)))}
+    x = np.array([t.timestamp() for t in dates])
+    colors = param_colors(fit.names)
+
+    def series(key):
+        out = []
+        for g, rows in groups.items():
+            have = [int(i) for i in rows if key in recs[i]]
+            s = {"surface": g, "label": g.capitalize() if g else "Session", "trend": None,
+                 **{f: placed(len(ids), have, [recs[i][key].get(f, np.nan) for i in have])
+                    for f in ("value", "lo68", "hi68", "lo95", "hi95")}}  # fmt: skip
+            tr, _ = trend_out([dates[i] for i in have], np.array([recs[i][key]["value"] for i in have]), tau)
+            if tr:
+                t = tr[0]
+                inside = (x >= t["x"][0]) & (x <= t["x"][-1])
+                s["trend"] = {c: np.where(inside, np.interp(x, t["x"], t[c]), np.nan)
+                              for c in ("mid", "lo68", "hi68", "lo95", "hi95")}  # fmt: skip
+            out.append(s)
+        return out
+
+    def quantity(key, digits):
+        label, unit = own_label(key, fit, labels)
+        return {"key": key, "label": label, "unit": unit, "format": fmt.hint("num", unit, digits(unit)),
+                "color": colors.get(key), "series": series(key)}  # fmt: skip
+
+    keys = list(dict.fromkeys(k for r in recs for k in r))
+    raw = [k for k in keys if k in own["free"] or k == "h"]
+    names = ", ".join(own["free"])
+    return {
+        "x": x,
+        "ids": ids,
+        "derived": [quantity(k, lambda u: 1 if u == "bpm" else 3) for k in keys if k not in raw],
+        "params": [quantity(k, lambda u: 1 if u == "bpm" else 4) for k in raw],
+        "note": f"Each session fitted alone: its own {names} and baseline, every other parameter held at the fit's. "
+        f"Whiskers are intervals from a jackknife over blocks of {own['block_s'] / 60:g} minutes within the session, "
+        "and approximate: a session of a few blocks determines them poorly, and one with under "
+        f"{F.OWN_MIN_BLOCKS * own['block_s'] / 60:g} minutes of heart rate is not fitted alone. The trend is the "
+        "smoothed level of the values, each session counting the same.",
+    }
 
 
 def surface_band(rec: dict, t) -> list[list]:

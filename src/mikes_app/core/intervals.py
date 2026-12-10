@@ -1,8 +1,9 @@
 """Intervals on quantities computed from a fit's parameters (the derived quantities, the steady-state response),
 over the fit's ensemble.
 
-A bootstrap's draws are refits, so a quantity's percentiles over them are its interval. A jackknife's draws are
-Gaussian about the estimate (the linearized delete-one-session covariance), clipped to the parameter bounds. Pushed
+A bootstrap's draws are refits, so a quantity's percentiles over them are its interval. A jackknife's draws (by
+session, or by block within one session) are Gaussian about the estimate (the linearized delete-one covariance),
+clipped to the parameter bounds. Pushed
 through a quantity that is curved over their spread, their percentiles need not contain the estimate: the slow
 stage's d * tau_w * (P - p_d), with d and p_d poorly determined and correlated, falls away from the estimate on both
 sides, while refits on the same sessions stay centred on it. So a jackknife's interval is the delta method on its
@@ -41,7 +42,7 @@ def intervals(ens, q, levels=(68, 95)):
     Draws clipped to a bound are taken as they are."""
     levels = [lv for lv in levels if supported(ens, lv)]
     hs = ens.h_typ if ens.h_typ is not None else np.full(len(ens.draws), ens.h_typ_hat)
-    if ens.method != "jackknife":
+    if not ens.method.endswith("jackknife"):
         S = np.array([np.atleast_1d(np.asarray(q(th, h), float)) for th, h in zip(ens.draws, hs)])
         sd = np.array([S[:, i].std() for i in range(S.shape[1])])
         return sd, {lv: tuple(ens.band(S, lv / 100)) for lv in levels}

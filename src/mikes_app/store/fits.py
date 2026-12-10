@@ -20,6 +20,9 @@ One directory per fit, ``fits/<fid>/``:
 - ``h_typ_by.npz``    joint fits with both surfaces: each surface's typical baseline (``road_hat``, ``trail_hat``)
                       and its value under each ensemble draw (``road``, ``trail``)
 - ``rolling.json``    rolling fits only: one entry per window
+- ``own.json``, ``own.npz``  each session fitted alone under the fit (``write_own``): its own gain, slow-stage gain
+                      and baseline with their intervals, and its modeled HR; absent in rolling fits and in fits
+                      made before this existed
 - ``perf.json``       cache of per-session errors under this fit, keyed by file and flagged stretches (deletable)
 
 ``fits/current.json`` = {"run": fid, "ride": fid}; ``fits/forecasts.json`` = {aid: record} holds each new
@@ -657,6 +660,48 @@ def read_heldout(d: Path) -> list[np.ndarray] | None:
     with np.load(p) as z:
         o = z["offsets"]
         return [z["pred"][o[i] : o[i + 1]] for i in range(len(o) - 1)]
+
+
+OWN_FREE = ("k", "d")  # the gain and the slow-stage gain: what a session fits of its own beside its baseline
+OWN_VERSION = 1
+OWN_MIN_BLOCKS = 3  # jackknife blocks of measured heart rate a session needs to be fitted alone (15 minutes)
+
+
+def own_free(fitted: Fit) -> list[str]:
+    """The parameters each session fits of its own under a fit, beside its baseline: those of OWN_FREE the fit
+    itself fitted. Empty for a model without them."""
+    return [n for n in OWN_FREE if n in fitted.free]
+
+
+def write_own(d: Path, own: dict) -> None:
+    """A fit's sessions fitted alone (the fit job's ``run_fits``): own.json = {"version", "free", "block_s",
+    "sessions": {aid: {"theta": {name: value}, "h": [per segment], "rms", "quantities": {key: {"value", "sd",
+    "lo68", "hi68", "lo95", "hi95"}}}}}, the quantities being the free parameters, the baseline "h" and the model's
+    derived ones that depend on them; own.npz = each session's modeled HR, as heldout.npz."""
+    preds = own.pop("pred")
+    np.savez(d / "own.npz", pred=np.concatenate(preds), offsets=np.r_[0, np.cumsum([len(p) for p in preds])])
+    write_json(d / "own.json", {"version": OWN_VERSION, **own})
+
+
+def read_own(d: Path) -> dict | None:
+    """own.json of a fit directory, None when the fit has none (or one of another version)."""
+    try:
+        own = read_json(d / "own.json")
+    except (NotFound, ValueError):
+        return None
+    return own if own.get("version") == OWN_VERSION else None
+
+
+def own_of(d: Path, aid: str) -> tuple[dict, dict, np.ndarray] | None:
+    """(own.json, the session's record in it, its modeled HR) for a session fitted alone under the fit in d; None
+    when the fit has no such fit of it."""
+    own = read_own(d)
+    if own is None or aid not in own["sessions"] or not (d / "own.npz").is_file():
+        return None
+    i = list(own["sessions"]).index(aid)
+    with np.load(d / "own.npz") as z:
+        o = z["offsets"]
+        return own, own["sessions"][aid], z["pred"][o[i] : o[i + 1]]
 
 
 def labels_used(sessions) -> dict:

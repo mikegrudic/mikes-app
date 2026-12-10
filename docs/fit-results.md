@@ -60,7 +60,8 @@ The bands are approximate: with a few dozen sessions their width is itself uncer
 ```
 
 The table lists every session of the fit's sport with its errors under the fit: **RMS** and **Mean** (model
-minus measured), **Held-out** (the cross-validated error, for sessions in the fit), the session's **Baseline**,
+minus measured), **Held-out** (the cross-validated error, for sessions in the fit), **Alone** (the error of the
+session [fitted alone](#a-session-fitted-alone), for sessions in the fit), the session's **Baseline**,
 the number of stretches flagged as **Bad**, and **Sample**: **in-sample** (in the fit, with its own fitted
 baseline) or **out-of-sample** (not in the fit: only its baseline was fitted, with the fit's parameters held).
 Every session is scored after its first 2 minutes. A click on a heading sorts by it; a click on a row plots the
@@ -70,10 +71,10 @@ The plots, one above the other on one time axis:
 
 Heart rate
 : Measured, the model, the held-out model (its parameters refitted without this session's cross-validation
-  fold), and the model without its slow stage.
+  fold), the session fitted alone, and the model without its slow stage.
 
 Error
-: Model minus measured, and held-out minus measured.
+: Model minus measured, held-out minus measured, and alone minus measured.
 
 Inputs
 : For runs, pace and GAP, and grade; for rides, the power and cadence the model reads. Under a fit with
@@ -135,11 +136,30 @@ beside it. Where the recorded value is 10 bpm or more from the strap's reading, 
 file does not say which, so the stretch is left out, listed as **heart rate +25 bpm from the chest strap's**.
 A file without strap readings has nothing to compare.
 
+### A session fitted alone
+
+A fit gives every session the same parameters and a baseline of its own. Fitted alone, a session also gets its
+own gain $k$ and slow-stage gain $d$: how steeply its heart rate answered effort that day, and how much it
+drifted. The time constants and the grade curves stay at the fit's, since one session cannot determine them.
+A fit that holds the slow stage off gives each session its own $k$ only.
+
+The **Fitted alone** box lists the session's error fitted this way, its own $k$, $d$ and baseline beside the
+fit's, and the steady heart rates they give, each with its standard error. The error says how well this model
+can follow the session at all; the gap to **Held-out** is what sharing parameters with other days costs.
+
+The standard errors come from a jackknife over blocks of 5 minutes within the session (see
+[Uncertainty](models.md#uncertainty)). A session with under 15 minutes of heart rate is not fitted alone, nor is
+a session outside the fit. The fits are made with the fit itself: a fit made before they existed shows none
+until it is made again with **Refit…**.
+
 ## Trends
 
 ```{image} images/trends.png
 :alt: Trends: the steady heart rate of each rolling window, and each session's baseline with its trend
 ```
+
+A rolling fit shows how the shared parameters move from window to window; any other fit shows each session
+fitted alone, session by session. Both sit above the baselines.
 
 **Show from** and **through** set the dates shown, independently of the fit's own dates; a drag on a chart fills
 them, and **All** or a double-click shows everything.
@@ -153,6 +173,17 @@ them, and **All** or a double-click shows everything.
   both. Bands come from the jackknife (the trail offset's from its bootstrap) and are drawn only where a window
   holds at least 10 effective sessions. A rolling fit made before the offset was matched by date shows the old
   offset, the difference of the typical baselines, until it is run again.
+
+**Session by session** (not for a rolling fit)
+: One quantity of each session [fitted alone](#a-session-fitted-alone), as a square with its interval as a
+  whisker: the steady heart rate at a pace, or with **Raw parameters** the session's own $k$, $d$ or baseline. The
+  interval list chooses 68 %, 95 % or both. The line is the smoothed level of the values, with its bands, by the
+  same model and bandwidth as the baselines below; every session counts the same in it, whatever its whisker. A
+  fit with separate grade curves draws road and trail sessions apart. The chart's range follows the values, so the
+  whisker of a poorly determined session may run off it.
+
+  A session's own $k$ and baseline trade off against each other, so each is uncertain alone, while the steady
+  heart rate at a pace near the session's own is well determined: read the steady heart rates first.
 
 **Baselines and trend**
 : Each session's baseline under the fit, as points, and their smoothed level with 68 % and 95 % bands. The

@@ -45,6 +45,7 @@ const EFFORT_SURFACES = [['road', 'Road'], ['trail', 'Trail'], ['all', 'All']];
 const SURFACE_LOOK = { road: [VGA.navy, VGA.navy, VGA.black], trail: [VGA.maroon, VGA.maroon, VGA.maroon] };
 const COMPARE = [['', 'nothing'], ['all', 'all runs of this surface'], ['fit_range', "the fit's date range"], ['fit', "the fit's sessions"],
   ['42', 'last 6 weeks'], ['91', 'last 3 months'], ['182', 'last 6 months'], ['365', 'last 12 months'], ['dates', 'dates…']];
+const OWN_TIP = 'The session fitted alone: its own gain, slow-stage gain and baseline, every other parameter held at the fit\'s.';
 const EFFORT_SESSIONS = [['all', 'All dates'], ['range', "Fit's date range"], ['fit', "Only the fit's sessions"], ['custom', 'Custom dates']];
 
 export async function mount(el, ctx) {
@@ -566,6 +567,7 @@ export async function mount(el, ctx) {
   const sessHead = h('div', { class: 'm-sesshead' });
   const sessStats = h('div', { class: 'm-sessstats' });
   const sessNums = h('div', { class: 'm-sessnums' });
+  const sessOwn = h('div', { class: 'm-sessown' }); // the session fitted alone
   const sessBad = h('div', { class: 'm-sessbad' });
   // Each plot is a strip: a heading line with its keys, then the chart; only the bottom chart labels the time axis.
   const strip = (cls, plot) => {
@@ -581,7 +583,7 @@ export async function mount(el, ctx) {
   const sideHandle = h('button', { type: 'button', class: 'pane-handle vertical m-sidehandle', onclick: () => { st.sessSide = !sideOpen(); keep(); foldSide(); } });
   const sideOpen = () => st.sessSide !== false;
   const sessPane = h('div', { class: 'm-session' },
-    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessStats, sessNums, sessBad));
+    h('div', { class: 'm-sessplots' }, hrStrip.el, resStrip.el, inBox), sideHandle, h('div', { class: 'm-sessside' }, sessHead, sessStats, sessNums, sessOwn, sessBad));
   function foldSide() {
     sessPane.classList.toggle('m-side-folded', !sideOpen());
     sideHandle.textContent = sideOpen() ? '▶' : '◀';
@@ -616,6 +618,7 @@ export async function mount(el, ctx) {
       clear(sessHead, h('p', { class: 'muted' }, selectedAid && f ? `Not plotted: the selected fit is for ${f.sport}s.`
         : 'Select a session in either table to plot it under this fit.'));
       clear(sessNums);
+      clear(sessOwn);
       clear(sessBad);
     }
     await stats;
@@ -681,6 +684,7 @@ export async function mount(el, ctx) {
       { key: 'rms', title: 'RMS', render: (r) => r.rms_str, align: 'right', width: '52px', desc: true },
       { key: 'mean', title: 'Mean', render: (r) => r.mean_str, align: 'right', width: '52px' },
       { key: 'rms_heldout', title: 'Held-out', render: (r) => r.rms_heldout_str, align: 'right', width: '62px', desc: true },
+      { key: 'rms_own', title: 'Alone', render: (r) => r.rms_own_str, align: 'right', width: '48px', desc: true, tip: () => OWN_TIP },
       { key: 'baseline', title: 'Baseline', render: (r) => r.baseline_str, align: 'right', width: '62px', cls: 'm-hcol' },
       { key: 'n_bad', title: 'Bad', render: (r) => (r.n_bad ? [badMark(r), ` ${r.n_bad}`] : ''), tip: (r) => r.bad_str, width: '36px' },
       { key: 'status', title: 'Sample', render: (r) => [r.status, r.bad_mark ? h('span', { class: 'm-differs' }, ` · ${r.bad_mark}`) : null],
@@ -730,14 +734,17 @@ export async function mount(el, ctx) {
     clear(sessHead, h('b', {}, `${s.date_str} · ${s.type_str}`), h('span', { class: `m-status ${s.status}` }, s.status), h('p', { class: 'm-statusline' }, s.status_str),
       s.bad_note ? h('p', { class: 'm-statusline m-badnote' }, s.bad_note) : null);
     clear(sessNums, h('fieldset', {}, h('legend', {}, 'This session'), kv(s.numbers)));
+    clear(sessOwn, s.own_numbers ? h('fieldset', { title: OWN_TIP }, h('legend', {}, 'Fitted alone'), kv(s.own_numbers)) : null);
     drawBadList(s);
     const series = [{ label: 'Measured', color: VGA.black }, { label: s.status === 'in-sample' ? 'Model (in-sample)' : 'Model (out-of-sample)', color: VGA.navy, width: 2 }];
     const data = [s.t_min, s.hr, s.model];
     if (s.heldout) { series.push({ label: 'Held-out (CV)', color: VGA.maroon, dash: [4, 2] }); data.push(s.heldout); }
+    if (s.own) { series.push({ label: 'Fitted alone', color: VGA.green }); data.push(s.own); }
     if (s.no_slow) { series.push({ label: 'No slow stage', color: VGA.gray, dash: [1, 2] }); data.push(s.no_slow); }
     const rs = [{ label: 'Model − measured', color: VGA.navy }];
     const rd = [s.t_min, s.residual];
     if (s.residual_heldout) { rs.push({ label: 'Held-out − measured', color: VGA.maroon }); rd.push(s.residual_heldout); }
+    if (s.residual_own) { rs.push({ label: 'Alone − measured', color: VGA.green }); rd.push(s.residual_own); }
     const want = s.inputs.filter((i) => i.key !== 'grade');
     const grade = s.inputs.find((i) => i.key === 'grade');
     const in1Series = want.map((i, k) => ({ label: i.label, color: [VGA.gray, VGA.teal, VGA.navy][k + (want.length === 1 ? 2 : 0)] || VGA.green, width: i.key === 'gap' ? 2 : 1, format: i.format }));
@@ -835,6 +842,26 @@ export async function mount(el, ctx) {
       ctx.phone ? null : h('p', { class: 'm-note' }, 'Drag across a plot to select a stretch, then zoom to it or flag it. Double-click a plot to see all of it.')));
   }
 
+  // The y range of a chart of estimates with whiskers: every estimate and trend, and each whisker as far as four
+  // typical (median) half-widths from its estimate, so that one poorly determined session does not flatten the rest.
+  function whiskerRange(seriesList, level) {
+    const half = [];
+    for (const s of seriesList) s.value.forEach((v, j) => { if (v != null && s[`lo${level}`][j] != null) half.push((s[`hi${level}`][j] - s[`lo${level}`][j]) / 2); });
+    if (!half.length) return undefined;
+    const reach = 4 * half.sort((a, b) => a - b)[Math.floor(half.length / 2)];
+    let lo = Infinity, hi = -Infinity;
+    for (const s of seriesList) {
+      s.value.forEach((v, j) => {
+        if (v == null) return;
+        lo = Math.min(lo, v, Math.max(s[`lo${level}`][j] ?? v, v - reach));
+        hi = Math.max(hi, v, Math.min(s[`hi${level}`][j] ?? v, v + reach));
+      });
+      for (const v of s.trend?.mid || []) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    }
+    const pad = 0.06 * (hi - lo || 1);
+    return [lo - pad, hi + pad];
+  }
+
   // ---- Trends ----
   async function renderTrends(panel, token) {
     const tauIn = h('input', { type: 'text', value: st.tau, class: 'm-num', 'aria-label': 'Trend bandwidth' });
@@ -868,6 +895,51 @@ export async function mount(el, ctx) {
         ch.series[0].label = q.label;
         ch.whiskers = [{ mid: 1 }];
         setTimeout(() => draw('roll', box, { ...ch, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: q.unit || q.key, format: q.format } }));
+      }
+    }
+    // each session's own fit: a square per session with its interval as a whisker, and the smoothed trend
+    const ru = t.runs;
+    let drawRuns = null;
+    if (ru) {
+      const list = st.runRaw || !ru.derived.length ? ru.params : ru.derived;
+      if (!list.some((q) => q.key === st.runQuantity)) st.runQuantity = list[0]?.key;
+      const qSel = h('select', { 'aria-label': 'Quantity by session' }, list.map((q) => h('option', { value: q.key }, q.label + (st.runRaw ? ` (${q.key})` : ''))));
+      qSel.value = st.runQuantity;
+      qSel.addEventListener('change', () => { st.runQuantity = qSel.value; keep(); renderView(); });
+      const lvl = h('select', { 'aria-label': 'Interval by session' }, h('option', { value: '68' }, '68 % interval'), h('option', { value: '95' }, '95 % interval'), h('option', { value: 'both' }, 'Both'));
+      lvl.value = st.level;
+      lvl.addEventListener('change', () => { st.level = lvl.value; keep(); renderView(); });
+      const q = list.find((x) => x.key === st.runQuantity);
+      const looks = (q?.series || []).map((s) => (s.surface ? SURFACE_LOOK[s.surface] : [(st.runRaw && q.color) || VGA.black, VGA.navy, VGA.black]));
+      const box = plotBox('m-runs m-fill');
+      parts.push(h('div', { class: 'toolbar' }, h('label', {}, 'Session by session '), qSel, lvl,
+        check('runRaw', 'Raw parameters', { onchange: () => renderView() }), h('span', { class: 'm-grow' }),
+        keys((q?.series || []).map((s, i) => [`${s.surface || 'session'}, fitted alone`, looks[i][0], 'dot']))), box,
+      h('p', { class: 'm-note' }, ru.note));
+      if (q) {
+        const series = [], data = [ru.x], bands = [], whiskers = [];
+        const levels = st.level === 'both' ? ['95', '68'] : [st.level];
+        q.series.forEach((s, i) => {
+          const [dot, band, line] = looks[i];
+          const notes = s.value.map((v, j) => (v == null || s.lo68[j] == null ? null
+            : levels.map((lv) => `${lv} %: ${fmtValue(s[`lo${lv}`][j], q.format)} to ${fmtValue(s[`hi${lv}`][j], q.format)}`).join('; ')));
+          series.push({ label: q.series.length > 1 ? `${s.label}, alone` : 'Fitted alone', color: dot, line: false, notes });
+          data.push(s.value);
+          const mid = data.length - 1;
+          for (const lv of levels) {
+            series.push({ label: `${lv} % low`, color: dot, line: false, tip: false }, { label: `${lv} % high`, color: dot, line: false, tip: false });
+            data.push(s[`lo${lv}`], s[`hi${lv}`]);
+            whiskers.push({ mid, lo: data.length - 2, hi: data.length - 1, color: dot });
+          }
+          if (!s.trend) return;
+          const b = banded(ru.x, s.trend.mid, s.trend, band, q.series.length > 1 ? `${s.label} trend` : 'Trend', line);
+          const off = data.length - 1;
+          series.push(...b.series);
+          data.push(...b.data.slice(1));
+          for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + off, upper: bd.upper + off, of: bd.of + off });
+        });
+        drawRuns = () => draw('runs', box, { series, data, bands, whiskers, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format },
+          y: { label: q.unit || q.key, format: q.format, range: whiskerRange(q.series, levels[0]) } });
       }
     }
     // a joint fit's surfaces apart, each with its own trend; any other fit's sessions together
@@ -904,6 +976,7 @@ export async function mount(el, ctx) {
       for (const bd of b.bands) bands.push({ ...bd, lower: bd.lower + off, upper: bd.upper + off, of: bd.of + off });
     }
     setTimeout(() => {
+      drawRuns?.();
       draw('base', bbox, { series, data, bands, whiskers, group: TREND_GROUP, onZoom: trendZoomed, x: { time: true, format: t.x_format }, y: { label: 'bpm', format: t.y_format } });
       applyTrendRange();
     });

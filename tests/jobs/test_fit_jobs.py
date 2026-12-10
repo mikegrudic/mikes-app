@@ -90,7 +90,7 @@ def test_fit_job_stores_a_fit(root, runs):
     res = fit_kind.run(ctx)
     fid = res["fit_id"]
     assert res["n_sessions"] == 6 and ctx.of("fit") == [{"type": "fit", "fit_id": fid}]
-    assert [e["stage"] for e in ctx.of("stage")] == ["fit", "cv", "ensemble"]
+    assert [e["stage"] for e in ctx.of("stage")] == ["fit", "runs", "cv", "ensemble"]
     assert all(0 <= e["fraction"] <= 1 for e in ctx.of("progress"))
     meta = F.read_meta(root, "me", fid)
     for k in ("id", "sport", "created", "window", "surface", "heldout_rms"):
@@ -126,7 +126,7 @@ def test_fit_job_selection_and_options(root, runs):
 
 def test_fit_job_stops_during_bootstrap(root, runs):
     ctx = FakeCtx(root, {**FAST, "n_boot": 40, "cv": False, "window": {"kind": "single", "until": UNTIL}})
-    ctx.stop_after = 14  # a few replicates in
+    ctx.stop_after = 16  # a few replicates in
     res = fit_kind.run(ctx)
     meta = F.read_meta(root, "me", res["fit_id"])
     assert meta["estimator"] == "bootstrap" and 10 <= meta["n_draws"] < 40

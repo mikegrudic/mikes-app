@@ -350,6 +350,12 @@ Road + trail fit with separate grade curves gives the held-out error for each su
   stopped before 10 replicates). With the jackknife, the intervals of derived quantities and of the steady-state
   curve come from the delta method, centred on the estimate.
 
+**Block jackknife** (a session fitted alone)
+: One session has no other session to leave out, so the session is cut into blocks of 5 minutes and each is
+  left out in turn, again from the fit's own derivatives. A session's errors stay correlated for about a minute,
+  so 5-minute blocks are close to independent. On simulated copies of real runs the standard errors came out
+  within about a quarter of the truth. With a dozen blocks they are themselves uncertain by about 20 %.
+
 With a few dozen sessions, the width of a band is itself uncertain by 15 to 20 %.
 
 ## A held-out run

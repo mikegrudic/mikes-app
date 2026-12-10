@@ -105,7 +105,7 @@ def test_a_stop_that_cuts_the_checks_short_keeps_the_stored_fit(root):
     ctx = FakeCtx(root, F.grow_request(root, "me", before, runs[5:]))
     ctx.stop_after = 6  # during the bootstrap
     assert fit_kind.run(ctx) == {"stopped": True}
-    assert [e["stage"] for e in ctx.of("stage")] == ["fit", "cv", "ensemble"]  # stopped in the checks, not before
+    assert [e["stage"] for e in ctx.of("stage")] == ["fit", "runs", "cv", "ensemble"]  # in the checks, not before
     assert F.read_meta(root, "me", fid) == before and F.load_fit(root, "me", fid).session_ids == runs[:5]
 
 
