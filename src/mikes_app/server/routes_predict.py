@@ -487,7 +487,8 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
     ]
     if mixed:
         pct = 100 * c.plan.trail_m / c.plan.distance_m
-        found = "the search found it" if c.road_from == "search" else "OpenStreetMap shows it"
+        found = {"search": "the search found it", "setting": "Road and trail is set"}
+        found = found.get(c.road_from, "OpenStreetMap shows it")
         off = "the fit's trail offset Δ" if c.tap.fitted else "the trail offset"
         how = "" if c.tap.fitted else ", time-matched"
         notes.insert(2, f"Run on trail on {pct:.0f} % of the route, road elsewhere, as {found}: each surface's grade "

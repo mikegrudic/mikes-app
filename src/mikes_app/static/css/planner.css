@@ -42,6 +42,8 @@
 .plan-workout-open { min-width: 0; padding: 0 8px; }
 .plan-note { margin: 4px 0 0; color: #000; }
 .plan-note:empty { display: none; }
+/* road and trail not known: the plan goes by its grade adjustment */
+.plan-note.plan-unknown::before { content: 'Note'; color: #fff; background: #808000; padding: 0 2px; margin-right: 4px; }
 .plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }
 .plan-hint { margin-top: 2px; }
 .plan-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 3px 0 0 78px; }

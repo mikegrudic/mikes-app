@@ -7,7 +7,7 @@ import { curvesDialog, importCurve, currentIn } from './curves.js';
 
 const DEFAULTS = {
   target: null, hold: 'gap', fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
-  technical_unit: null, technical_reversed: null, as_searched: false, reverse: false, split_mode: 'distance',
+  technical_unit: null, technical_reversed: null, as_searched: false, surface: 'route', reverse: false, split_mode: 'distance',
   level: 68, step_averages: false, overlay: false, colour: 'none', workout: null,
 };
 
@@ -318,6 +318,15 @@ export function mount(el, ctx) {
   const supportNote = h('p', { class: 'plan-note' });
   const uncNote = h('p', { class: 'plan-note' });
 
+  // Road and trail: the route's own (its map labels, or a found route's search), or all one surface.
+  const surfaceSel = h('select', { name: 'surface', class: 'plan-surface' },
+    h('option', { value: 'route' }, 'From the map'), h('option', { value: 'road' }, 'All road'), h('option', { value: 'trail' }, 'All trail'));
+  surfaceSel.addEventListener('change', () => {
+    settings.surface = surfaceSel.value;
+    run();
+  });
+  const surfaceNote = h('p', { class: 'plan-note plan-surface-note' });
+
   const reverse = check('Reverse route');
   reverse.input.addEventListener('change', () => {
     settings.reverse = reverse.input.checked;
@@ -392,6 +401,7 @@ export function mount(el, ctx) {
       levelRow, modelNote, supportNote, uncNote),
     h('fieldset', {}, h('legend', {}, 'Course'),
       labelled('Smoothing', smooth.input, smooth.val),
+      labelled('Road and trail', surfaceSel), surfaceNote,
       reverse.el,
       h('div', { class: 'field-row-stacked' }, h('label', { for: technical.id }, 'Technical sections'), technical, techHint)),
     h('fieldset', {}, h('legend', {}, 'Splits and display'),
@@ -560,6 +570,8 @@ export function mount(el, ctx) {
     smooth.show();
     showModel();
     showCurve();
+    surfaceSel.value = s.surface || 'route';
+    surfaceSel.options[0].textContent = last?.searchable ? 'As the search found it' : 'From the map';
     reverse.input.checked = !!s.reverse;
     technical.value = s.technical || '';
     splitMode.value = s.split_mode;
@@ -593,6 +605,8 @@ export function mount(el, ctx) {
     biasNote.textContent = res.notes.bias || '';
     wkNote.textContent = res.notes.workout || '';
     supportNote.textContent = res.notes.support;
+    surfaceNote.textContent = res.notes.surface?.text || '';
+    surfaceNote.classList.toggle('plan-unknown', !!res.notes.surface?.unknown);
     uncNote.textContent = res.notes.uncertainty;
     overlay.el.hidden = !res.has_times;
 

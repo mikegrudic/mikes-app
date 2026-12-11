@@ -289,6 +289,33 @@ def digest(rec: dict | None) -> str | None:
     return hashlib.sha256(json.dumps([rec["stretches"], rec.get("counted")]).encode()).hexdigest()[:16]
 
 
+def route_unknown(root: Path, pid: str, rid: str) -> str | None:
+    """Why a route's map labels give it no road or trail, as a clause ("the map tiles along it are not downloaded
+    yet"); None when they mark some of it."""
+    from mikes_app.store import routes as R
+
+    try:
+        key = file_key(R.gpx_path(root, pid, rid))
+    except (NotFound, OSError):
+        return "its GPX cannot be read"
+    rec = _read(route_path(root, pid, rid))
+    if rec and rec.get("file") == key and rec.get("error"):
+        return f"it could not be labelled ({rec['error']})"
+    if not current(rec, key):
+        return "it is not labelled yet" if O.cache_dir() is not None else "map data cannot be used here"
+    known = [lab for _, lab in rec["stretches"] if lab < S.OFF]
+    if known:
+        return None
+    need = rec.get("need") or []
+    if not need:
+        return "OpenStreetMap shows no road or path along it"
+    if len(need) > MAX_TILES:
+        return f"it needs {len(need)} map tiles, more than are downloaded for one route ({MAX_TILES})"
+    if consent(root, pid) is not True:
+        return "the map tiles along it are not downloaded: Garmin > Look up trail maps… downloads them"
+    return "the map tiles along it are not downloaded yet"
+
+
 def route_labels(root: Path, pid: str, rid: str, n: int | None = None, counted=False) -> np.ndarray | None:
     """Label per track point of a route whose record is of its file as it is and of this classifier, the map's or
     (``counted``) with short gaps filled; else None. ``n``: the number of track points, when the caller has read

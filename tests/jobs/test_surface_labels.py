@@ -386,3 +386,29 @@ def test_a_route_import_and_an_override_start_labelling(client, root, private_ma
     stub.active.clear()
     job.run(Ctx(root))
     assert client.post("/api/p/me/surfaces/label", json={"fetch": True}).json()["job"] is None
+
+
+def test_why_a_routes_road_and_trail_are_not_known(client, root, private_map_cache):
+    from mikes_app.store.fs import write_json
+
+    seed_cache(private_map_cache)
+    r = R.add_route(root, "me", route_gpx(TRAIL_LEGS))["id"]
+
+    def detail():
+        return client.get(f"/api/p/me/routes/{r}").json()["surface_str"]
+
+    assert L.route_unknown(root, "me", r) == "it is not labelled yet"
+    assert detail() == "not known: it is not labelled yet"
+    job.run(Ctx(root))
+    assert L.route_unknown(root, "me", r) is None and "trail" in detail()
+    # labelled, but nowhere on the map: tiles still to fetch, or none
+    rec = read_json(L.route_path(root, "me", r))
+    n = rec["stretches"][-1][0] + 1
+    write_json(L.route_path(root, "me", r), {**rec, "stretches": [[0, S.UNCOVERED]], "need": ["13/1/1"]})
+    assert "Look up trail maps" in L.route_unknown(root, "me", r)
+    L.set_consent(root, "me", True)
+    assert L.route_unknown(root, "me", r) == "the map tiles along it are not downloaded yet"
+    write_json(L.route_path(root, "me", r), {**rec, "stretches": [[0, S.OFF], [n // 2, S.UNCOVERED]], "need": []})
+    assert detail() == "not known: OpenStreetMap shows no road or path along it"
+    write_json(L.route_path(root, "me", r), {"classifier": S.VERSION, "file": rec["file"], "error": "no GPS positions"})
+    assert L.route_unknown(root, "me", r) == "it could not be labelled (no GPS positions)"

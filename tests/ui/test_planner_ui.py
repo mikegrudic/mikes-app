@@ -244,3 +244,13 @@ def test_bias_moves_the_gap_strip_not_the_flat_equivalent(app, import_route):
     expect(app.locator(".plan-metric[data-key=gap] .plan-metric-value")).to_have_text(avg_gap)
     expect(app.locator(".plan-metric[data-key=time] .plan-metric-value")).to_have_text("6:00:00")
     assert "bias" in app.locator(".plan-metric[data-key=flat]").get_attribute("title")
+
+
+def test_road_and_trail_say_when_unknown_and_can_be_set(app, import_route):
+    setup(app, import_route)  # no map data in tests, so the route is not labelled
+    note = app.locator(".plan-surface-note")
+    expect(note).to_have_class(re.compile("plan-unknown"))
+    expect(note).to_contain_text("Not known:")
+    app.locator("select.plan-surface").select_option("trail")
+    expect(note).to_have_text("All trail, as set here: the route's own road and trail are not used.")
+    expect(note).not_to_have_class(re.compile("plan-unknown"))

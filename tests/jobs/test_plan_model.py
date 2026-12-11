@@ -276,3 +276,35 @@ def test_without_a_run_fit_the_current_road_curve(tmp_path, private_map_cache):
             == "Average TAP needs a run fit with road and trail grade curves: there is no run fit yet."
         )
         assert client.post(f"/api/p/me/routes/{rid}/plan/hr", json={}).json()["ok"] is False
+
+
+def test_road_and_trail_can_be_set_for_the_whole_route(env, client):
+    # labelled: the map's shares; unlabelled: said to be unknown, and counted by the grade adjustment
+    p = plan_of(client, env.labelled, target=TAP)
+    note = p["notes"]["surface"]
+    assert not note["unknown"] and note["text"].startswith("Trail ") and note["text"].endswith("by OpenStreetMap.")
+    q = plan_of(client, env.plain, target=TAP)
+    assert q["notes"]["surface"]["unknown"] and q["notes"]["surface"]["text"].startswith("Not known: ")
+    assert "counts all of it as road" in q["notes"]["surface"]["text"] and "TAP is GAP" in q["notes"]["surface"]["text"]
+    gap = plan_of(client, env.plain, target={**TAP, "field": "gap"})
+    assert metric(q, "time")["value"] == pytest.approx(metric(gap, "time")["value"])
+    # all trail: the trail curve throughout, TAP runs it all slower than the same GAP
+    c = Ctx(env.root, "me", env.plain, PlanSettingsIn(target=TAP, surface="trail"))
+    assert c.paired and c.road_from == "setting" and not c.road.any()
+    t = plan_of(client, env.plain, target=TAP, surface="trail")
+    assert t["settings"]["surface"] == "trail" and not t["notes"]["surface"]["unknown"]
+    assert t["notes"]["model"].endswith("its trail curve.") and t["surface"][0][2:] == ["trail", False]
+    assert "as Road and trail is set" in metric(t, "trail_gap")["tip"]
+    tg = plan_of(client, env.plain, target=GAP, surface="trail")
+    assert metric(t, "time")["value"] > metric(tg, "time")["value"]
+    # all road on a labelled route: the map is not used, and TAP is GAP
+    r = plan_of(client, env.labelled, target=TAP, surface="road")
+    rg = plan_of(client, env.labelled, target=GAP, surface="road")
+    assert metric(r, "time")["value"] == pytest.approx(metric(rg, "time")["value"])
+    assert metric(r, "time")["value"] != pytest.approx(metric(p, "time")["value"])
+    # a found route, planned as searched too
+    s = Ctx(env.root, "me", env.found, PlanSettingsIn(as_searched=True, surface="trail"))
+    assert s.road_from == "setting" and not np.any(s.searched.road)
+    assert plan_of(client, env.found, target=TAP)["notes"]["surface"]["text"].endswith("as the search found it.")
+    hr = hr_of(client, env.labelled, target=TAP, surface="trail")
+    assert any("as Road and trail is set" in n for n in hr["notes"])

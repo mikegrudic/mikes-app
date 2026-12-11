@@ -75,9 +75,11 @@ takes. Where the plan is trail:
   ordinarily;
 - for an imported route: the trail OpenStreetMap shows, stretch by stretch, with gaps in the map filled (see
   [Road and trail on a route](#road-and-trail-on-a-route));
+- with **Road and trail** set to **All road** or **All trail** ([Course](#course)): nowhere, or everywhere, in
+  place of the above;
 - otherwise everywhere, when the grade adjustment is a trail one (made for trail, a fit's trail curve, or the
   current trail adjustment only);
-- otherwise nowhere: then TAP is GAP.
+- otherwise nowhere: then TAP is GAP. The **Road and trail** note says so.
 
 With a TAP target or the TAP held, the intervals also take in $\delta$'s uncertainty. Each grade-adjustment draw
 (or the adjustment itself, when it has no draws) is paired with a draw of the fit. That draw carries its own
@@ -199,7 +201,8 @@ route, road on a city one.
 
 The labels show as a thin band along the bottom of the elevation profile, keyed above it: grey road, green trail,
 brown dirt. In a gap the band is half as tall, in the colour of the surface the gap counts as. They also show as a
-**Surface** line in the route's details: the share of the distance the map labels.
+**Surface** line in the route's details: the share of the distance the map labels, or *not known* and why while
+the route has no labels. **Road and trail** under [Course](#course) sets the whole route to one surface instead.
 
 Average TAP and the heart-rate strip read the labels as they read a searched route's road and trail. Under a model
 with separate road and trail curves, **The model's** grade adjustment follows them too: road stretches take its
@@ -222,6 +225,14 @@ searched** changes back. Average TAP and the heart-rate strip come from the plan
 **Smoothing**
 : The route elevation smoothing, from 0 to 1000 m. It is the profile's setting (also under **Profile >
   Settings…**), so it changes every route's plan and the gain in the route list.
+
+**Road and trail**
+: Where the plan counts road and where trail. **From the map** (**As the search found it** for a route a search
+  found), the default, takes the route's own (see [Road and trail on a route](#road-and-trail-on-a-route)); **All
+  road** or **All trail** counts the whole route as that surface, map or search aside. The note below says which
+  it is and the shares. When the route's own are not known (not labelled yet, map tiles not downloaded, nothing on
+  the map), the note says so and why, marked **Note**, and the plan counts the route by its grade adjustment:
+  all road, so TAP is GAP, unless the adjustment is a trail one.
 
 **Reverse route**
 : Plan the route in the other direction.

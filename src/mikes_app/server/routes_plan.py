@@ -94,6 +94,7 @@ class PlanSettingsIn(BaseModel):
     technical_unit: Literal["mi", "km"] | None = None
     technical_reversed: bool | None = None
     as_searched: bool = False  # the search's elevation and road/trail curves; ``curve`` is then not used
+    surface: Literal["route", "road", "trail"] = "route"  # road and trail: the route's own (map or search), or all one
     reverse: bool = False
     split_mode: Literal["distance", "distance-waypoints", "waypoints"] = "distance"
     level: Literal[68, 95] = 68
@@ -373,6 +374,7 @@ class Ctx:
     the road and trail curves and ``curve`` is the road one."""
 
     def __init__(self, root, pid, rid, s: PlanSettingsIn):
+        self.root, self.pid = root, pid
         self.units = s.units or get_profile(root, pid)["units"]
         self.unit = "mi" if self.units == "imperial" else "km"
         self.unit_m = pacing.UNIT_M[self.unit]
@@ -394,17 +396,26 @@ class Ctx:
 
         # the route's road and trail: a found route's from its search, an imported route's from its map labels
         lab = flags = None
+        set_all = s.surface != "route"  # the settings say all road or all trail
+        self.unknown = None  # why the route's own road and trail are not known, when they are not
         if s.as_searched:
             sr, used = self.searchable, self.route.get("metadata", {}).get("search", {}).get("curves")
             if sr is None or not used:
                 raise ValueError("This route was not found by a search, so it cannot be planned as searched.")
             track = Track(lat=sr["lat"], lon=sr["lon"], ele=sr["ele_m"], time=np.full(len(sr["lat"]), np.nan))
-            self.searched = pacing.Searched(elevation=sr["ele_m"], road=sr["road"])
+            road = np.full(len(sr["lat"]), s.surface == "road") if set_all else sr["road"]
+            self.searched = pacing.Searched(elevation=sr["ele_m"], road=road)
+        elif set_all:
+            flags = np.full(len(track.lat), s.surface == "road")
         elif self.searchable is None:
             lab = labels_store.route_labels(root, pid, rid, n=len(track.lat))
             lab = lab if lab is not None and np.any(lab < surface_core.OFF) else None
+            if lab is None:
+                self.unknown = labels_store.route_unknown(root, pid, rid)
         elif len(self.searchable["road"]) == len(track.lat):
             flags = np.asarray(self.searchable["road"], bool)
+        else:
+            self.unknown = "the search's road and trail no longer match its points"
 
         model = {} if s.as_searched or s.curve or self.fit_id is None else model_curves(root, pid, self.fit_id)
         self.model_gap, self.model_joint = bool(model), "trail" in model
@@ -437,7 +448,7 @@ class Ctx:
         elif flags is not None:
             self.road = flags
         by_search = self.searched is not None or flags is not None
-        self.road_from = "search" if by_search else "map" if lab is not None else None
+        self.road_from = "setting" if set_all else "search" if by_search else "map" if lab is not None else None
         # TAP: trail where the route's flags say, else where the grade adjustment says
         tap, self.tap_why = tap_source(root, pid, self.fit_id)
         if tap is not None:
@@ -700,6 +711,9 @@ def trail_gap_tip(c: Ctx) -> str:
     found = "the search found" if c.road_from == "search" else "OpenStreetMap shows"
     where = {"segments": f"on the trail {found}", "trail": "on all of it: its grade adjustment is a trail one",
              "road": "nowhere: its grade adjustment is a road one"}[t.surface]  # fmt: skip
+    if c.road_from == "setting":
+        where = "on all of it, as Road and trail is set" if c.echo["surface"] == "trail" else (
+            "nowhere, as Road and trail is set")  # fmt: skip
     ci = p.tap_delta_ci
     delta = f"δ = {p.tap_delta:.2f} m/s" + (f", {ci[0]:.2f}–{ci[1]:.2f}" if ci else "")
     gap = trail_gap(c)
@@ -1084,7 +1098,7 @@ def workout_note(c: Ctx) -> str | None:
 
 
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
-    out = {**_notes(c, s), "model": model_note(c), "bias": None, "workout": workout_note(c)}
+    out = {**_notes(c, s), "model": model_note(c), "bias": None, "workout": workout_note(c), "surface": surface_note(c)}
     if s.hold == "pace" and s.bias:
         out["bias"] = f"The up/down bias ({s.bias:+.3f}) is not used: an even pace shares time by distance alone."
     if c.interval_label == TAP_INTERVAL_LABEL:
@@ -1142,8 +1156,10 @@ def _notes(c: Ctx, s: PlanSettingsIn) -> dict:
 
 def surface_out(c: Ctx) -> list[list] | None:
     """[[from, to, "road" | "trail" | "dirt", assumed], ...]: where a route's map labels put it, in the plan's
-    direction and display units, gaps in the map as the plan counts them (``core.surface.band``); None without
-    labels."""
+    direction and display units, gaps in the map as the plan counts them (``core.surface.band``); all of it, when the
+    settings set one surface; None without labels."""
+    if c.road_from == "setting":
+        return [[0.0, float(c.plan.profile.distance[-1]) / c.unit_m, c.echo["surface"], False]]
     if c.labels is None:
         return None
     d = labels_store.track_distance(np.asarray(c.points.lat, float), np.asarray(c.points.lon, float))
@@ -1188,7 +1204,35 @@ def model_note(c: Ctx) -> str | None:
     if not c.model_gap:
         return f"GAP: {c.curve_info['name']}; TAP and heart rate: {name}."
     how = ", its road and trail curves by stretch" if c.paired else ", its road curve" if c.model_joint else ""
+    if c.paired and c.road_from == "setting":
+        how = f", its {c.echo['surface']} curve"
     return f"GAP, TAP and heart rate: {name}{how}."
+
+
+def surface_note(c: Ctx) -> dict:
+    """What the plan counts as road and trail, and where that comes from: {"text", "unknown"}, ``unknown`` true when
+    the route's own road and trail are not known, so the plan goes by its grade adjustment."""
+    if c.road_from == "setting":
+        return {"text": f"All {c.echo['surface']}, as set here: the route's own road and trail are not used.",
+                "unknown": False}  # fmt: skip
+    if c.road_from is not None:
+        prof = c.plan.profile
+        ds = np.diff(prof.distance)
+        trail = 100 * ds[~prof.road].sum() / max(ds.sum(), 1e-9) if prof.road is not None else 0.0
+        how = "as the search found it" if c.road_from == "search" else "by OpenStreetMap"
+        text = f"Trail {trail:.0f} %, road {100 - trail:.0f} %, {how}."
+        if c.labels is not None:
+            d = np.diff(labels_store.track_distance(np.asarray(c.points.lat, float), np.asarray(c.points.lon, float)))
+            gap = d[c.labels[:-1] >= surface_core.OFF].sum() / max(d.sum(), 1e-9)
+            if gap >= 0.005:
+                own = surface_core.NAMES[c.own]
+                text += f" {100 * gap:.0f} % has no way on the map and counts as its neighbours' surface or {own}."
+        return {"text": text, "unknown": False}
+    as_ = curve_surface(c, c.root, c.pid)
+    why = c.unknown or "the route has no map labels"
+    what = "" if c.tap is None else ", so TAP is GAP" if as_ == "road" else ", so TAP runs all of it as trail"
+    return {"text": f"Not known: {why}. The plan counts all of it as {as_}, as its grade adjustment is{what}. "
+                    "Choose All road or All trail to set it.", "unknown": True}  # fmt: skip
 
 
 def _plan(request: Request, pid: str, rid: str, s: PlanSettingsIn) -> Ctx:

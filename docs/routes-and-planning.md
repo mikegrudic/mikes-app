@@ -95,5 +95,5 @@ adjustment has uncertainty, the heading names the interval level.
 ## Info
 
 The selected route's name, source, creation time, distance, gain, **Surface** (the shares of road and trail, once
-the route has [map labels](pacing-plan.md#road-and-trail-on-a-route)) and number of waypoints, and details the
+the route has [map labels](pacing-plan.md#road-and-trail-on-a-route), else *not known* and why) and number of waypoints, and details the
 source recorded (a search's settings, for example), with **Download GPX** and **Rename…**.

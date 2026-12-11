@@ -163,8 +163,16 @@ def route_detail(pid: str, rid: str, request: Request):
         "waypoints": route["waypoints"],
         "info": route.get("metadata", {}).get("info", []),
         "surface": (surface := surface_out(root, pid, rid, units)),
-        "surface_str": surface_str(surface),
+        "surface_str": surface_str(surface) or unknown_str(root, pid, rid),
     })  # fmt: skip
+
+
+def unknown_str(root, pid: str, rid: str) -> str | None:
+    """``not known: ...``, why an imported route has no road and trail; None for a route a search found."""
+    if store.load_searched(root, pid, rid) is not None:
+        return None
+    why = labels.route_unknown(root, pid, rid)
+    return f"not known: {why}" if why else None
 
 
 @router.get("/api/p/{pid}/routes/{rid}/gpx")
