@@ -276,13 +276,14 @@ export class RouteMap {
     this._set('live', c.length > 1 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } } : EMPTY);
   }
 
-  // Waypoints with labels: [{lat, lon, name}]. HTML markers, so no glyph server is needed.
+  // Waypoints with labels: [{lat, lon, name, aid}], aid for an aid station. HTML markers, so no glyph server is needed.
   setWaypoints(wpts) {
     for (const m of this._wpts) m.remove();
     this._wpts = [];
     if (!this.map) return;
     for (const w of wpts || []) {
-      const el = h('div', { class: 'waypoint' }, h('span', { class: 'waypoint-dot' }), w.name ? h('span', { class: 'waypoint-label' }, w.name) : null);
+      const el = h('div', { class: w.aid ? 'waypoint aid' : 'waypoint' },
+        h('span', { class: 'waypoint-dot' }), w.name ? h('span', { class: 'waypoint-label' }, w.name) : null);
       this._wpts.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-4, 0] }).setLngLat([w.lon, w.lat]).addTo(this.map));
     }
   }

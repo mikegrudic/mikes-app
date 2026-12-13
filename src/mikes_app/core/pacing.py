@@ -16,6 +16,13 @@ with the factor without it. Technical sections belong to the terrain and so are 
 TAP (terrain-adjusted pace, ``Tap``) is a flat-road-equivalent pace: trail runs at the grade-adjusted speed whose
 steady heart rate, the trail offset included, is that of flat road at the TAP.
 
+Limits (``PlanSettings.limits``) bound each stretch's pace, GAP, TAP or vertical speed; the held level is solved
+again so the plan still takes the target's time (see plan()).
+
+Aid stations (waypoints named as one, ``is_aid_station``) add a stop at each passing. A time target is the elapsed
+time, stops included; pace, GAP and TAP targets set the moving plan, and the stops come on top. Every average the
+plan reports (pace, GAP, TAP) is over the moving time.
+
 A route recorded with timestamps also gets the recording's own pace, GAP and TAP (``Overlay``, ``Recorded``): in
 the plan's grade model, but apart from its target and hold.
 
@@ -37,6 +44,20 @@ TARGETS = ("time", "pace", "gap", "tap")
 HOLDS = ("pace", "gap", "tap")
 SPLIT_MODES = ("distance", "distance-waypoints", "waypoints")
 STEP_KINDS = ("distance", "time")  # a schedule step covers a distance along the route or lasts a time
+# A limit: (quantity, bound, value). Pace, GAP and TAP limits are paces (s/m); vertical speed ones are m/s, > 0.
+LIMIT_BOUNDS = {
+    "pace": ("fastest", "slowest"),
+    "gap": ("fastest", "slowest"),
+    "tap": ("fastest", "slowest"),
+    "vspeed": ("max_climb", "min_climb", "max_descent"),
+}
+# What names a waypoint as an aid station: (regex, flags), any one matching. "AS" is case-sensitive so that "Pass" and
+# "Glass" are not stations; letters may not touch a whole-word pattern, digits may ("AS3", "AID2").
+AID_STATION_PATTERNS = (
+    (r"aid station", re.IGNORECASE),
+    (r"(?<![A-Za-z])AID(?![A-Za-z])", re.IGNORECASE),
+    (r"(?<![A-Za-z])AS(?![A-Za-z])", 0),
+)
 
 # Men's world records, (distance_mi, pace_min_per_mi), for the default target time.
 WR_ANCHORS = (
@@ -148,7 +169,11 @@ class PlanSettings:
     they move with the terrain when ``reverse`` is set.
     ``split_pct`` (final held pace / initial - 1, in %) overrides ``fatigue_per_h`` when nonzero.
     ``schedule`` holds the plan to a workout, step by step: (kind, amount, held pace in s/m), kind "distance"
-    (amount in m along the route) or "time" (s). With one, the target, fatigue and split are not used (see plan()).
+    (amount in m along the route) or "time" (s). With one, the target, fatigue, split and limits are not used (see
+    plan()).
+    ``limits`` hold (quantity, bound, value) triples, ``LIMIT_BOUNDS``: a fastest or slowest pace, GAP or TAP (s/m),
+    or a vertical speed (m/s): the fastest climb, the slowest climb, the fastest descent.
+    ``aid_stop_s`` is the stop at each passing of an aid station.
     """
 
     target: tuple[str, float] | None = None
@@ -163,6 +188,8 @@ class PlanSettings:
     reverse: bool = False
     level: float = 0.68  # central probability of the grade-model intervals
     schedule: tuple[tuple[str, float, float], ...] = ()
+    limits: tuple[tuple[str, str, float], ...] = ()
+    aid_stop_s: float = 0.0
 
     def validate(self):
         if self.target is not None:
@@ -189,6 +216,13 @@ class PlanSettings:
             if kind not in STEP_KINDS or not all(np.isfinite(x) and x > 0 for x in (amount, held)):
                 raise ValueError(f"a schedule step must be (one of {STEP_KINDS}, a positive amount, a positive pace), "
                                  f"got {step!r}")  # fmt: skip
+        for limit in self.limits:
+            q, bound, value = limit
+            if bound not in LIMIT_BOUNDS.get(q, ()) or not (np.isfinite(value) and value > 0):
+                raise ValueError(f"a limit must be (quantity, bound, a positive number) as in {LIMIT_BOUNDS}, "
+                                 f"got {limit!r}")  # fmt: skip
+        if not (np.isfinite(self.aid_stop_s) and self.aid_stop_s >= 0):
+            raise ValueError("aid_stop_s must be >= 0")
 
 
 @dataclass(eq=False)
@@ -297,8 +331,14 @@ class Split:
     elapsed_hi: float | None = None
     duration_lo: float | None = None
     duration_hi: float | None = None
-    flat_m: float | None = None  # the split's flat-equivalent length; its GAP is duration_s / flat_m
-    tap_flat_m: float | None = None  # the same counted for TAP, with a Tap; its TAP is duration_s / tap_flat_m
+    flat_m: float | None = None  # the split's flat-equivalent length; its GAP is moving_s / flat_m
+    tap_flat_m: float | None = None  # the same counted for TAP, with a Tap; its TAP is moving_s / tap_flat_m
+    # Aid-station stops: a split runs from leaving its start to arriving at its end, so its duration is its moving
+    # time and the stops between (stop_s). A row at a station arrives at elapsed_s and leaves at depart_s.
+    moving_s: float | None = None
+    stop_s: float = 0.0
+    aid: bool = False
+    depart_s: float | None = None
 
 
 @dataclass(eq=False)
@@ -378,6 +418,22 @@ class Followed:
 
 
 @dataclass(eq=False)
+class Stop:
+    """A passing of an aid station: where, which, how long, and when the plan arrives and leaves."""
+
+    distance_m: float
+    name: str
+    duration_s: float
+    arrive_s: float = 0.0
+    depart_s: float = 0.0
+
+
+def is_aid_station(name) -> bool:
+    """Whether a waypoint's name marks an aid station (``AID_STATION_PATTERNS``)."""
+    return bool(name) and any(re.search(pat, name, flags) for pat, flags in AID_STATION_PATTERNS)
+
+
+@dataclass(eq=False)
 class Plan:
     profile: RouteProfile
     settings: PlanSettings
@@ -385,8 +441,8 @@ class Plan:
     # per point
     factor: np.ndarray  # grade factor with technical sections: the model every GAP figure is measured in
     alloc_factor: np.ndarray  # ``factor`` with the up/down bias (holding pace, technical sections only)
-    elapsed_s: np.ndarray
-    pace_s_per_m: np.ndarray
+    elapsed_s: np.ndarray  # arriving at each point, stops before it included
+    pace_s_per_m: np.ndarray  # pace, GAP and vertical speed while moving
     gap_pace_s_per_m: np.ndarray
     vspeed_m_per_s: np.ndarray
     # totals
@@ -395,13 +451,13 @@ class Plan:
     gain_m: float
     grade_min: float
     grade_max: float
-    time_s: float
-    avg_pace_s_per_m: float
+    time_s: float  # elapsed, stops included
+    avg_pace_s_per_m: float  # averages over the moving time
     avg_speed_m_per_s: float
     avg_gap_s_per_m: float
     initial_gap_s_per_m: float  # the GAP fatigue trend at the start and finish: the trend covers flat_m in time_s
     final_gap_s_per_m: float
-    held_m: float  # the distance the held pace covers in time_s: flat_m holding GAP; see plan()
+    held_m: float  # the distance the held pace covers in the moving time: flat_m holding GAP; see plan()
     initial_held_s_per_m: float  # the held pace's fatigue trend at the start and finish (the GAP's, holding GAP)
     final_held_s_per_m: float
     fatigue_per_h: float  # effective, after converting split_pct
@@ -435,6 +491,32 @@ class Plan:
     tap_delta_ci: tuple[float, float] | None = None
     trail_m: float = 0.0
     followed: Followed | None = None  # with a schedule
+    moving_s: float = 0.0  # time_s less the stops
+    moving_elapsed_s: np.ndarray | None = field(default=None, repr=False)  # per point, without the stops
+    stops: list = field(default_factory=list)  # Stop, each passing of an aid station, along the route
+    # per segment, with limits: 1 where a limit holds it back (at its fastest), -1 where one pushes it (at its
+    # slowest), 0 where the held level sets it
+    limited: np.ndarray | None = None
+
+    def arrival(self, x, elapsed=None):
+        """Elapsed time (s) on arriving at distance(s) x along ``elapsed`` (per point, stops included; by default
+        the plan's own, else a draw's): its moving time there plus the stops before x."""
+        dist = self.profile.distance
+        el = self.elapsed_s if elapsed is None else elapsed
+        stop_m = np.array([st.distance_m for st in self.stops])
+        stop_cum = np.r_[0.0, np.cumsum([st.duration_s for st in self.stops])]
+        before = np.searchsorted(stop_m, np.asarray(x, float), "left")
+        return np.interp(x, dist, el - (self.elapsed_s - self.moving_elapsed_s)) + stop_cum[before]
+
+    def clock(self):
+        """(elapsed s, distance m): the plan's points, each stop as two points at its distance, arriving and
+        leaving, so that interpolating between them stands still for the stop."""
+        t, d = self.elapsed_s, self.profile.distance
+        at = [(int(np.searchsorted(d, st.distance_m)), st.depart_s) for st in self.stops if st.duration_s > 0]
+        if not at:
+            return t, d
+        k = np.array([i + 1 for i, _ in at])
+        return np.insert(t, k, [x for _, x in at]), np.insert(d, k, d[k - 1])
 
 
 # ---------------------------------------------------------------- pieces
@@ -581,6 +663,84 @@ def _follow(schedule, distance, held, alloc, trail, ratio):
     return float(st[-1, 3]), st[k, 2] + (st[k, 3] - st[k, 2]) * frac, out
 
 
+def _hms(s):
+    s = round(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _limit_bounds(limits, ds, rise, seg, trail, tap, j=None):
+    """Per segment (t_min, t_max), seconds, that ``limits`` allow. A pace limit converts by the segment's length, a
+    GAP one by its grade factor ``seg`` too, a TAP one as GAP on road and, on ``trail``, through tap.trail_speed (of
+    draw j). A vertical-speed limit converts by the segment's rise, and binds only where the rise has its sign. A
+    fastest TAP that no trail GAP matches (the trail offset alone is more heart rate) is an error at the estimate;
+    a draw leaves trail free of it."""
+    lo, hi = np.zeros(len(ds)), np.full(len(ds), np.inf)
+    for q, bound, v in limits:
+        if q == "vspeed":
+            sel = rise < 0 if bound == "max_descent" else rise > 0
+            t = np.where(sel, np.abs(rise) / v, np.nan)
+            if bound == "min_climb":
+                hi = np.fmin(hi, t)
+            else:
+                lo = np.fmax(lo, t)
+            continue
+        t = v * ds if q == "pace" else v * seg * ds
+        if q == "tap" and trail.any():
+            w = tap.trail_speed(1.0 / v, j)
+            if w <= 0 and bound == "fastest" and j is None:
+                raise ValueError("The fastest TAP limit is too slow to match on trail: there the trail offset alone "
+                                 "is more heart rate than flat road at it.")  # fmt: skip
+            t = np.where(trail, seg * ds / w if w > 0 else (0.0 if bound == "fastest" else np.inf), t)
+        if bound == "fastest":
+            lo = np.maximum(lo, t)
+        else:
+            hi = np.minimum(hi, t)
+    return lo, hi
+
+
+def _within(times, lo, hi, total_s, family, x0, at=None):
+    """Segment times clipped to [lo, hi] at the held level x whose clipped total is total_s, and that level.
+
+    ``family(x)`` gives the held plan's segment times at level x > 0 (x0 the unlimited plan's), falling as x rises;
+    ``times`` is family(x0). Limits that ``times`` already meets change nothing. ``at(i)`` says where segment i is,
+    for errors; without it (a draw) contradictory bounds give way to the lower one, and bounds that cannot meet
+    total_s are held."""
+    tol = 1e-9
+    if np.all(times >= lo * (1 - tol)) and np.all(times <= hi * (1 + tol)):
+        return times, x0
+    bad = lo > hi * (1 + tol)
+    if bad.any():
+        if at is not None:
+            raise ValueError(f"The limits contradict each other from {at(int(np.argmax(bad)))}: no pace there meets "
+                             "them all.")  # fmt: skip
+        hi = np.maximum(hi, lo)
+    t_min, t_max = float(lo.sum()), float(hi.sum())
+    if t_min > total_s * (1 + tol) or t_max < total_s * (1 - tol):
+        if at is not None:
+            what, t = ("fastest", t_min) if t_min > total_s else ("slowest", t_max)
+            raise ValueError(f"The limits cannot be met in this plan's {_hms(total_s)} of moving time: at the {what} "
+                             f"they allow it takes {_hms(t)}.")  # fmt: skip
+        return (lo if t_min > total_s else hi).copy(), x0
+
+    def total(x):
+        return float(np.clip(family(x), lo, hi).sum())
+
+    a = b = x0
+    for _ in range(200):
+        if total(a) >= total_s:
+            break
+        a /= 2
+    for _ in range(200):
+        if total(b) <= total_s:
+            break
+        b *= 2
+    for _ in range(60):
+        mid = np.sqrt(a * b)
+        a, b = (mid, b) if total(mid) > total_s else (a, mid)
+    x = np.sqrt(a * b)
+    return np.clip(family(x), lo, hi), x
+
+
 def world_record_pace_min_per_mi(distance_mi):
     """Rough men's world-record pace (min/mi), piecewise linear in log-log, extrapolated past the anchors."""
     log_ds = np.log10([a[0] for a in WR_ANCHORS])
@@ -680,19 +840,6 @@ def _segment_gain(distance, elevation, a, b):
     inside = (distance > a) & (distance < b)
     seg = np.concatenate(([np.interp(a, distance, elevation)], elevation[inside], [np.interp(b, distance, elevation)]))
     return float(np.sum(np.maximum(0.0, np.diff(seg))))
-
-
-def _mark_times(distance, elapsed, ends):
-    """Cumulative time at each split end and each split's duration."""
-    cum, dur = [], []
-    prev = 0.0
-    for b in ends:
-        c = float(np.interp(b, distance, elapsed))
-        prev_cum = float(np.interp(prev, distance, elapsed)) if prev > 0 else 0.0
-        cum.append(c)
-        dur.append(c - prev_cum)
-        prev = b
-    return np.array(cum), np.array(dur)
 
 
 def _recorded(profile, seg_factor, valid, tap, trail):
@@ -814,7 +961,22 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     ``settings.schedule`` sets the time in place of the target: each step holds its pace (by the hold) over its
     stretch, found with the unbiased factor; the bias then shares the stretch's time out within it, and technical
     sections apply as ever (``_follow``). Fatigue and split are not used. Every draw follows the same schedule, so
-    a time step's stretch can differ between draws."""
+    a time step's stretch can differ between draws.
+
+    ``settings.limits`` give each segment an interval of time [t_min, t_max] (``_limit_bounds``; several limits
+    intersect, and contradictory ones are an error). The planned time is the held plan's clipped to it, at the held
+    level (GAP or pace speed, or TAP speed u) whose clipped total is the target's: the unlimited plan's moving time,
+    which for a GAP or TAP target is the time of an even plan at it. The rest of the route speeds up or slows down
+    to make up what the limits take, still at one even level. Fatigue and split shape the held plan before it is
+    clipped, on that plan's own clock; the bias, technical sections and ``reverse`` shape it as ever. A GAP limit
+    is measured as every GAP figure is, with technical sections and without the bias. Bounds the time cannot meet
+    are an error. Each draw goes through the same limiting with its own factors (and Tap draw); a draw whose bounds
+    cannot meet its total is held at them. Limits do not apply to a schedule, whose steps set their own paces.
+
+    Aid stations among ``waypoints`` (``is_aid_station``, not at the start or finish) stop the plan for
+    ``settings.aid_stop_s`` at each passing (``Plan.stops``). A time target (or the default time) is the elapsed
+    time, so the moving plan takes it less the stops; pace, GAP and TAP targets and a schedule set the moving plan,
+    and the stops add to its time. Limits, fatigue and every average apply to the moving time."""
     s = settings
     s.validate()
     pair = isinstance(curve, tuple)
@@ -884,12 +1046,28 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
     kind, value = s.target if s.target is not None else ("time", default_time_s)
     if s.schedule:
         kind, value = "workout", None
+    limits = () if s.schedule else s.limits
+    tap_limits = any(q == "tap" for q, _, _ in limits)
     if kind == "tap" and tap is None:
         raise ValueError("an Average TAP target needs the trail offset of a fit with road and trail grade curves")
     if s.hold == "tap" and tap is None:
         raise ValueError("an even TAP needs the trail offset of a fit with road and trail grade curves")
+    if tap_limits and tap is None:
+        raise ValueError("a TAP limit needs the trail offset of a fit with road and trail grade curves")
     trail = tap.trail_mask(profile) if tap is not None else np.zeros(len(dist) - 1, bool)
-    uses_tap = kind == "tap" or s.hold == "tap"  # then each draw takes the Tap's draw of its index, if it has draws
+    # then each draw takes the Tap's draw of its index, if it has draws
+    uses_tap = kind == "tap" or s.hold == "tap" or tap_limits
+
+    wp_marks = match_waypoints(profile, waypoints)
+    stops = [Stop(d, name, s.aid_stop_s) for d, name in wp_marks if is_aid_station(name) and 0.0 < d < D]
+    stopped_s = sum(st.duration_s for st in stops)
+    if kind == "time" and value <= stopped_s:
+        raise ValueError(f"The aid-station stops ({len(stops)} x {_hms(s.aid_stop_s)}) take all of the total time.")
+    ds, rise = np.diff(dist), np.diff(profile.elevation)
+
+    def where(i):
+        return f"{_in_units(dist[i], s.split_unit):.2f} {s.split_unit}"
+
     # Holding pace, time goes by distance with technical sections; the grade factor and the bias do not enter.
     tech_pt, tech_seg = factors(np.ones_like(raw), 0.0) if s.hold == "pace" else (None, None)
 
@@ -911,9 +1089,10 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         return u / w if w > 0 else 1.0
 
     def allocate(seg, seg_alloc, j=None):
-        """One draw's plan from its unbiased and allocation segment factors: (total time, fatigue, elapsed s, TAP
-        speed or None, Followed or None). The target sets the total, the hold how it is shared out; or the
-        schedule sets both."""
+        """One draw's plan from its unbiased and allocation segment factors: (moving time, fatigue, moving elapsed
+        s, TAP speed held or None, Followed or None, (time, distance) of the held plan's trend, limited per segment
+        or None). The target sets the total, the hold how it is shared out, and limits clip it; or the schedule sets
+        both."""
         jt = j if uses_tap and tap.n_draws else None
         if s.schedule:
             held, alloc = (tech_seg, tech_seg) if s.hold == "pace" else (seg, seg_alloc)
@@ -921,56 +1100,105 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
                 T, el, followed = _follow(s.schedule, dist, held, alloc, trail, lambda p: trail_ratio(p, jt))
             else:
                 T, el, followed = _follow(s.schedule, dist, held, alloc, np.zeros_like(trail), lambda p: 1.0)
-            return T, 0.0, el, None, followed
+            return T, 0.0, el, None, followed, None, None
         u = m = None
         if kind == "tap":
             u = 1.0 / value
             m = tap_scale(u, jt)
             T = value * _segment_effort(seg * m, dist)  # the time of an even TAP at u
         else:
-            T = value if kind == "time" else value * D if kind == "pace" else value * _segment_effort(seg, dist)
+            T = value - stopped_s if kind == "time" else value * D if kind == "pace" else (
+                value * _segment_effort(seg, dist))  # fmt: skip
             if s.hold == "tap":
-                trail_flat = float(np.sum((seg * np.diff(dist))[trail]))
+                trail_flat = float(np.sum((seg * ds)[trail]))
                 u = _solve_tap(tap, _segment_effort(seg, dist) - trail_flat, trail_flat, T, jt)
         if s.hold == "tap":
             weights = seg_alloc * (tap_scale(u, jt) if m is None else m)
         else:
             weights = tech_seg if s.hold == "pace" else seg_alloc
         fatigue = effective_fatigue(s.fatigue_per_h, s.split_pct, T)
-        return T, fatigue, _elapsed_minutes(weights, dist, T / 60.0, fatigue) * 60.0, u, None
+        el = _elapsed_minutes(weights, dist, T / 60.0, fatigue) * 60.0
+        if not limits:
+            return T, fatigue, el, u, None, None, None
+        lo, hi = _limit_bounds(limits, ds, rise, seg, trail, tap, jt)
 
-    T, fatigue, elapsed, u_plan, followed = allocate(seg_factor, alloc_seg)
+        def family(x):
+            """(segment times, held time, fatigue) of the unlimited plan at held speed x: TAP speed, else the held
+            distance over its time."""
+            if s.hold == "tap":
+                w = tap.trail_speed(x, jt)
+                if w <= 0 and trail.any():  # slower than any trail pace matches
+                    return np.full(len(ds), np.inf), np.inf, 0.0
+                sc = np.where(trail, x / w if w > 0 else 1.0, 1.0)
+                Tx, wx = _segment_effort(seg * sc, dist) / x, seg_alloc * sc
+            else:
+                Tx, wx = held_m / x, weights
+            fx = effective_fatigue(s.fatigue_per_h, s.split_pct, Tx)
+            return np.diff(_elapsed_minutes(wx, dist, Tx / 60.0, fx)) * 60.0, Tx, fx
+
+        held_m = _segment_effort(tech_seg if s.hold == "pace" else seg, dist)
+        x0 = u if s.hold == "tap" else held_m / T
+        free = np.diff(el)
+        times, x = _within(free, lo, hi, T, lambda x: family(x)[0], x0, where if j is None else None)
+        if x == x0 and np.array_equal(times, free):
+            return T, fatigue, el, u, None, None, np.zeros(len(ds), np.int8)
+        free, Tx, fx = family(x)
+        limited = np.where(times > free * (1 + 1e-9), 1, np.where(times < free * (1 - 1e-9), -1, 0)).astype(np.int8)
+        return T, fx, np.r_[0.0, np.cumsum(times)], x if s.hold == "tap" else None, None, (Tx, Tx * x), limited
+
+    T, fatigue, moving, u_plan, followed, held_trend, limited = allocate(seg_factor, alloc_seg)
     if s.hold == "pace":
         alloc_factor = tech_pt
     if s.schedule and s.hold == "tap":  # the TAP of an even plan as long
         trail_flat = float(np.sum((seg_factor * np.diff(dist))[trail]))
         u_plan = _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
 
-    pace = np.gradient(elapsed, dist)
-    vspeed = np.gradient(profile.elevation, elapsed)
+    # Stops: each point's elapsed time counts those before it, so a station's point is the arrival there.
+    stop_m = np.array([st.distance_m for st in stops])
+    stop_cum = np.r_[0.0, np.cumsum([st.duration_s for st in stops])]
+    before = np.zeros(len(dist))
+    np.add.at(before, np.searchsorted(dist, stop_m) + 1, [st.duration_s for st in stops])
+    before = np.cumsum(before)
+
+    def arrive(x, mov):
+        """Elapsed time on arriving at x, by moving elapsed time ``mov`` per point."""
+        return np.interp(x, dist, mov) + stop_cum[np.searchsorted(stop_m, x, "left")]
+
+    elapsed = moving + before
+    for st, t in zip(stops, np.interp(stop_m, dist, moving) + stop_cum[:-1]):
+        st.arrive_s, st.depart_s = float(t), float(t + st.duration_s)
+    by_mark = {(st.distance_m, st.name): st for st in stops}
+
+    pace = np.gradient(moving, dist)
+    vspeed = np.gradient(profile.elevation, moving)
 
     avg_gap = T / flat_m
     initial_gap, final_gap = _trend(T, fatigue, flat_m)
-    # the distance the held pace covers: flat-equivalent, technical-weighted or TAP-equivalent
-    if s.hold == "gap":
-        held_m = flat_m
-    elif s.hold == "pace":
-        held_m = _segment_effort(tech_seg, dist)
+    # the distance the held pace covers: flat-equivalent, technical-weighted or TAP-equivalent; with limits binding,
+    # the held plan's, whose level the stretches no limit holds keep
+    if held_trend is not None:
+        T_held, held_m = held_trend
     else:
-        held_m = _segment_effort(seg_factor * tap_scale(u_plan), dist)
-    initial_held, final_held = _trend(T, fatigue, held_m)
+        T_held = T
+        if s.hold == "gap":
+            held_m = flat_m
+        elif s.hold == "pace":
+            held_m = _segment_effort(tech_seg, dist)
+        else:
+            held_m = _segment_effort(seg_factor * tap_scale(u_plan), dist)
+    initial_held, final_held = _trend(T_held, fatigue, held_m)
 
     edges = np.array([0.0] + _unit_marks(profile, s.split_unit))
     steps = Steps(
         edges_m=edges,
         factor=_bin_avg_dist_weighted(factor, dist, edges),
-        pace_s_per_m=_bin_avg_rate(elapsed, dist, dist, edges),
-        vspeed_m_per_s=_bin_avg_rate(profile.elevation, elapsed, dist, edges),
+        pace_s_per_m=_bin_avg_rate(moving, dist, dist, edges),
+        vspeed_m_per_s=_bin_avg_rate(profile.elevation, moving, dist, edges),
         gap_pace_s_per_m=_bin_avg_dist_weighted(pace / factor, dist, edges),
     )
 
-    # Split rows: (kind, end_m, name), then waypoint "passing" rows that carry elapsed time only.
-    wp_marks = match_waypoints(profile, waypoints)
+    # Split rows: (kind, end_m, name), then waypoint "passing" rows that carry elapsed time only; aid stations pass
+    # in distance splits too.
     if s.split_mode == "waypoints":
         rows = [("waypoint", d, name) for d, name in wp_marks]
         if not rows or _in_units(D, s.split_unit) - _in_units(rows[-1][1], s.split_unit) > 1e-3:
@@ -978,32 +1206,56 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         passing = []
     else:
         rows = [("distance", d, None) for d in _unit_marks(profile, s.split_unit)]
-        passing = wp_marks if s.split_mode == "distance-waypoints" else []
-    ends = [r[1] for r in rows]
+        passing = [(d, n) for d, n in wp_marks if s.split_mode == "distance-waypoints" or is_aid_station(n)]
+    ends = np.array([r[1] for r in rows])
     pass_d = np.array([d for d, _ in passing])
 
-    cum, dur = _mark_times(dist, elapsed, ends)
+    def stops_to(x, side):
+        return stop_cum[np.searchsorted(stop_m, x, side)]
+
+    at_end = stops_to(ends, "right") - stops_to(ends, "left")  # the stops at each end itself
+
+    def split_times(mov):
+        """(arrival at each end, time from leaving the previous end), by moving elapsed time ``mov``."""
+        cum = arrive(ends, mov)
+        return cum, cum - np.r_[0.0, (cum + at_end)[:-1]]
+
+    cum, dur = split_times(moving)
+    moving_dur = np.diff(np.interp(ends, dist, moving), prepend=0.0)
     flat_at = np.interp(ends, dist, np.concatenate(([0.0], np.cumsum(seg_factor * np.diff(dist)))))
     flat_len = np.diff(flat_at, prepend=0.0)
+
+    def at_stop(row, d, name):
+        st = by_mark.get((d, name))
+        row.aid = is_aid_station(name)
+        row.depart_s = st.depart_s if st is not None and st.duration_s > 0 else None
+        return row
+
     splits = []
     prev = 0.0
-    for (row_kind, end, name), c, du, fl in zip(rows, cum, dur, flat_len):
+    for (row_kind, end, name), c, du, mdu, fl in zip(rows, cum, dur, moving_dur, flat_len):
         seg_len = end - prev
         splits.append(
-            Split(
-                kind=row_kind,
-                distance_m=float(end),
-                name=name,
-                elapsed_s=float(c),
-                gain_m=_segment_gain(dist, profile.elevation, prev, end),
-                duration_s=float(du),
-                pace_s_per_m=float(du / seg_len) if seg_len > 0 else None,
-                flat_m=float(fl),
+            at_stop(
+                Split(
+                    kind=row_kind,
+                    distance_m=float(end),
+                    name=name,
+                    elapsed_s=float(c),
+                    gain_m=_segment_gain(dist, profile.elevation, prev, end),
+                    duration_s=float(du),
+                    pace_s_per_m=float(mdu / seg_len) if seg_len > 0 else None,
+                    flat_m=float(fl),
+                    moving_s=float(mdu),
+                    stop_s=float(stops_to(end, "left") - stops_to(prev, "right")),
+                ),
+                end,
+                name,
             )
         )
         prev = end
     pass_rows = [
-        Split(kind="passing", distance_m=d, name=name, elapsed_s=float(np.interp(d, dist, elapsed)))
+        at_stop(Split(kind="passing", distance_m=d, name=name, elapsed_s=float(arrive(d, moving))), d, name)
         for d, name in passing
     ]
 
@@ -1022,7 +1274,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         gain_m=total_gain(profile),
         grade_min=float(profile.grade.min()),
         grade_max=float(profile.grade.max()),
-        time_s=T,
+        time_s=T + stopped_s,
         avg_pace_s_per_m=T / D,
         avg_speed_m_per_s=D / T,
         avg_gap_s_per_m=avg_gap,
@@ -1041,16 +1293,28 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         overlay=_overlay(profile, factor, seg_factor, edges, tap, trail) if timed else None,
         timed=timed,
         followed=followed,
+        moving_s=T,
+        moving_elapsed_s=moving,
+        stops=stops,
+        limited=limited,
     )
 
     if tap is not None:
-        ds = np.diff(dist)
         trail_flat = float(np.sum((seg_factor * ds)[trail]))
-        u = u_plan if u_plan is not None else _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
+        if u_plan is None or held_trend is not None:  # the even TAP as long
+            u = _solve_tap(tap, flat_m - trail_flat, trail_flat, T)
+        else:
+            u = u_plan
         result.avg_tap_s_per_m, result.tap_delta = 1.0 / u, tap.delta(u)
         result.trail_m = float(ds[trail].sum())
-        w = tap.trail_speed(u)
-        cum_tap = np.r_[0.0, np.cumsum(seg_factor * ds * np.where(trail, u / w if w > 0 else np.nan, 1.0))]
+        if held_trend is None:
+            w = tap.trail_speed(u)
+            tap_ds = seg_factor * ds * np.where(trail, u / w if w > 0 else np.nan, 1.0)
+        else:  # each segment at its own TAP, as a recording's
+            dt = np.diff(moving)
+            tap_ds = seg_factor * ds
+            tap_ds[trail] = tap.tap_speed(tap_ds[trail] / dt[trail]) * dt[trail]
+        cum_tap = np.r_[0.0, np.cumsum(tap_ds)]
         for sp, fl in zip(splits, np.diff(np.interp(ends, dist, cum_tap), prepend=0.0)):
             sp.tap_flat_m = float(fl)
         if tap.n_draws:
@@ -1065,27 +1329,28 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
         for j, raw_k in enumerate(draws):
             (_, seg), (_, seg_alloc) = model_and_alloc(raw_k)
             flat = _segment_effort(seg, dist)
-            T_k, _, el, _, _ = allocate(seg, seg_alloc, j)
-            c, du = _mark_times(dist, el, ends)
+            T_k, _, el, _, _, _, _ = allocate(seg, seg_alloc, j)
+            c, du = split_times(el)
             totals.append(T_k)
             flats.append(flat)
             el_draws.append(el)
             cum_draws.append(c)
             dur_draws.append(du)
         totals, flats = np.array(totals), np.array(flats)
-        el_draws = np.array(el_draws)
+        moving_draws = np.array(el_draws)
+        el_draws = moving_draws + before
         lvl = s.level
         result.n_draws = len(draws)
         result.elapsed_draws = el_draws
         result.elapsed_lo, result.elapsed_hi = _interval(el_draws, lvl)
-        result.time_ci = tuple(float(x) for x in _interval(totals, lvl))
+        result.time_ci = tuple(float(x) for x in _interval(totals + stopped_s, lvl))
         result.avg_pace_ci = tuple(float(x) for x in _interval(totals / D, lvl))
         result.avg_gap_ci = tuple(float(x) for x in _interval(totals / flats, lvl))
         result.flat_ci = tuple(float(x) for x in _interval(flats, lvl))
         # Unlike elapsed time, pace does not pinch at the ends under a fixed total.
-        result.pace_lo, result.pace_hi = _interval(np.gradient(el_draws, dist, axis=1), lvl)
+        result.pace_lo, result.pace_hi = _interval(np.gradient(moving_draws, dist, axis=1), lvl)
         bin_m = np.diff(edges)
-        bin_s = np.diff(np.array([np.interp(edges, dist, el) for el in el_draws]), axis=1)
+        bin_s = np.diff(np.array([np.interp(edges, dist, el) for el in moving_draws]), axis=1)
         step_pace = np.divide(bin_s, bin_m, out=np.full(bin_s.shape, np.nan), where=bin_m != 0)
         result.step_pace_lo, result.step_pace_hi = _interval(step_pace, lvl)
         c_lo, c_hi = _interval(np.array(cum_draws), lvl)
@@ -1094,7 +1359,7 @@ def plan(track, curve, settings=PlanSettings(), waypoints=(), searched=None, tap
             sp.elapsed_lo, sp.elapsed_hi = float(c_lo[i]), float(c_hi[i])
             sp.duration_lo, sp.duration_hi = float(d_lo[i]), float(d_hi[i])
         if len(pass_d):
-            p_lo, p_hi = _interval(np.array([np.interp(pass_d, dist, el) for el in el_draws]), lvl)
+            p_lo, p_hi = _interval(np.array([arrive(pass_d, el) for el in moving_draws]), lvl)
             for i, sp in enumerate(pass_rows):
                 sp.elapsed_lo, sp.elapsed_hi = float(p_lo[i]), float(p_hi[i])
 

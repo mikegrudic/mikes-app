@@ -347,7 +347,8 @@ def _route_plan(c, saved, units):
             "target_str": fmt.pace(sp.pace_s_per_m, units) if sp.pace_s_per_m else fmt.MISSING,
         })  # fmt: skip
     how = "the plan settings last saved for this route" if saved else "default plan settings (none saved for it)"
-    note = f"Pacing: {fmt.duration(p.time_s)} at {fmt.pace(p.avg_pace_s_per_m, units)} average, from {how}."
+    avg = "moving average, with aid-station stops" if p.moving_s < p.time_s else "average"
+    note = f"Pacing: {fmt.duration(p.time_s)} at {fmt.pace(p.avg_pace_s_per_m, units)} {avg}, from {how}."
     tot = {"duration_s": p.time_s, "duration_str": fmt.duration(p.time_s), "distance_m": p.distance_m,
            "distance_str": fmt.distance(p.distance_m, units)}  # fmt: skip
     return session, bounds, rows, tot, c.route["name"], note
@@ -502,7 +503,7 @@ def plan_hr(pid: str, rid: str, body: PlanSettingsIn, request: Request):
         "ok": True,
         "label": "Heart rate (bpm)",
         "t": pred.t[idx] / 60.0,
-        "x": c.x(np.interp(pred.t[idx], c.plan.elapsed_s, c.plan.profile.distance)),
+        "x": c.x(np.interp(pred.t[idx], *c.plan.clock())),
         "median": band["mid"],
         "levels": pred.levels,
         "bands": {str(k): list(band[k]) for k in pred.levels},

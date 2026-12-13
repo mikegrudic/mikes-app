@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from mikes_app.core import surface as S
 from mikes_app.core.gpx import write_gpx
-from mikes_app.core.pacing import UNIT_M
+from mikes_app.core.pacing import UNIT_M, is_aid_station
 from mikes_app.server import fmt
 from mikes_app.server.display import thin
 from mikes_app.server.jsonutil import NumpyJSONResponse
@@ -160,7 +160,7 @@ def route_detail(pid: str, rid: str, request: Request):
     return NumpyJSONResponse({
         **summary(route, units),
         "track": display_track(store.get_track(root, pid, rid, smoothing), units),
-        "waypoints": route["waypoints"],
+        "waypoints": [{**w, "aid": is_aid_station(w["name"])} for w in route["waypoints"]],
         "info": route.get("metadata", {}).get("info", []),
         "surface": (surface := surface_out(root, pid, rid, units)),
         "surface_str": surface_str(surface) or unknown_str(root, pid, rid),

@@ -65,7 +65,7 @@ def test_upload_list_detail(client):
     assert {k: d[k] for k in s} == s
     for key, arr in (("lat", prof.lat), ("lon", prof.lon), ("dist_m", prof.distance), ("ele_m", prof.elevation)):
         np.testing.assert_array_equal(np.array(d["track"][key], dtype=float), arr)
-    assert d["waypoints"] == [{"lat": 42.02, "lon": -74.0, "name": "Aid 1"}]
+    assert d["waypoints"] == [{"lat": 42.02, "lon": -74.0, "name": "Aid 1", "aid": True}]
 
     # names: explicit form field > GPX track name > file name
     assert upload(client, gpx, name="Race day").json()["name"] == "Race day"

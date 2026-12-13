@@ -8,7 +8,8 @@ import { curvesDialog, importCurve, currentIn } from './curves.js';
 const DEFAULTS = {
   target: null, hold: 'gap', fatigue_pct: 0, split_pct: 0, units: null, fit: null, curve: null, bias: 0, technical: '',
   technical_unit: null, technical_reversed: null, as_searched: false, surface: 'route', reverse: false, split_mode: 'distance',
-  level: 68, step_averages: false, overlay: false, colour: 'none', workout: null,
+  level: 68, step_averages: false, overlay: false, colour: 'none', workout: null, limits: [], limits_units: null,
+  aid_stop_min: 0,
 };
 
 const STRIPS = [
@@ -38,7 +39,20 @@ const HOLDS = [
   { value: 'gap', label: 'GAP', tip: 'Even grade-adjusted pace: each stretch takes time in proportion to its effort by the grade adjustment' },
   { value: 'tap', label: 'TAP', tip: "Even terrain-adjusted pace: an even GAP, with trail slower by δ so that its heart rate matches flat road's" },
 ];
-const WORKOUT_TIP = 'Held to a workout, each step sets its own pace: fatigue and split are not used.';
+const WORKOUT_TIP = 'Held to a workout, each step sets its own pace: fatigue, split and limits are not used.';
+// Limits: a bound on every stretch. Pace-like ones are m:ss per unit, vertical speed per hour.
+const LIMIT_KINDS = [
+  ['pace', 'fastest', 'Fastest pace'], ['pace', 'slowest', 'Slowest pace'],
+  ['gap', 'fastest', 'Fastest GAP'], ['gap', 'slowest', 'Slowest GAP'],
+  ['tap', 'fastest', 'Fastest TAP'], ['tap', 'slowest', 'Slowest TAP'],
+  ['vspeed', 'max_descent', 'Fastest descent'], ['vspeed', 'max_climb', 'Fastest climb'], ['vspeed', 'min_climb', 'Slowest climb'],
+];
+const LIMITS_TIP = 'Bounds on every stretch of the plan. Where one binds, that stretch goes at the limit, and the rest '
+  + "keeps one even level, faster or slower, to finish in the target's time. Vertical-speed limits bind only on climbs or "
+  + 'descents, as they say.';
+// The limits' ribbon under the pace, GAP and vertical-speed strips
+const LIMIT_COLOURS = { back: VGA.red, pushed: VGA.blue };
+const LIMITED_STRIPS = ['pace', 'gap', 'vspeed'];
 // A strip's lines in order: the plan, the recording, the recording's TAP
 const LINES = [VGA.navy, VGA.red, VGA.green];
 
@@ -224,6 +238,61 @@ export function mount(el, ctx) {
   const fatigueRow = labelled('Fatigue', fatigue, h('span', { class: 'plan-unit' }, '% / h'));
   const splitRow = labelled('Split', splitPct, h('span', { class: 'plan-unit' }, '% (overrides fatigue)'));
 
+  // Limits, one row each: what is bounded and how, and the value in the display units. A row without a value is not
+  // yet used.
+  const limitList = h('div', { class: 'plan-limits' });
+  const limitAdd = h('button', { type: 'button', title: LIMITS_TIP }, 'Add limit');
+  const limitNote = h('p', { class: 'plan-note plan-limits-note' });
+  const limitBox = h('fieldset', { class: 'plan-limits-box', title: LIMITS_TIP }, h('legend', {}, 'Limits'), limitList,
+    h('div', { class: 'field-row' }, limitAdd), limitNote);
+  limitAdd.addEventListener('click', () => {
+    settings.limits = [...shownLimits, { quantity: 'pace', bound: 'fastest', text: '' }];
+    drawLimits(settings.limits);
+    limitList.lastChild.querySelector('input').focus();
+  });
+  const limitUnit = (q) => (q === 'vspeed' ? `${last?.ele_unit || 'ft'}/h` : `/${last?.dist_unit || 'mi'}`);
+  // The rows edit the limits as shown, which after a refused value are the typed ones, not the last good settings.
+  let shownLimits = [];
+  function drawLimits(list) {
+    list = shownLimits = list || [];
+    const setLimit = (i, lim) => (settings.limits = list.map((x, j) => (j === i ? lim : x)));
+    const held = !!settings.workout;
+    const tap = last?.targets?.tap;
+    const noTap = !!tap && !tap.available;
+    clear(limitList, list.map((lim, i) => {
+      const kind = h('select', { name: 'limit-kind', 'aria-label': 'Limit', disabled: held },
+        LIMIT_KINDS.map(([q, b, t]) => h('option', { value: `${q}:${b}`, disabled: q === 'tap' && noTap, title: q === 'tap' && noTap ? tap.why : null }, t)));
+      kind.value = `${lim.quantity}:${lim.bound}`;
+      const v = h('input', {
+        type: 'text', size: 5, name: 'limit-value', class: 'plan-limit-value', autocomplete: 'off', spellcheck: false,
+        disabled: held, 'aria-label': 'Limit', placeholder: lim.quantity === 'vspeed' ? (last?.ele_unit === 'm' ? '900' : '3000') : '8:00',
+      });
+      v.value = lim.text;
+      const del = h('button', { type: 'button', class: 'plan-limit-remove', title: 'Remove this limit' }, 'Remove');
+      kind.addEventListener('change', () => {
+        const [quantity, bound] = kind.value.split(':');
+        const same = (quantity === 'vspeed') === (lim.quantity === 'vspeed'); // the value keeps its meaning
+        setLimit(i, { quantity, bound, text: same ? v.value : '' });
+        drawLimits(settings.limits);
+        if (settings.limits[i].text.trim() || lim.text.trim()) run();
+      });
+      v.addEventListener('change', () => {
+        setLimit(i, { ...lim, text: v.value });
+        settings.limits_units = last?.units ?? settings.limits_units;
+        run();
+      });
+      del.addEventListener('click', () => {
+        const used = !!lim.text.trim();
+        settings.limits = list.filter((_, j) => j !== i);
+        drawLimits(settings.limits);
+        if (used) run();
+      });
+      return h('div', { class: 'field-row plan-row plan-limit', title: held ? WORKOUT_TIP : null },
+        kind, v, h('span', { class: 'plan-unit' }, limitUnit(lim.quantity)), del);
+    }));
+    limitAdd.disabled = held;
+  }
+
   const slider = (name, attrs, fmt) => {
     const input = h('input', { type: 'range', name, ...attrs });
     const val = h('span', { class: 'plan-slider-val' });
@@ -332,6 +401,11 @@ export function mount(el, ctx) {
     settings.reverse = reverse.input.checked;
     run();
   });
+  const aidStop = num('aid_stop_min', { min: 0, max: 600, step: 1, class: 'plan-num' });
+  const aidRow = labelled('Aid stops', aidStop, h('span', { class: 'plan-unit' }, 'min each'));
+  aidRow.title = 'A stop at each passing of an aid station: a waypoint named AID, AS or Aid station. A total time includes '
+    + 'the stops; a pace, GAP or TAP target sets the moving time, and the stops add to it.';
+  const aidNote = h('p', { class: 'plan-note plan-aid-note' });
   const technical = h('textarea', { rows: 3, name: 'technical', placeholder: '3.2-4.5 20', spellcheck: false, class: 'plan-technical' });
   technical.id = id('tech');
   const techHint = h('div', { class: 'muted plan-hint' });
@@ -394,6 +468,7 @@ export function mount(el, ctx) {
     h('fieldset', {}, h('legend', {}, 'Effort'),
       fatigueRow, splitRow,
       biasRow, biasNote),
+    limitBox,
     h('fieldset', {}, h('legend', {}, 'Model and grade adjustment'),
       labelled('Model', modelSel),
       modelDetail,
@@ -403,6 +478,7 @@ export function mount(el, ctx) {
       labelled('Smoothing', smooth.input, smooth.val),
       labelled('Road and trail', surfaceSel), surfaceNote,
       reverse.el,
+      aidRow, aidNote,
       h('div', { class: 'field-row-stacked' }, h('label', { for: technical.id }, 'Technical sections'), technical, techHint)),
     h('fieldset', {}, h('legend', {}, 'Splits and display'),
       labelled('Splits', splitMode),
@@ -446,11 +522,12 @@ export function mount(el, ctx) {
       if (el.firstChild !== form) clear(el, form);
       // Back to the last good settings, so the rejected value is not sent again with the next change; the
       // technical-sections text stays as typed so it can be corrected.
-      const typed = technical.value, typedWk = wkText.value;
+      const typed = technical.value, typedWk = wkText.value, typedLimits = settings.limits;
       if (last) settings = { ...last.settings };
       fillForm();
       technical.value = typed;
       wkText.value = typedWk;
+      drawLimits(typedLimits);
       showError(e.message);
       return false;
     } finally {
@@ -574,6 +651,8 @@ export function mount(el, ctx) {
     surfaceSel.options[0].textContent = last?.searchable ? 'As the search found it' : 'From the map';
     reverse.input.checked = !!s.reverse;
     technical.value = s.technical || '';
+    aidStop.value = String(s.aid_stop_min ?? 0);
+    if (!limitList.contains(document.activeElement)) drawLimits(s.limits);
     splitMode.value = s.split_mode;
     units.value = s.units || last?.units || ctx.units;
     colour.value = s.colour;
@@ -604,6 +683,8 @@ export function mount(el, ctx) {
     modelNote.textContent = res.notes.model || '';
     biasNote.textContent = res.notes.bias || '';
     wkNote.textContent = res.notes.workout || '';
+    limitNote.textContent = res.notes.limits || '';
+    aidNote.textContent = res.notes.aid || '';
     supportNote.textContent = res.notes.support;
     surfaceNote.textContent = res.notes.surface?.text || '';
     surfaceNote.classList.toggle('plan-unknown', !!res.notes.surface?.unknown);
@@ -658,16 +739,21 @@ export function mount(el, ctx) {
         data.push(s.band.lo, s.band.hi);
         bands.push({ lower: data.length - 2, upper: data.length - 1, level: s.band.level, color: VGA.navy, of: 1 });
       }
+      const limited = LIMITED_STRIPS.includes(s.key) ? res.limit_bands : [];
+      const kinds = new Set(limited.map((b) => b[2]));
       const legend = [
         s.series.length > 1 ? s.series.map((ser, i) => h('span', { class: 'plan-key' }, h('i', { style: { background: LINES[i] } }), ser.label)) : null,
         s.band ? h('span', { class: 'plan-key band' }, h('i', { class: `stipple-${s.band.level}` }), s.band.label) : null,
+        [['back', 'held back by a limit'], ['pushed', 'pushed by a limit']].filter(([k]) => kinds.has(k)).map(([k, label]) =>
+          h('span', { class: 'plan-key ribbon' }, h('i', { style: { background: LIMIT_COLOURS[k] } }), label)),
       ];
       const plot = h('div', { class: 'plan-strip-plot' });
       const strip = h('div', { class: 'strip', 'data-strip': s.key });
       // the button sits by the label, where the panel's scrollbar cannot cover it
       strip.append(h('div', { class: 'strip-head' }, h('span', {}, s.label, fullscreenButton(strip)), h('span', { class: 'plan-keys' }, legend)), plot);
       nodes.push(strip);
-      charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, series, bands, x: { format: s.x_format }, y, data } });
+      const ribbon = limited.map(([a, b, k]) => [a, b, LIMIT_COLOURS[k], false]);
+      charts.push({ plot, opts: { group: ctx.chartGroup, zoom: true, series, bands, ribbon, x: { format: s.x_format }, y, data } });
     }
     if (shownStrips.hr) nodes.push((hr.el = h('div', { class: 'strip', 'data-strip': 'hr' })));
     clear(stripsEl, nodes);
@@ -748,7 +834,7 @@ export function mount(el, ctx) {
     const head = h('tr', {}, cols.map((c) => {
       const on = splitSort?.key === c.key ? splitSort.dir : 0;
       return h('th', {
-        class: c.align === 'right' ? 'num' : null, 'data-key': c.key, title: 'Sort by this column',
+        class: c.align === 'right' ? 'num' : null, 'data-key': c.key, title: c.tip ? `${c.tip}. Sort by this column.` : 'Sort by this column',
         'aria-sort': on > 0 ? 'ascending' : on < 0 ? 'descending' : 'none',
         onclick: () => {
           splitSort = on > 0 ? { key: c.key, dir: -1 } : on < 0 ? null : { key: c.key, dir: 1 };
@@ -757,7 +843,7 @@ export function mount(el, ctx) {
       }, c.title, on > 0 ? ' ▲' : on < 0 ? ' ▼' : null);
     }));
     const body = h('tbody', {}, rows.map((r) => {
-      const cls = [r.kind === 'distance' ? null : 'split-waypoint', r.x === splitAt ? 'highlighted' : null].filter(Boolean).join(' ');
+      const cls = [r.kind === 'distance' ? null : 'split-waypoint', r.aid ? 'split-aid' : null, r.x === splitAt ? 'highlighted' : null].filter(Boolean).join(' ');
       const tr = h('tr', { class: cls || null, title: 'Show on the profile and map' },
         cols.map((c) => h('td', { class: c.align === 'right' ? 'num' : null }, r[c.key])));
       tr.addEventListener('click', () => {

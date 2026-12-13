@@ -56,15 +56,17 @@ def step_bounds(t, ends_s):
 
 def plan_from_route(plan, hr0=np.nan, trail=None):
     """(planned Session, step bounds) along a pacing plan (pacing.Plan) at 1 Hz: speed is the distance covered in
-    each second of the plan's elapsed times, grade the plan's grade at the middle of that second. Steps are the
-    plan's splits (waypoint passings excluded). ``trail`` (per segment of the plan's profile) adds the channel
-    "trail" the joint model reads, by the segment at the middle of each second."""
-    el, dist = plan.elapsed_s, plan.profile.distance
+    each second of the plan's elapsed times (``Plan.clock``, so 0 through an aid-station stop), grade the plan's
+    grade at the middle of that second. Steps are the plan's splits (waypoint passings excluded). ``trail`` (per
+    segment of the plan's profile) adds the channel "trail" the joint model reads, by the segment at the middle of
+    each second."""
+    el, at = plan.clock()
+    dist = plan.profile.distance
     T = float(el[-1])
     t = np.unique(np.r_[np.arange(0.0, T), T])
-    d = np.interp(t, el, dist)
+    d = np.interp(t, el, at)
     v = np.diff(d) / np.diff(t)
-    mid = np.interp(0.5 * (t[:-1] + t[1:]), el, dist)
+    mid = np.interp(0.5 * (t[:-1] + t[1:]), el, at)
     g = np.interp(mid, dist, plan.profile.grade)
     hr = np.full(len(t), np.nan)
     hr[0] = hr0
@@ -73,7 +75,7 @@ def plan_from_route(plan, hr0=np.nan, trail=None):
         on = np.asarray(trail, float)[np.clip(np.searchsorted(dist, mid, "right") - 1, 0, len(dist) - 2)]
         ch["trail"] = np.r_[on[0], on]
     s = make_session(t, hr, ch, id="planned", sport="run")
-    ends = np.array([np.interp(sp.distance_m, dist, el) for sp in plan.splits if sp.kind != "passing"])
+    ends = np.array([sp.elapsed_s for sp in plan.splits if sp.kind != "passing"])
     return s, step_bounds(t, ends)
 
 

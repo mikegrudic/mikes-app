@@ -45,6 +45,9 @@
 /* road and trail not known: the plan goes by its grade adjustment */
 .plan-note.plan-unknown::before { content: 'Note'; color: #fff; background: #808000; padding: 0 2px; margin-right: 4px; }
 .plan-technical { width: 100%; resize: vertical; font: 11px var(--font); }
+.plan-limit .plan-limit-value { width: 44px; flex: none; }
+.plan-key.ribbon i { height: 4px; }
+.plan-splits-table tr.split-aid td:first-child { font-weight: bold; }
 .plan-hint { margin-top: 2px; }
 .plan-legend { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 3px 0 0 78px; }
 .plan-legend:empty { display: none; }

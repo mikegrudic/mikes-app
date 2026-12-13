@@ -67,7 +67,7 @@ def test_use_on_a_route_then_clear(app, import_route):
     expect(app.locator(".plan-workout-note")).to_contain_text("before the finish; its last step carries on to it.")
     expect(app.locator(".plan-form input[name=fatigue_pct]")).to_be_disabled()
     expect(app.locator(".plan-row", has=app.locator("input[name=split_pct]"))).to_have_attribute(
-        "title", "Held to a workout, each step sets its own pace: fatigue and split are not used."
+        "title", "Held to a workout, each step sets its own pace: fatigue, split and limits are not used."
     )
     expect(app.locator("input.plan-target.driver")).to_have_count(0)  # every field is a result
     expect(app.locator(".plan-metric[data-key=initial_gap]")).to_have_count(0)

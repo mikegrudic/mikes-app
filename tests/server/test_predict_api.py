@@ -385,6 +385,28 @@ def test_plan_hr_strip_is_the_route_forecast(client):
     assert faster["t"][-1] < s["t"][-1] and faster["median"] != s["median"]
 
 
+def test_plan_hr_follows_limits_and_stands_still_at_aid_stations(client):
+    """The forecast runs along the limited plan, and through an aid-station stop it stays at the station's distance
+    while heart rate falls."""
+    seed_fit(client.root, "me")
+    gpx = (DATA / "Escarpment_Race.gpx").read_bytes().replace(b"<name>Dutcher Notch</name>", b"<name>AS 3</name>")
+    rid = route_store.add_route(client.root, "me", gpx)["id"]
+    time = {"field": "time", "text": "5:30:00"}
+    lim = [{"quantity": "vspeed", "bound": "max_descent", "text": "1500"}]
+    free = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={"target": time}).json()
+    s = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={"target": time, "limits": lim, "aid_stop_min": 20}).json()
+    plan = client.post(f"/api/p/me/routes/{rid}/plan", json={"target": time, "limits": lim, "aid_stop_min": 20}).json()
+    assert s["ok"] and s["t"][-1] == pytest.approx(330.0) == pytest.approx(free["t"][-1])
+    assert any(m["key"] == "limited" for m in plan["metrics"]) and s["median"] != free["median"]
+    (row,) = [r for r in plan["splits"]["rows"] if r["aid"]]
+    arrive, leave = row["num"]["cumulative"] / 60, row["num"]["leave"] / 60
+    t, x, hr = (np.array(s[k]) for k in ("t", "x", "median"))
+    still = (t > arrive + 1) & (t < leave - 1)
+    assert still.sum() > 3 and np.ptp(x[still]) == pytest.approx(0.0, abs=1e-9)
+    assert x[still][0] == pytest.approx(row["num"]["label"], abs=1e-6)
+    assert hr[still][-1] < hr[still][0] - 1  # recovering while stopped
+
+
 def test_plan_hr_without_a_usable_fit(client, monkeypatch):
     rid = route_store.add_route(client.root, "me", (DATA / "Escarpment_Race.gpx").read_bytes())["id"]
     r = client.post(f"/api/p/me/routes/{rid}/plan/hr", json={})

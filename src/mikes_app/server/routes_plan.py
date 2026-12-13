@@ -19,12 +19,17 @@ A route recorded with timestamps also gets the recording's own figures (``record
 ``workout`` (Predict's text format) holds the plan to a workout step by step in place of the target: each step's
 pace target, resolved with the profile's efforts, is the held pace, GAP or TAP over the step's distance or time
 (``workout_schedule``, ``pacing.PlanSettings.schedule``).
+
+``limits`` bound each stretch's pace, GAP, TAP or vertical speed (``pacing.plan``); their values are text in the
+display units, and ``limits_units`` says which units they were written in, so a change of units rewrites them.
+``aid_stop_min`` stops the plan at each passing of an aid station.
 """
 
 import csv
 import dataclasses
 import functools
 import io
+import itertools
 import re
 import time
 from pathlib import Path
@@ -77,6 +82,21 @@ class Target(BaseModel):
     text: str
 
 
+class Limit(BaseModel):
+    """A bound on every stretch: a fastest or slowest pace, GAP or TAP (text m:ss per unit), or for vertical speed
+    the fastest climb, slowest climb or fastest descent (text, ft/h or m/h). Blank text is a row not yet filled in."""
+
+    quantity: Literal["pace", "gap", "tap", "vspeed"]
+    bound: Literal["fastest", "slowest", "max_climb", "min_climb", "max_descent"]
+    text: str = ""
+
+    @model_validator(mode="after")
+    def _bound_fits(self):
+        if self.bound not in pacing.LIMIT_BOUNDS[self.quantity]:
+            raise ValueError(f"a {self.quantity} limit cannot be {self.bound}")
+        return self
+
+
 HOLD_NAMES = {"pace": "pace", "gap": "GAP", "tap": "TAP"}
 TARGET_NAMES = {"time": "Total time", "gap": "Average GAP", "pace": "Average pace", "tap": "Average TAP"}
 
@@ -102,6 +122,9 @@ class PlanSettingsIn(BaseModel):
     overlay: bool = False
     colour: Literal["none", "grade", "pace"] = "none"
     workout: str | None = None  # a workout's text: its steps set the time in place of the target
+    limits: list[Limit] = []
+    limits_units: Literal["imperial", "metric"] | None = None  # what the limits' text was written in
+    aid_stop_min: float = Field(0.0, ge=0.0, le=600.0, description="stop at each passing of an aid station, min")
 
     @field_validator("workout")
     @classmethod
@@ -141,6 +164,42 @@ def parse_target(t: Target, unit: str) -> tuple[str, float]:
     if value <= 0:
         raise ValueError("the target must be more than zero")
     return t.field, float(value)
+
+
+LIMIT_NAMES = {
+    ("pace", "fastest"): "Fastest pace", ("pace", "slowest"): "Slowest pace",
+    ("gap", "fastest"): "Fastest GAP", ("gap", "slowest"): "Slowest GAP",
+    ("tap", "fastest"): "Fastest TAP", ("tap", "slowest"): "Slowest TAP",
+    ("vspeed", "max_climb"): "Fastest climb", ("vspeed", "min_climb"): "Slowest climb",
+    ("vspeed", "max_descent"): "Fastest descent",
+}  # fmt: skip
+
+
+def parse_limit(lim: Limit, units: str) -> tuple[str, str, float]:
+    """(quantity, bound, value) for pacing.PlanSettings.limits from a limit's text in ``units``: s/m, or m/s for
+    vertical speed."""
+    name = LIMIT_NAMES[lim.quantity, lim.bound]
+    if lim.quantity == "vspeed":
+        ele = "ft" if units == "imperial" else "m"
+        try:
+            v = float(lim.text.replace(",", "").strip())
+        except ValueError:
+            raise ValueError(f"{name} must be a number of {ele}/h, e.g. 3000, not {lim.text!r}") from None
+        if not (np.isfinite(v) and v > 0):
+            raise ValueError(f"{name} must be more than zero")
+        return lim.quantity, lim.bound, v * (fmt.M_PER_FT if ele == "ft" else 1.0) / 3600.0
+    unit = "mi" if units == "imperial" else "km"
+    m = re.fullmatch(r"\s*(\d+):([0-5]?\d)\s*", lim.text)
+    if not m or int(m[1]) * 60 + int(m[2]) <= 0:
+        raise ValueError(f"{name} must be m:ss per {unit}, e.g. 10:30, not {lim.text!r}")
+    return lim.quantity, lim.bound, (int(m[1]) * 60 + int(m[2])) / pacing.UNIT_M[unit]
+
+
+def limit_text(quantity: str, value: float, units: str) -> str:
+    """parse_limit's inverse: a limit's value as text in ``units``."""
+    if quantity == "vspeed":
+        return f"{value * 3600.0 / (fmt.M_PER_FT if units == 'imperial' else 1.0):.0f}"
+    return mmss(value, units)
 
 
 def hms(s: float) -> str:
@@ -432,6 +491,10 @@ class Ctx:
             cid = s.curve or curve_store.get_current(root, pid)["road"]
             n, what = self._use({"road": curve_store.load_curve(root, pid, cid)}, {"road": cid})
         target = parse_target(s.target, self.unit) if s.target and not s.workout else None
+        lim_units = s.limits_units or self.units
+        self.limits = [lim for lim in s.limits if lim.text.strip()]
+        limits = tuple(parse_limit(lim, lim_units) for lim in self.limits)
+        tap_limits = any(q == "tap" for q, _, _ in limits) and not s.workout
         schedule, self.n_steps = (), 0
         if s.workout:
             schedule, self.n_steps, errors = workout_schedule(root, pid, s.workout, self.unit)
@@ -459,7 +522,9 @@ class Ctx:
             raise ValueError(f"Average TAP is not available: {self.tap_why}.")
         if s.hold == "tap" and self.tap is None:
             raise ValueError(f"Even TAP is not available: {self.tap_why}.")
-        if ((target and target[0] == "tap") or s.hold == "tap") and self.tap.n_draws:  # the Tap's draws join
+        if tap_limits and self.tap is None:
+            raise ValueError(f"A TAP limit is not available: {self.tap_why}.")
+        if ((target and target[0] == "tap") or s.hold == "tap" or tap_limits) and self.tap.n_draws:  # its draws join
             n = min(n, self.tap.n_draws) if n else self.tap.n_draws
             what, self.interval_label = "the plan", TAP_INTERVAL_LABEL
         self.n_draws = n
@@ -491,6 +556,8 @@ class Ctx:
             reverse=s.reverse,
             level=s.level / 100.0,
             schedule=schedule,
+            limits=limits,
+            aid_stop_s=60.0 * s.aid_stop_min,
         )
         curve = (self.curves["road"], self.curves["trail"]) if len(self.curves) > 1 else self.curve
         self.plan = pacing.plan(
@@ -502,12 +569,20 @@ class Ctx:
         technical = s.technical
         if (t_unit, t_rev) != (self.unit, s.reverse):
             technical = tech_text(self.plan.technical_m, self.unit_m)
+        echo_limits = [lim.model_dump() for lim in s.limits]
+        if lim_units != self.units:
+            for lim in echo_limits:
+                if lim["text"].strip():
+                    q, _, v = parse_limit(Limit(**lim), lim_units)
+                    lim["text"] = limit_text(q, v, self.units)
         self.echo = {
             **s.model_dump(exclude={"range"}),
             "units": s.units,
             "technical": technical,
             "technical_unit": self.unit,
             "technical_reversed": s.reverse,
+            "limits": echo_limits,
+            "limits_units": self.units,
         }
 
     def _use(self, curves, ids) -> tuple[int, str]:
@@ -553,7 +628,16 @@ def target_note(c: Ctx, s: PlanSettingsIn) -> str:
         source = f"Default: the GPX's elapsed time ({hms(c.plan.default_time_s)})"
     else:
         source = "Default: twice the world-record time for the route's flat-equivalent distance"
-    return f"{held} · {source}"
+    return f"{held} · {source}{stops_note(c)}"
+
+
+def stops_note(c: Ctx) -> str:
+    """How the plan's aid-station stops enter its time, or nothing without stops."""
+    st = [x for x in c.plan.stops if x.duration_s > 0]
+    if not st:
+        return ""
+    return (f" · {len(st)} aid-station stop{'s' * (len(st) != 1)} of {fmt.duration(st[0].duration_s)}: the total time "
+            "includes them, the average paces are over the moving time")  # fmt: skip
 
 
 def targets(c: Ctx, s: PlanSettingsIn) -> dict:
@@ -602,6 +686,20 @@ METRIC_TIPS = {
 }
 
 
+STOPS_TIP = (
+    "A stop at each passing of a waypoint named as an aid station. A total time target includes them; a pace, "
+    "GAP or TAP target sets the moving time, and they add to it"
+)
+LIMITED_TIP = (
+    "The held level on the stretches no limit holds: they speed up or slow down from the even plan to make up "
+    "the time the limits take or give"
+)
+LIMITS_TIP = (
+    "Where a limit sets the plan: held back at a fastest pace, GAP or TAP, or a fastest climb or descent; "
+    "pushed to a slowest one. The rest keeps one even level and finishes in the target's time"
+)
+
+
 def metrics(c: Ctx) -> list[dict]:
     """The plan's numbers; the recording's are in ``recorded``."""
     p, u = c.plan, c.units
@@ -621,20 +719,36 @@ def metrics(c: Ctx) -> list[dict]:
     add("gain", "Total gain", p.gain_m, fmt.elevation(p.gain_m, u))
     add("grades", "Grade range", [p.grade_min, p.grade_max], f"{p.grade_min:+.1f} / {p.grade_max:+.1f} %")
     add("time", "Time", p.time_s, with_range(fmt.duration(p.time_s), dur_range(*p.time_ci) if p.time_ci else None))
-    add("pace", "Average pace", p.avg_pace_s_per_m, with_range(fmt.pace(p.avg_pace_s_per_m, u), pace_ci(p.avg_pace_ci)))
+    stopped = [x for x in p.stops if x.duration_s > 0]
+    moving = " (moving)" if stopped else ""
+    if stopped:
+        add("moving", "Moving time", p.moving_s, fmt.duration(p.moving_s))
+        add("stops", "Aid-station stops", p.time_s - p.moving_s,
+            f"{len(stopped)} × {fmt.duration(stopped[0].duration_s)}", STOPS_TIP)  # fmt: skip
+    add("pace", f"Average pace{moving}", p.avg_pace_s_per_m,
+        with_range(fmt.pace(p.avg_pace_s_per_m, u), pace_ci(p.avg_pace_ci)))  # fmt: skip
     speed = p.avg_speed_m_per_s * 3600
-    add("speed", "Average speed", p.avg_speed_m_per_s,
+    add("speed", f"Average speed{moving}", p.avg_speed_m_per_s,
         f"{speed / fmt.M_PER_MI:.2f} mph" if u == "imperial" else f"{speed / 1000:.2f} km/h")  # fmt: skip
-    add("gap", "Average GAP", p.avg_gap_s_per_m, with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))
+    add("gap", f"Average GAP{moving}", p.avg_gap_s_per_m,
+        with_range(fmt.pace(p.avg_gap_s_per_m, u), pace_ci(p.avg_gap_ci)))  # fmt: skip
     held, name = c.settings.hold, HOLD_NAMES[c.settings.hold]
+    bound = p.limited is not None and bool(p.limited.any())
     if held == "tap":  # its trend follows Average TAP
-        add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
+        add("tap", f"Average TAP{moving}", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
     if not c.settings.schedule:  # a workout has no fatigue trend
-        add(f"initial_{held}", f"Initial {name}", p.initial_held_s_per_m, fmt.pace(p.initial_held_s_per_m, u))
-        add(f"final_{held}", f"Final {name}", p.final_held_s_per_m, fmt.pace(p.final_held_s_per_m, u))
+        tip = LIMITED_TIP if bound else None
+        add(f"initial_{held}", f"Initial {name}", p.initial_held_s_per_m, fmt.pace(p.initial_held_s_per_m, u), tip)
+        add(f"final_{held}", f"Final {name}", p.final_held_s_per_m, fmt.pace(p.final_held_s_per_m, u), tip)
+    if bound:
+        ds = np.diff(p.profile.distance)
+        back, pushed = float(ds[p.limited > 0].sum()), float(ds[p.limited < 0].sum())
+        text = " · ".join(f"{fmt.distance(m, u)} {what}" for m, what in ((back, "held back"), (pushed, "pushed"))
+                          if m > 0)  # fmt: skip
+        add("limited", "At a limit", back + pushed, text, LIMITS_TIP)
     if p.avg_tap_s_per_m is not None:
         if held != "tap":
-            add("tap", "Average TAP", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
+            add("tap", f"Average TAP{moving}", p.avg_tap_s_per_m, fmt.pace(p.avg_tap_s_per_m, u))
         add("trail_gap", "Trail GAP at TAP", trail_gap(c), trail_gap_str(c), trail_gap_tip(c))
         rows[-1]["delta"] = p.tap_delta
     return rows
@@ -743,15 +857,16 @@ def split_rows(c: Ctx, actual: bool) -> list[dict]:
         mark = whole_unit if sp.kind == "distance" else "Finish" if sp.kind == "finish" else sp.name
         r = {"kind": sp.kind, "mark": mark, "x": x, "gain": None, "split": None, "split_lo": None, "split_hi": None,
              "pace": None, "gap": None, "tap": None, "cum": sp.elapsed_s, "cum_lo": sp.elapsed_lo,
-             "cum_hi": sp.elapsed_hi,
+             "cum_hi": sp.elapsed_hi, "aid": sp.aid, "leave": sp.depart_s,
+             "stop": None if sp.depart_s is None else sp.depart_s - sp.elapsed_s,
              "actual": None, "diff": None, "actual_gap": None, "actual_tap": None, "actual_cum": None}  # fmt: skip
         if ov is not None:
             r["actual_cum"] = float(np.interp(sp.distance_m, ov.distance_m, ov.time_s))
         if sp.kind != "passing":
             flat = sp.flat_m if sp.flat_m else None  # a zero-length split has no pace
             r.update(gain=sp.gain_m * c.ele_k, split=sp.duration_s, split_lo=sp.duration_lo, split_hi=sp.duration_hi,
-                     pace=sp.pace_s_per_m, gap=sp.duration_s / flat if flat else None,
-                     tap=sp.duration_s / sp.tap_flat_m if sp.tap_flat_m else None)  # fmt: skip
+                     pace=sp.pace_s_per_m, gap=sp.moving_s / flat if flat else None,
+                     tap=sp.moving_s / sp.tap_flat_m if sp.tap_flat_m else None)  # fmt: skip
             if ov is not None:
                 r["actual"] = r["actual_cum"] - prev
                 r["diff"] = r["actual"] - sp.duration_s
@@ -781,6 +896,7 @@ def splits(c: Ctx, actual: bool = False) -> dict:
     compared = any(r["actual_cum"] is not None for r in data)
     with_tap = tap_column(c) and not compared  # beside the recorded columns it would crowd the table
     actual_tap = compared and c.plan.overlay.tap_m is not None
+    stopped = any(r["stop"] for r in data)
 
     def timed(mid, lo, hi):
         return with_range(fmt.duration(mid), dur_range(lo, hi) if lo is not None else None)
@@ -800,7 +916,12 @@ def splits(c: Ctx, actual: bool = False) -> dict:
             "tap": mmss(r["tap"], u) if r["tap"] is not None else fmt.MISSING,
             "cumulative": timed(r["cum"], r["cum_lo"], r["cum_hi"]),
             "num": {k: r[k] for k in ("gain", "split", "pace", "gap", "tap")} | {"label": x, "cumulative": r["cum"]},
+            "aid": r["aid"],
         }
+        if stopped:
+            row["stop"] = fmt.duration(r["stop"]) if r["stop"] else fmt.MISSING
+            row["leave"] = fmt.duration(r["leave"]) if r["leave"] is not None else fmt.MISSING
+            row["num"].update(stop=r["stop"], leave=r["leave"])
         if compared:
             d = r["diff"]
             row["actual"] = fmt.duration(r["actual"]) if whole else fmt.MISSING
@@ -823,6 +944,10 @@ def splits(c: Ctx, actual: bool = False) -> dict:
         *([{"key": "tap", "title": f"TAP (/{c.unit})", "align": "right"}] if with_tap else []),
         {"key": "cumulative", "title": "Cumulative", "align": "right"},
     ]
+    if stopped:
+        columns[-1]["tip"] = "Arriving at the mark; a split runs from leaving the one before"
+        columns += [{"key": "stop", "title": "Stop", "align": "right", "tip": "The aid-station stop here"},
+                    {"key": "leave", "title": "Leave", "align": "right", "tip": "Leaving the aid station"}]  # fmt: skip
     if compared:
         columns += [
             {"key": "actual", "title": "Actual split", "align": "right"},
@@ -851,8 +976,9 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
 
     head = [_split_heading(c), f"Distance ({c.unit})", f"Gain ({c.ele_unit})", "Split", *bounds("Split")]
     with_tap = tap_column(c)
+    stopped = any(r["stop"] for r in data)
     head += [f"Pace (/{c.unit})", f"GAP (/{c.unit})", *([f"TAP (/{c.unit})"] if with_tap else []), "Cumulative",
-             *bounds("Cumulative")]  # fmt: skip
+             *bounds("Cumulative"), *(["Stop", "Leave"] if stopped else [])]  # fmt: skip
     actual_tap = compared and c.plan.overlay.tap_m is not None
     if compared:
         head += ["Actual split", "Actual - plan", f"Actual GAP (/{c.unit})",
@@ -865,6 +991,7 @@ def splits_csv(c: Ctx, actual: bool, level: int) -> str:
         row += [t(r["split_lo"]), t(r["split_hi"])] if banded else []
         row += [per_unit(r["pace"]), per_unit(r["gap"]), *([per_unit(r["tap"])] if with_tap else []), t(r["cum"])]
         row += [t(r["cum_lo"]), t(r["cum_hi"])] if banded else []
+        row += [t(r["stop"]), t(r["leave"])] if stopped else []
         if compared:
             row += [t(r["actual"]), t(r["diff"]), per_unit(r["actual_gap"]),
                     *([per_unit(r["actual_tap"])] if actual_tap else []), t(r["actual_cum"])]  # fmt: skip
@@ -1051,11 +1178,12 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
     _, g = _interp_segment(dist, p.profile.grade, a, b)
     _, f = _interp_segment(dist, p.factor, a, b)
     flat = float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(d)))
-    t0, t1 = (float(np.interp(v, dist, p.elapsed_s)) for v in (a, b))
+    t0, t1 = (float(p.arrival(v)) for v in (a, b))
     dur = t1 - t0
+    moving = float(np.interp(b, dist, p.moving_elapsed_s) - np.interp(a, dist, p.moving_elapsed_s))
     dur_rng = arrive_rng = None
     if p.elapsed_draws is not None:
-        k = np.array([[np.interp(a, dist, el), np.interp(b, dist, el)] for el in p.elapsed_draws])
+        k = np.array([p.arrival([a, b], el) for el in p.elapsed_draws])
         lo, hi = np.quantile(k[:, 1] - k[:, 0], [(1 - c.settings.level) / 2, (1 + c.settings.level) / 2])
         dur_rng = dur_range(lo, hi)
         lo, hi = np.quantile(k[:, 1], [(1 - c.settings.level) / 2, (1 + c.settings.level) / 2])
@@ -1070,9 +1198,10 @@ def segment(c: Ctx, x0: float, x1: float) -> dict | None:
         ("Steepest", f"{g.max():+.1f} % / {g.min():+.1f} %"),
         ("Flat-equivalent", fmt.distance(flat, u)),
         ("Planned time", with_range(fmt.duration(dur), dur_rng)),
+        *([("Moving time", fmt.duration(moving))] if dur - moving >= 0.5 else []),
         ("Arrive at end", with_range(fmt.duration(t1), arrive_rng)),
-        ("Average pace", fmt.pace(dur / (b - a), u)),
-        ("Average GAP", fmt.pace(dur / flat, u) if flat > 0 else fmt.MISSING),
+        ("Average pace", fmt.pace(moving / (b - a), u)),
+        ("Average GAP", fmt.pace(moving / flat, u) if flat > 0 else fmt.MISSING),
     ]
     return {
         "x0": xa,
@@ -1097,8 +1226,44 @@ def workout_note(c: Ctx) -> str | None:
     return None
 
 
+def limits_note(c: Ctx) -> str | None:
+    """Why the limits change nothing, when they do not."""
+    if not c.limits:
+        return None
+    if c.settings.schedule:
+        return "The limits are not used: a workout sets each step's pace."
+    if not c.plan.limited.any():
+        return "No limit binds: the plan keeps within them all."
+    return None
+
+
+def limit_bands(c: Ctx) -> list[list]:
+    """[[from, to, "back" | "pushed"], ...] in display units: where a limit holds the plan back or pushes it."""
+    lim = c.plan.limited
+    if lim is None or not lim.any():
+        return []
+    x = c.x(c.plan.profile.distance)
+    edges = np.flatnonzero(np.diff(np.r_[0, lim, 0]))  # where runs of one value start and end, by segment
+    out = []
+    for i, j in itertools.pairwise(edges):
+        if lim[i]:
+            out.append([float(x[i]), float(x[j]), "back" if lim[i] > 0 else "pushed"])
+    return out
+
+
+def aid_note(c: Ctx) -> str:
+    """Which aid stations the plan stops at."""
+    st = c.plan.stops
+    if not st:
+        return "No waypoint on the route is named as an aid station, so the plan has no stops."
+    n = len({x.name for x in st})
+    return (f"{n} aid station{'s' * (n != 1)} by their waypoint names, passed {len(st)} "
+            f"time{'s' * (len(st) != 1)}: a stop at each passing.")  # fmt: skip
+
+
 def notes(c: Ctx, s: PlanSettingsIn) -> dict:
-    out = {**_notes(c, s), "model": model_note(c), "bias": None, "workout": workout_note(c), "surface": surface_note(c)}
+    out = {**_notes(c, s), "model": model_note(c), "bias": None, "workout": workout_note(c), "surface": surface_note(c),
+           "limits": limits_note(c), "aid": aid_note(c)}  # fmt: skip
     if s.hold == "pace" and s.bias:
         out["bias"] = f"The up/down bias ({s.bias:+.3f}) is not used: an even pace shares time by distance alone."
     if c.interval_label == TAP_INTERVAL_LABEL:
@@ -1288,6 +1453,7 @@ def plan_route(pid: str, rid: str, body: PlanRequest, request: Request):
             "y_format": fmt.hint("num", c.ele_unit, 0),
         }, len(prof.distance)),
         "technical_bands": [[a / c.unit_m, b / c.unit_m] for a, b, _ in p.technical_m],
+        "limit_bands": limit_bands(c),
         "strips": strips(c, body),
         "splits": splits(c, body.overlay),
         "map_colour": _thin_colour(map_colour(c, body.colour)),
