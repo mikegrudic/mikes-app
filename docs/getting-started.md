@@ -91,7 +91,8 @@ its location. See [Command line](command-line.md) for the options.
 ## First steps
 
 1. **Units**: **View > Imperial units** or **Metric units**. Each profile keeps its own.
-2. **A route** (GPX or FIT): **File > Import route…**, or **Import…** under the route list on Routes and Planning.
+2. **A route** (GPX, FIT or KML): **File > Import route…**, or **Import…** under the route list on Routes and
+   Planning.
    The [Pacing Plan](pacing-plan.md) paces it at once, with a default target time.
 3. **Activities**: on Data and Modeling, **Import FIT…** brings in FIT files, and **Garmin > Sync…** downloads
    new runs and virtual rides from Garmin Connect. Other watches, such as COROS, export FIT files to import; see

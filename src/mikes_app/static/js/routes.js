@@ -429,18 +429,19 @@ export async function mount(el, ctx) {
 }
 
 const SOURCE = { import: 'GPX', finder: 'Vmx', activity: 'Act' };
-const sourceLabel = (rt) => (rt.source === 'import' && rt.format === 'fit' ? 'FIT' : SOURCE[rt.source] || rt.source);
+const sourceLabel = (rt) =>
+  rt.source === 'import' && rt.format && rt.format !== 'gpx' ? rt.format.toUpperCase() : SOURCE[rt.source] || rt.source;
 
-// A GPX file, or a FIT course or activity
+// A GPX file, a FIT course or activity, or a KML or KMZ file
 async function importRoute(ctx) {
-  const file = h('input', { type: 'file', accept: '.gpx,.fit,application/gpx+xml', name: 'file' });
+  const file = h('input', { type: 'file', accept: '.gpx,.fit,.kml,.kmz,application/gpx+xml', name: 'file' });
   const name = h('input', { type: 'text', name: 'name', placeholder: 'from the file', class: 'wide' });
   const err = h('div', { class: 'error-text' });
   const d = dialog({
     title: 'Import route',
     width: 380,
     body: [
-      h('div', { class: 'field-row-stacked' }, h('label', {}, 'GPX or FIT file'), file),
+      h('div', { class: 'field-row-stacked' }, h('label', {}, 'GPX, FIT or KML file'), file),
       h('div', { class: 'field-row-stacked' }, h('label', {}, 'Name (optional)'), name),
       err,
     ],

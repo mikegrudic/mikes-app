@@ -17,7 +17,7 @@ local Python server does the work, and the interface opens in a window of its ow
   fatigue, technical sections and a choice of grade adjustment; intervals when the adjustment has uncertainty.
 - **Vertmaxxer**: searches OpenStreetMap trails and roads for the route with the most or the least climbing
   within a distance or time, or the shortest route that climbs a target, drawn live on the map.
-- **Route list**: import GPX or FIT; export a route as it is, timed by the plan, or as a course for the watch.
+- **Route list**: import GPX, FIT or KML; export a route as it is, timed by the plan, or as a course for the watch.
 
 ![Pacing Plan: the plan's numbers, elevation, pace, GAP and forecast heart rate](docs/images/pacing-plan.png)
 

@@ -1,11 +1,11 @@
 """Route library: ``profiles/<pid>/routes/<rid>/``.
 
-``route.gpx`` is the file as given (an imported FIT file as GPX: see ``fit_route``); ``meta.json`` holds name,
-source, created, distance, gain, waypoints and a free metadata dict; ``track.npz`` caches the per-point profile
-(lat, lon, dist_m, ele_m) so the GPX is parsed once, at upload, at the default smoothing. Saved planner settings
-live in ``plans/<name>.json``. A route a search found also keeps ``searched.npz``: the points with the elevation the
-search scored and which are on roads. A route made from a recorded activity (source "activity") is its GPS track
-with the recorded times; ``metadata.activity`` holds the activity id.
+``route.gpx`` is the file as given (an imported FIT or KML file as GPX: see ``fit_route`` and ``core.kml``);
+``meta.json`` holds name, source, created, distance, gain, waypoints and a free metadata dict; ``track.npz`` caches
+the per-point profile (lat, lon, dist_m, ele_m) so the GPX is parsed once, at upload, at the default smoothing.
+Saved planner settings live in ``plans/<name>.json``. A route a search found also keeps ``searched.npz``: the
+points with the elevation the search scored and which are on roads. A route made from a recorded activity (source
+"activity") is its GPS track with the recorded times; ``metadata.activity`` holds the activity id.
 """
 
 import functools
@@ -31,7 +31,7 @@ from mikes_app.store.fs import (
 )
 
 SOURCES = ("import", "finder", "activity")
-FORMATS = ("gpx", "fit")  # the file a route came from; stored as GPX either way
+FORMATS = ("gpx", "fit", "kml")  # the file a route came from; stored as GPX in every case
 SUMMARY_KEYS = ("id", "name", "source", "format", "created", "distance_m", "gain_m")
 # FIT course_point types that are turn instructions rather than places
 TURNS = frozenset({"left", "right", "straight", "slight_left", "slight_right", "sharp_left", "sharp_right", "u_turn",

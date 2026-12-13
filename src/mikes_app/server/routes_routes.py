@@ -1,5 +1,5 @@
-"""Route library: upload (GPX or FIT), a route from a recorded activity, list, detail with track, rename, delete,
-GPX download."""
+"""Route library: upload (GPX, FIT or KML), a route from a recorded activity, list, detail with track, rename,
+delete, GPX download."""
 
 import re
 from dataclasses import replace
@@ -12,13 +12,14 @@ from pydantic import BaseModel
 
 from mikes_app.core import surface as S
 from mikes_app.core.gpx import write_gpx
+from mikes_app.core.kml import is_kml, read_kml
 from mikes_app.core.pacing import UNIT_M, is_aid_station
 from mikes_app.server import fmt
 from mikes_app.server.display import thin
 from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.routes_activities import date_str, type_str
 from mikes_app.server.routes_surfaces import start_labels
-from mikes_app.store import activities
+from mikes_app.store import activities, dem
 from mikes_app.store import routes as store
 from mikes_app.store import surface_labels as labels
 from mikes_app.store.profiles import get_profile, get_settings
@@ -67,16 +68,19 @@ def _activity_name(summary: dict, track) -> str:
 
 @router.post("/api/p/{pid}/routes")
 def upload_route(pid: str, request: Request, file: UploadFile = File(...), name: str | None = Form(None)):
-    """A GPX file, or a FIT course or activity (stored as GPX)."""
+    """A GPX file, a FIT course or activity, or a KML or KMZ file (stored as GPX)."""
     units = _units(request, pid)
     fallback = Path(file.filename).stem if file.filename else "Route"
     data = file.file.read()
     fit = data[8:12] == b".FIT" or (file.filename or "").lower().endswith(".fit")
+    kml = not fit and is_kml(data, file.filename)
     if fit:
         track, waypoints, activity = store.fit_route(data)
         if activity is not None:
             track = replace(track, name=_activity_name(activity, track))
         data = write_gpx(track, waypoints)
+    elif kml:
+        data = write_gpx(*read_kml(data, elevation=dem.elevation))
     route = store.add_route(
         request.app.state.root,
         pid,
@@ -85,7 +89,7 @@ def upload_route(pid: str, request: Request, file: UploadFile = File(...), name:
         source="import",
         metadata={"filename": file.filename},
         fallback_name=fallback or "Route",
-        file_format="fit" if fit else "gpx",
+        file_format="fit" if fit else "kml" if kml else "gpx",
     )
     start_labels(request.app.state.root, request.app.state.runner, pid, fetch=True)  # where it is on road
     return summary(route, units)

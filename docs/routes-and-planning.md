@@ -47,13 +47,15 @@ The map reopens where it was, per profile.
 
 ## Route list
 
-The list shows each route's name, distance, gain and source, newest first. The source (**Src**) is **GPX** or
-**FIT** for an imported file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent from Data
-and Modeling. The gain follows the route elevation smoothing in [Settings](settings.md).
+The list shows each route's name, distance, gain and source, newest first. The source (**Src**) is **GPX**,
+**FIT** or **KML** for an imported file, **Vmx** for a route Vertmaxxer found, and **Act** for an activity sent
+from Data and Modeling. The gain follows the route elevation smoothing in [Settings](settings.md).
 
 **Import…**
-: A GPX file, or a FIT course (its course points become waypoints) or recorded activity, with an optional name
-  (otherwise the file's own). **File > Import route…** does the same.
+: A GPX file, a FIT course (its course points become waypoints) or recorded activity, or a KML or KMZ file (its
+  lines joined in order, its named points as waypoints), with an optional name (otherwise the file's own). A KML
+  file without elevation, as most are, gets it from the elevation data route search uses, which needs an internet
+  connection the first time for each area. **File > Import route…** does the same.
 
 **Rename…**
 : Also a double-click on the route, or Enter.
