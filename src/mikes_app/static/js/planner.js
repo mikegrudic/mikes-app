@@ -45,7 +45,7 @@ const LIMIT_KINDS = [
   ['pace', 'fastest', 'Fastest pace'], ['pace', 'slowest', 'Slowest pace'],
   ['gap', 'fastest', 'Fastest GAP'], ['gap', 'slowest', 'Slowest GAP'],
   ['tap', 'fastest', 'Fastest TAP'], ['tap', 'slowest', 'Slowest TAP'],
-  ['vspeed', 'max_descent', 'Fastest descent'], ['vspeed', 'max_climb', 'Fastest climb'], ['vspeed', 'min_climb', 'Slowest climb'],
+  ['vspeed', 'max_descent', 'Fastest descent'], ['vspeed', 'max_climb', 'Fastest climb'],
 ];
 const LIMITS_TIP = 'Bounds on every stretch of the plan. Where one binds, that stretch goes at the limit, and the rest '
   + "keeps one even level, faster or slower, to finish in the target's time. Vertical-speed limits bind only on climbs or "

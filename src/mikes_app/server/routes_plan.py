@@ -84,10 +84,10 @@ class Target(BaseModel):
 
 class Limit(BaseModel):
     """A bound on every stretch: a fastest or slowest pace, GAP or TAP (text m:ss per unit), or for vertical speed
-    the fastest climb, slowest climb or fastest descent (text, ft/h or m/h). Blank text is a row not yet filled in."""
+    the fastest climb or fastest descent (text, ft/h or m/h). Blank text is a row not yet filled in."""
 
     quantity: Literal["pace", "gap", "tap", "vspeed"]
-    bound: Literal["fastest", "slowest", "max_climb", "min_climb", "max_descent"]
+    bound: Literal["fastest", "slowest", "max_climb", "max_descent"]
     text: str = ""
 
     @model_validator(mode="after")
@@ -141,6 +141,16 @@ class PlanSettingsIn(BaseModel):
                 data = {**data, "hold": "tap"}
         return data
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_slowest_climb(cls, data):
+        """Settings that hold a slowest-climb limit, no longer offered: the row is dropped."""
+        if isinstance(data, dict) and isinstance(data.get("limits"), list):
+            kept = [x for x in data["limits"] if not (isinstance(x, dict) and x.get("bound") == "min_climb")]
+            if len(kept) < len(data["limits"]):
+                data = {**data, "limits": kept}
+        return data
+
 
 class PlanRequest(PlanSettingsIn):
     range: tuple[float, float] | None = None  # a stretch of the profile, display units, for segment statistics
@@ -170,8 +180,7 @@ LIMIT_NAMES = {
     ("pace", "fastest"): "Fastest pace", ("pace", "slowest"): "Slowest pace",
     ("gap", "fastest"): "Fastest GAP", ("gap", "slowest"): "Slowest GAP",
     ("tap", "fastest"): "Fastest TAP", ("tap", "slowest"): "Slowest TAP",
-    ("vspeed", "max_climb"): "Fastest climb", ("vspeed", "min_climb"): "Slowest climb",
-    ("vspeed", "max_descent"): "Fastest descent",
+    ("vspeed", "max_climb"): "Fastest climb", ("vspeed", "max_descent"): "Fastest descent",
 }  # fmt: skip
 
 

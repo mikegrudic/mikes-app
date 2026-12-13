@@ -119,13 +119,12 @@ def test_tap_bounds_convert_on_trail_and_road():
 
 
 def test_vertical_bounds_bind_only_on_their_sign():
-    cap, floor = 2000 * FT_H, 600 * FT_H
-    p = run([("vspeed", "max_climb", cap), ("vspeed", "min_climb", floor)])
+    cap = 2000 * FT_H
+    p = run([("vspeed", "max_climb", cap)])
     _, rise, dt, _ = segs(p)
     up = rise > 0
-    v = rise / dt
-    assert np.all(v[up] <= cap * (1 + 1e-9)) and np.all(v[up] >= floor * (1 - 1e-9))
-    assert not p.limited[~up].any() and (p.limited[up] != 0).any()
+    assert np.all(rise[up] / dt[up] <= cap * (1 + 1e-9))
+    assert not p.limited[~up].any() and (p.limited[up] == 1).any()
     q = run([("vspeed", "max_descent", 1e-3)], target=("time", 1e6))  # nothing descends that slowly in the time
     assert q.limited[np.diff(q.profile.elevation) > 0].sum() == 0
 

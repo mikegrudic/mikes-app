@@ -127,6 +127,19 @@ def test_settings_from_before_limits_and_stops_still_load(client):
     assert plan_of(client, rid, **s)["metrics"] == plan_of(client, rid, target=TIME)["metrics"]
 
 
+def test_a_saved_slowest_climb_limit_is_dropped(client):
+    rid = add(client)
+    lim = [{"quantity": "vspeed", "bound": "min_climb", "text": "600"},
+           {"quantity": "vspeed", "bound": "max_descent", "text": "2000"}]  # fmt: skip
+    route_store.save_plan(client.root, "me", rid, route_store.LAST_PLAN, {"target": TIME, "limits": lim})
+    s = client.get(f"/api/p/me/routes/{rid}/plan/settings").json()["settings"]
+    assert s["limits"] == lim[1:]
+    url = f"/api/p/me/routes/{rid}/plan.gpx"
+    kept = client.post(url, json={"target": TIME, "limits": lim[1:]}).content
+    assert client.get(url).content == kept  # the saved settings, not the defaults
+    assert plan_of(client, rid, target=TIME, limits=lim)["settings"]["limits"] == lim[1:]
+
+
 def test_aid_station_stops_in_the_metrics_and_splits(client):
     rid = add(client, aid=True)
     free = plan_of(client, rid, target=TIME)

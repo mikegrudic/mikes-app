@@ -49,7 +49,7 @@ LIMIT_BOUNDS = {
     "pace": ("fastest", "slowest"),
     "gap": ("fastest", "slowest"),
     "tap": ("fastest", "slowest"),
-    "vspeed": ("max_climb", "min_climb", "max_descent"),
+    "vspeed": ("max_climb", "max_descent"),
 }
 # What names a waypoint as an aid station: (regex, flags), any one matching. "AS" is case-sensitive so that "Pass" and
 # "Glass" are not stations; letters may not touch a whole-word pattern, digits may ("AS3", "AID2").
@@ -172,7 +172,7 @@ class PlanSettings:
     (amount in m along the route) or "time" (s). With one, the target, fatigue, split and limits are not used (see
     plan()).
     ``limits`` hold (quantity, bound, value) triples, ``LIMIT_BOUNDS``: a fastest or slowest pace, GAP or TAP (s/m),
-    or a vertical speed (m/s): the fastest climb, the slowest climb, the fastest descent.
+    or a vertical speed (m/s): the fastest climb or the fastest descent.
     ``aid_stop_s`` is the stop at each passing of an aid station.
     """
 
@@ -678,11 +678,7 @@ def _limit_bounds(limits, ds, rise, seg, trail, tap, j=None):
     for q, bound, v in limits:
         if q == "vspeed":
             sel = rise < 0 if bound == "max_descent" else rise > 0
-            t = np.where(sel, np.abs(rise) / v, np.nan)
-            if bound == "min_climb":
-                hi = np.fmin(hi, t)
-            else:
-                lo = np.fmax(lo, t)
+            lo = np.fmax(lo, np.where(sel, np.abs(rise) / v, np.nan))
             continue
         t = v * ds if q == "pace" else v * seg * ds
         if q == "tap" and trail.any():
