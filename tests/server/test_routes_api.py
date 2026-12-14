@@ -135,3 +135,22 @@ def test_store_add_route_and_plans(tmp_path):
     with pytest.raises(InvalidId):
         store.save_plan(tmp_path, "me", r["id"], "../../escape", {})
     assert not list(tmp_path.rglob("escape*"))
+
+
+def test_upload_fills_zero_elevation(client):
+    """Points written with elevation 0 among high ground (CalTopo writes hand-added points so) are filled: the
+    route is that of the climb without them."""
+
+    def ramp_gpx(zeros):
+        ele = np.linspace(800.0, 900.0, 100)
+        ele[zeros] = 0.0
+        pts = "".join(
+            f'<trkpt lat="{43.9 + 0.0001 * i}" lon="-71.3"><ele>{e:.1f}</ele></trkpt>' for i, e in enumerate(ele)
+        )
+        return f'<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>{pts}</trkseg></trk></gpx>'.encode()
+
+    clean, holed = (upload(client, ramp_gpx(z)).json() for z in ([], slice(50, 55)))
+    assert holed["gain_m"] == pytest.approx(clean["gain_m"], abs=0.1)
+    t = client.get(f"/api/p/me/routes/{holed['id']}").json()["track"]
+    grade = np.gradient(np.array(t["ele_m"], dtype=float), np.array(t["dist_m"], dtype=float)) * 100
+    assert np.abs(grade).max() < 10.0  # the climb is 9 %

@@ -8,7 +8,10 @@ from xml.etree import ElementTree
 
 import numpy as np
 
+from mikes_app.core.pacing import haversine
+
 GPX_NS = "http://www.topografix.com/GPX/1/1"
+ZERO_FILL_ABOVE_M = 50.0  # a 0 m elevation between points all above this is missing, not sea level
 
 
 @dataclass(eq=False)
@@ -39,10 +42,32 @@ def _parse_time(text):
     return t.timestamp()
 
 
+def fill_zero_elevation(lat, lon, ele):
+    """``ele`` with each run of exact zeros whose valid neighbours are all above ``ZERO_FILL_ABOVE_M`` filled by
+    interpolation along distance; a run at either end takes its one neighbour. Some exporters (CalTopo, for points
+    added by hand) write a missing elevation as 0."""
+    ele = np.asarray(ele, dtype=float)
+    ok = ele != 0
+    if ok.all() or not ok.any():
+        return ele
+    i = np.arange(len(ele))
+    prev = np.maximum.accumulate(np.where(ok, i, -1))
+    nxt = np.minimum.accumulate(np.where(ok, i, len(ele))[::-1])[::-1]
+    padded = np.concatenate((ele, [np.inf]))  # no neighbour (index -1 or len(ele)) reads inf
+    fill = ~ok & (padded[prev] > ZERO_FILL_ABOVE_M) & (padded[nxt] > ZERO_FILL_ABOVE_M)
+    if not fill.any():
+        return ele
+    dist = np.concatenate(([0.0], np.cumsum(haversine(lat[:-1], lon[:-1], lat[1:], lon[1:]))))
+    out = ele.copy()
+    out[fill] = np.interp(dist[fill], dist[ok], ele[ok])
+    return out
+
+
 def read_gpx(source: str | os.PathLike | bytes):
     """(Track, [Waypoint]) from a GPX file path or its bytes.
 
-    Track points without ``<ele>`` are skipped; waypoints without a name are skipped."""
+    Track points without ``<ele>`` are skipped; waypoints without a name are skipped. Zero elevations among high
+    points are filled: see ``fill_zero_elevation``."""
     root = ElementTree.parse(io.BytesIO(source) if isinstance(source, bytes) else source).getroot()
     ns_uri = root.tag[1 : root.tag.find("}")] if root.tag.startswith("{") else ""
     ns = {"gpx": ns_uri} if ns_uri else {}
@@ -82,7 +107,8 @@ def read_gpx(source: str | os.PathLike | bytes):
             continue
         waypoints.append(Waypoint(float(wpt.attrib["lat"]), float(wpt.attrib["lon"]), name_el.text.strip()))
 
-    track = Track(lat=np.array(lats), lon=np.array(lons), ele=np.array(eles), time=np.array(times), name=name)
+    lat, lon = np.array(lats), np.array(lons)
+    track = Track(lat=lat, lon=lon, ele=fill_zero_elevation(lat, lon, eles), time=np.array(times), name=name)
     return track, waypoints
 
 

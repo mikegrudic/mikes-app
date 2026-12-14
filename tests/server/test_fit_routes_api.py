@@ -227,3 +227,12 @@ def test_the_source_format_is_recorded(client):
     listed = {r["id"]: r["format"] for r in client.get("/api/p/me/routes").json()["routes"]}
     assert listed[gpx["id"]] == "gpx"
     assert client.patch(f"/api/p/me/routes/{gpx['id']}", json={"name": "Old"}).json()["format"] == "gpx"
+
+
+def test_course_zero_elevation_filled(client):
+    """A course's 0 m altitudes on high ground are filled on import, as a GPX file's are."""
+    lat, lon, ele = hill()
+    ele[190:195] = 0.0
+    r = upload(client, connect_course(lat, lon, ele), "zeros.fit")
+    assert r["gain_m"] == pytest.approx(150.0, abs=2.0)
+    assert stored_track(client, r["id"])[0].ele[190:195].min() > 440

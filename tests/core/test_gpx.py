@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mikes_app.core.gpx import Track, Waypoint, read_gpx, write_gpx
+from mikes_app.core.gpx import Track, Waypoint, fill_zero_elevation, read_gpx, write_gpx
 
 DATA = Path(__file__).parent.parent / "data"
 ESCARPMENT = DATA / "Escarpment_Race.gpx"
@@ -78,3 +78,44 @@ def test_write_fractional_times_and_xml_escaping():
     back, wps = read_gpx(write_gpx(track, [Waypoint(1.0, 2.0, "A & B")]))
     assert back.name == "Fish & <Chips>" and wps[0].name == "A & B"
     assert back.ele[1] == np.pi and back.time[0] == 1.7e9 + 0.25 and np.isnan(back.time[1])
+
+
+def _line(ele):
+    """lat, lon, ele of points 111 m apart due north."""
+    ele = np.array(ele, dtype=float)
+    return 42.0 + 0.001 * np.arange(len(ele)), np.full(len(ele), -74.0), ele
+
+
+def test_zero_run_between_high_points_is_interpolated():
+    lat, lon, ele = _line([800, 0, 0, 0, 900, 0, 0, 0, 0, 0, 0, 0, 0])
+    lat[2] = lat[1]  # a repeated point
+    out = fill_zero_elevation(lat, lon, ele)
+    np.testing.assert_allclose(out[:5], [800, 825, 825, 875, 900], rtol=1e-9)  # along distance
+    assert np.all(out[5:] == 900)  # a run at the end takes its neighbour
+    assert np.all(ele[1:4] == 0)  # the input is left as it was
+
+
+def test_zero_run_at_start_takes_its_neighbour():
+    lat, lon, ele = _line([0, 0, 600, 610])
+    np.testing.assert_array_equal(fill_zero_elevation(lat, lon, ele), [600, 600, 600, 610])
+
+
+@pytest.mark.parametrize("ele", [
+    [3.0, 0, 0, 2.5, 4.0],  # sea level
+    [0, 0, 1.0, 120.0],  # starts at sea level
+    [600, 0, 0, 30.0, 200],  # a neighbour near sea level
+    [0, 0, 0],  # no elevation at all
+    [500, 510, 520],  # no zeros
+])  # fmt: skip
+def test_zeros_near_sea_level_are_kept(ele):
+    lat, lon, ele = _line(ele)
+    np.testing.assert_array_equal(fill_zero_elevation(lat, lon, ele), ele)
+
+
+def test_read_gpx_fills_zero_elevation():
+    pts = "".join(f'<trkpt lat="{42 + 0.001 * k}" lon="-74"><ele>{e}</ele></trkpt>'
+                  for k, e in enumerate([894, 0.0, 0.0, 886]))  # fmt: skip
+    track, _ = read_gpx(
+        f'<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>{pts}</trkseg></trk></gpx>'.encode()
+    )
+    np.testing.assert_allclose(track.ele, [894, 891.33, 888.67, 886], atol=0.01)
