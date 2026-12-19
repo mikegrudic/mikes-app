@@ -11,7 +11,6 @@ from fastapi import APIRouter, Request
 from hrmodel import sessions as S
 from hrmodel.fit import SCORE_AFTER_S
 
-from mikes_app.core.pacing import OVERLAY_GRID_S, OVERLAY_HALF_WINDOW_S
 from mikes_app.core.workouts import UNIT_M
 from mikes_app.server import fmt
 from mikes_app.server.display import thin
@@ -36,8 +35,14 @@ HR_START_Q = 0.10
 HR_LO_Q, HR_HI_Q = 0.01, 0.995
 HR_PAD = 0.05
 HR_MIN_SPAN = 20.0  # bpm: a steady run is not drawn as a jagged one
-# Pace axis: Tukey's fences, in log pace, around pace and around GAP: walking breaks and sprints outside the bulk of
-# either run off the plot. At least PACE_MIN_RATIO from slowest to fastest, so that a steady run reads as steady.
+# Pace and GAP lines: centred differences over ±PACE_HALF_WINDOW_S of moving time, short enough to keep strides
+# (the watch's distance field is already smoothed), on a PACE_GRID_S grid.
+PACE_GRID_S = 2.0
+PACE_HALF_WINDOW_S = 5.0
+# Pace axis: on the slow side Tukey's fence, in log pace, around pace and around GAP, so walking breaks run off the
+# plot; on the fast side the fastest pace held for PACE_FAST_HOLD_S, so strides stay on it and a lone glitch does
+# not. At least PACE_MIN_RATIO from slowest to fastest, so that a steady run reads as steady.
+PACE_FAST_HOLD_S = 6.0
 PACE_FENCE = 1.5
 PACE_MIN_RATIO = 1.2
 ELEV_MIN_SPAN_M = 30.0
@@ -97,10 +102,9 @@ def round_ticks(rng, most: int = TICKS_MAX) -> list | None:
 
 
 def smoothed_pace(t, d, f, moving, reset):
-    """(x, pace, gap) in m and s/m on a OVERLAY_GRID_S grid of moving time, as the Pacing Plan treats a recording:
-    each a centred difference over ±OVERLAY_HALF_WINDOW_S, here of moving time, so a stop (``moving`` false) is
-    left out rather than drawn as a slow stretch. ``d`` is the distance at each record and ``f`` the grade factor.
-    The window stays inside a stretch between pauses and removed records, and a stretch with less than half a
+    """(x, pace, gap) in m and s/m on a PACE_GRID_S grid of moving time: each a centred difference over
+    ±PACE_HALF_WINDOW_S of moving time, so a stop (``moving`` false) is left out rather than drawn as a slow stretch.
+    ``d`` is the distance at each record and ``f`` the grade factor. The window stays inside a stretch between pauses and removed records, and a stretch with less than half a
     window of moving time has none. Null between stretches, so the line breaks there."""
     e = np.r_[0.0, np.cumsum(f[:-1] * np.diff(d))]  # grade-adjusted distance; each record's factor holds to the next
     clock = np.cumsum(np.where(moving & ~reset, np.diff(t, prepend=t[:1]), 0.0))
@@ -108,11 +112,11 @@ def smoothed_pace(t, d, f, moving, reset):
     xs, ps, gs = [], [], []
     for a, b in itertools.pairwise(starts):
         tp, dp, ep = clock[a:b], d[a:b], e[a:b]
-        if b - a < 2 or tp[-1] - tp[0] < OVERLAY_HALF_WINDOW_S:
+        if b - a < 2 or tp[-1] - tp[0] < PACE_HALF_WINDOW_S:
             continue
-        grid = np.arange(tp[0], tp[-1] + OVERLAY_GRID_S / 2, OVERLAY_GRID_S)
-        lo = np.clip(grid - OVERLAY_HALF_WINDOW_S, tp[0], tp[-1])
-        hi = np.clip(grid + OVERLAY_HALF_WINDOW_S, tp[0], tp[-1])
+        grid = np.arange(tp[0], tp[-1] + PACE_GRID_S / 2, PACE_GRID_S)
+        lo = np.clip(grid - PACE_HALF_WINDOW_S, tp[0], tp[-1])
+        hi = np.clip(grid + PACE_HALF_WINDOW_S, tp[0], tp[-1])
         dd = np.interp(hi, tp, dp) - np.interp(lo, tp, dp)
         de = np.interp(hi, tp, ep) - np.interp(lo, tp, ep)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -128,15 +132,19 @@ def smoothed_pace(t, d, f, moving, reset):
 
 
 def pace_range(arrays, unit: str) -> dict:
-    """The pace axis (``pace_axis``, with at least three round paces) around the bulk of each series: inside its
-    Tukey fences in log pace. The rest run off the plot rather than being joined over."""
+    """The pace axis (``pace_axis``, with at least three round paces) for series on the PACE_GRID_S grid: from the
+    fastest pace each holds for PACE_FAST_HOLD_S to the slow Tukey fence of each in log pace. Slower stretches run
+    off the plot rather than being joined over."""
     ends = []
+    n = max(1, round(PACE_FAST_HOLD_S / PACE_GRID_S))
     for a in arrays:
-        v = np.log(np.asarray(a, float))
-        v = v[np.isfinite(v)]
+        a = np.log(np.asarray(a, float))
+        v = a[np.isfinite(a)]
         if len(v):
             q1, q3 = np.quantile(v, [0.25, 0.75])
-            ends += [max(v.min(), q1 - PACE_FENCE * (q3 - q1)), min(v.max(), q3 + PACE_FENCE * (q3 - q1))]
+            held = np.lib.stride_tricks.sliding_window_view(a, n).max(axis=1) if len(a) >= n else np.zeros(0)
+            held = held[np.isfinite(held)]  # a window with a gap in it holds nothing
+            ends += [held.min() if len(held) else v.min(), min(v.max(), q3 + PACE_FENCE * (q3 - q1))]
     if not ends:
         return pace_axis([], unit)
     lo, hi = min(ends), max(ends)

@@ -105,8 +105,8 @@ name, and three plots against distance:
   from resting heart rate at the start. It spans the 1st to the 99.5th percentile of the heart rate, counted from the
   first time it reaches its 10th percentile, or from 2 minutes if later;
 - elevation;
-- pace and GAP, each averaged over a minute of moving time, so that stops leave no dip. The axis covers the bulk of
-  each, and a walking break or a sprint may run off it.
+- pace and GAP, each averaged over 10 seconds of moving time, so that strides show and stops leave no dip. The axis
+  reaches the fastest pace held for 6 seconds; a walking break may run off its slow end.
 
 Stretches flagged as bad data are left out of the heart rate and the pace.
 

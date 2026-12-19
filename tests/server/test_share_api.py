@@ -68,8 +68,26 @@ def test_smoothed_pace_leaves_stops_out_and_breaks_at_pauses():
     run1 = (x > 500) & (x < 2000)  # either side of the stop, whose window would hold it
     assert np.allclose(pace[run1], 1 / 3.0, rtol=1e-6)  # no slow dip at the stop
     assert np.allclose(gap[run1], 2 / 3.0, rtol=1e-6)  # factor 0.5: grade-adjusted distance is half
-    assert np.isnan(pace[np.flatnonzero(x == d[799])[-1]])  # the break before the pause
+    assert np.isnan(pace[np.flatnonzero(x <= d[799])[-1]])  # the break before the pause
     assert np.allclose(pace[x > d[800] + 200][:-1], 1 / 2.5, rtol=1e-6)
+
+
+def test_strides_show_in_the_pace_lines_and_on_the_axis():
+    """9:00/mi with three 20 s strides at 5:00/mi: the lines reach the strides' pace and the axis keeps them."""
+    t = np.arange(0, 1200, 1.0)
+    mile = 1609.344
+    v = np.full(len(t), mile / 540)
+    for a in (300, 600, 900):
+        v[(t >= a) & (t < a + 20)] = mile / 300
+    d = np.r_[0, np.cumsum(v[1:])]
+    reset = np.zeros(len(t), bool)
+    reset[0] = True
+    _, pace, gap = smoothed_pace(t, d, np.ones(len(t)), np.ones(len(t), bool), reset)
+    fastest = np.nanmin(gap) * mile / 60  # min/mi
+    assert fastest < 5.05
+    assert np.nanmin(pace) * mile / 60 < 5.05
+    lo, _ = pace_range([pace * mile / 60, gap * mile / 60], "mi")["range"]
+    assert lo <= 5.1  # the strides are on the plot
 
 
 def test_pace_range_fits_the_bulk():
