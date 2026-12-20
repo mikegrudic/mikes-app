@@ -18,7 +18,7 @@ A step is an amount (a duration such as ``90s``, ``10min``, ``1h30min``, ``1:30`
 distance ``400m``, ``2mi``, ``5km``), then optionally a target (``@`` is optional) with an optional ramp ``-> end``,
 a grade (signed, ``+4%``, runs) and a cadence (``90rpm``, rides). Targets: a pace ``6:30/mi`` or ``4:00/km``
 (runs), watts ``250W`` (rides), a percentage ``88%`` of threshold (FTP for rides, threshold speed for runs), or a
-named effort (easy, jog, threshold, rest, and for runs the race paces 3k, 5k, 10k), optionally followed by
+named effort (easy, jog, recovery, threshold, rest, and for runs the race paces 3k, 5k, 10k), optionally followed by
 ``pace``, resolved through ``Settings``. A step without a target is run at easy.
 """
 
@@ -31,7 +31,7 @@ import numpy as np
 
 SPORTS = ("run", "ride")
 RACE_M = {"3k": 3000.0, "5k": 5000.0, "10k": 10000.0}  # race efforts (runs) and their distances
-EFFORTS = ("easy", "jog", "threshold", "rest", *RACE_M)
+EFFORTS = ("easy", "jog", "recovery", "threshold", "rest", *RACE_M)
 EASY_FTP = 0.55  # easy riding as a fraction of FTP
 RIEGEL = 1.06  # race time ~ distance ** RIEGEL
 UNIT_M = {"mi": 1609.344, "km": 1000.0, "m": 1.0}
@@ -93,6 +93,7 @@ class Settings:
     threshold pace (``race_pace``)."""
 
     easy_pace: float = 600.0 / 1609.344
+    recovery_pace: float = 600.0 / 1609.34
     threshold_pace: float = 450.0 / 1609.344
     ftp: float = 250.0
     cadence: float = 90.0
@@ -401,7 +402,7 @@ def level(target, sport, settings):
             raise ValueError("watts apply to rides")
         if t.value in RACE_M:
             return 1.0 / settings.race_pace(t.value)
-        pace = {"easy": settings.easy_pace, "jog": settings.easy_pace, "threshold": settings.threshold_pace}
+        pace = {"easy": settings.easy_pace, "recovery": settings.recovery_pace, "jog": settings.easy_pace, "threshold": settings.threshold_pace}
         return 0.0 if t.value == "rest" else 1.0 / pace[t.value]
     if t.kind == "power":
         return float(t.value)
@@ -409,7 +410,7 @@ def level(target, sport, settings):
         return t.value / 100.0 * settings.ftp
     if t.kind == "pace" or t.value in RACE_M:
         raise ValueError("a pace applies to runs")
-    return {"easy": EASY_FTP, "jog": EASY_FTP, "threshold": 1.0, "rest": 0.0}[t.value] * settings.ftp
+    return {"easy": EASY_FTP, "recovery": EASY_FTP, "jog": EASY_FTP, "threshold": 1.0, "rest": 0.0}[t.value] * settings.ftp
 
 
 def written(workout):
