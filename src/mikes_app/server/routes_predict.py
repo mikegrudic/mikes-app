@@ -37,6 +37,7 @@ TABLE_LEVEL = 68
 
 class SettingsIn(BaseModel):
     easy_pace: str | None = None  # m:ss per mile or km, the profile's unit
+    recovery_pace: str | None = None 
     threshold_pace: str | None = None
     pace_3k: str | None = None  # "" for the default (store.race_defaults)
     pace_5k: str | None = None
@@ -95,6 +96,7 @@ def settings_out(s: wk.Settings, units: str, defaults: dict) -> dict:
         race[f"pace_{k}_source"] = defaults[k][1]
     return {
         "easy_pace": _mmss(s.easy_pace * wk.UNIT_M[unit]),
+        "recovery_pace": _mmss(s.recovery_pace * wk.UNIT_M[unit]),
         "threshold_pace": _mmss(s.threshold_pace * wk.UNIT_M[unit]),
         **race,
         "pace_unit": unit,
@@ -120,6 +122,8 @@ def put_settings(pid: str, body: SettingsIn, request: Request):
     changes = {k: v for k, v in (("ftp", body.ftp_w), ("cadence", body.cadence_rpm)) if v is not None}
     if body.easy_pace is not None:
         changes["easy_pace"] = _pace(body.easy_pace, unit, "Easy pace")
+    if body.recovery_pace is not None:
+        changes["recovery_pace"] = _pace(body.easy_pace, unit, "Recovery pace")
     if body.threshold_pace is not None:
         changes["threshold_pace"] = _pace(body.threshold_pace, unit, "Threshold pace")
     for k in wk.RACE_M:

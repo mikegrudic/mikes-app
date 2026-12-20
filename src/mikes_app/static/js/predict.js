@@ -173,6 +173,7 @@ export function mount(el, ctx) {
 
   // ---- athlete settings ----
   const easyIn = h('input', { type: 'text', class: 'pred-pace', name: 'easy_pace', size: 6 });
+  const recoveryIn = h('input', { type: 'text', class: 'pred-pace', name: 'recovery_pace', size: 6 });
   const thrIn = h('input', { type: 'text', class: 'pred-pace', name: 'threshold_pace', size: 6 });
   // empty: the server's default, shown as the placeholder
   const raceIns = RACES.map((k) => h('input', { type: 'text', class: 'pred-pace', name: `pace_${k}`, size: 6 }));
@@ -181,10 +182,10 @@ export function mount(el, ctx) {
   const paceUnits = Array.from({ length: 2 + RACES.length }, () => h('span', { class: 'pred-unit' }));
   const settingsNote = h('p', { class: 'pred-hint' });
   const settingsErr = h('div', { class: 'error-text' });
-  for (const input of [easyIn, thrIn, ...raceIns, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
+  for (const input of [easyIn, recoveryIn, thrIn, ...raceIns, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
   const settingsBox = h('fieldset', {}, h('legend', {}, 'Efforts'),
-    row('Easy pace', easyIn, paceUnits[0]), row('Threshold pace', thrIn, paceUnits[1]),
-    RACES.map((k, i) => row(`${k} pace`, raceIns[i], paceUnits[2 + i])),
+    row('Easy pace', easyIn, paceUnits[0]), row('Recovery pace', recoveryIn, paceUnits[1]), row('Threshold pace', thrIn, paceUnits[2]),
+    RACES.map((k, i) => row(`${k} pace`, raceIns[i], paceUnits[3 + i])),
     row('FTP', ftpIn, h('span', { class: 'pred-unit' }, 'W')), row('Cadence', cadIn, h('span', { class: 'pred-unit' }, 'rpm')),
     settingsNote, settingsErr);
 
@@ -466,6 +467,7 @@ export function mount(el, ctx) {
   function fillSettings(s) {
     settings = s;
     easyIn.value = s.easy_pace;
+    recoveryIn.value = s.recovery_pace;
     thrIn.value = s.threshold_pace;
     RACES.forEach((k, i) => {
       raceIns[i].value = s[`pace_${k}`];
@@ -482,7 +484,7 @@ export function mount(el, ctx) {
   async function saveSettings() {
     try {
       fillSettings(await ctx.api.put(ctx.p('/predict/settings'), {
-        easy_pace: easyIn.value, threshold_pace: thrIn.value, ftp_w: Number(ftpIn.value), cadence_rpm: Number(cadIn.value),
+        easy_pace: easyIn.value, recovery_pace: recoveryIn.value, threshold_pace: thrIn.value, ftp_w: Number(ftpIn.value), cadence_rpm: Number(cadIn.value),
         ...Object.fromEntries(RACES.map((k, i) => [`pace_${k}`, raceIns[i].value])),
       }, { quiet: true }));
       settingsErr.textContent = '';
