@@ -90,10 +90,10 @@ def riegel_pace(threshold_pace, distance_m):
 @dataclass(frozen=True)
 class Settings:
     """What named efforts and percentages mean for one athlete. Paces in s/m; a race pace left None follows from
-    threshold pace (``race_pace``)."""
+    threshold pace (``race_pace``), and recovery pace left None is easy pace."""
 
     easy_pace: float = 600.0 / 1609.344
-    recovery_pace: float = 600.0 / 1609.34
+    recovery_pace: float | None = None
     threshold_pace: float = 450.0 / 1609.344
     ftp: float = 250.0
     cadence: float = 90.0
@@ -105,6 +105,10 @@ class Settings:
         """s/m for a key of RACE_M: the pace set, else Riegel's from threshold pace."""
         p = getattr(self, f"pace_{race}")
         return riegel_pace(self.threshold_pace, RACE_M[race]) if p is None else p
+
+    def recovery(self):
+        """s/m of a recovery step: the pace set, else easy pace."""
+        return self.easy_pace if self.recovery_pace is None else self.recovery_pace
 
 
 # ---------------------------------------------------------------- text format
@@ -402,7 +406,8 @@ def level(target, sport, settings):
             raise ValueError("watts apply to rides")
         if t.value in RACE_M:
             return 1.0 / settings.race_pace(t.value)
-        pace = {"easy": settings.easy_pace, "recovery": settings.recovery_pace, "jog": settings.easy_pace, "threshold": settings.threshold_pace}
+        pace = {"easy": settings.easy_pace, "jog": settings.easy_pace, "recovery": settings.recovery(),
+                "threshold": settings.threshold_pace}  # fmt: skip
         return 0.0 if t.value == "rest" else 1.0 / pace[t.value]
     if t.kind == "power":
         return float(t.value)
@@ -410,7 +415,8 @@ def level(target, sport, settings):
         return t.value / 100.0 * settings.ftp
     if t.kind == "pace" or t.value in RACE_M:
         raise ValueError("a pace applies to runs")
-    return {"easy": EASY_FTP, "recovery": EASY_FTP, "jog": EASY_FTP, "threshold": 1.0, "rest": 0.0}[t.value] * settings.ftp
+    share = {"easy": EASY_FTP, "jog": EASY_FTP, "recovery": EASY_FTP, "threshold": 1.0, "rest": 0.0}
+    return share[t.value] * settings.ftp
 
 
 def written(workout):

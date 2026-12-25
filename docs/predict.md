@@ -26,7 +26,7 @@ time, distance and number of steps. Tab indents.
 
 | Line | Means |
 | --- | --- |
-| `10min easy` | a duration, then an effort: `easy`, `jog`, `threshold`, `rest` |
+| `10min easy` | a duration, then an effort: `easy`, `jog`, `recovery`, `threshold`, `rest` |
 | `5x` | repeat the indented lines below it |
 | `  3min @ 6:30/mi` | a pace (runs), also `/km` |
 | `  3min @ 5k` | a race pace (runs): `3k`, `5k`, `10k`; also `5k pace` |
@@ -105,11 +105,12 @@ Without a fit, or efforts, the workout's line is drawn alone.
 
 ## Efforts
 
-**Easy pace**, **Threshold pace**, **3k pace**, **5k pace**, **10k pace**, **FTP** and **Cadence** are what
-named efforts and percentages mean for this profile. `jog` is the same as `easy`, and easy riding is 55 % of FTP.
-Paces are m:ss per mile or per km, the profile's unit.
+**Easy pace**, **Recovery pace**, **Threshold pace**, **3k pace**, **5k pace**, **10k pace**, **FTP** and
+**Cadence** are what named efforts and percentages mean for this profile. `jog` is the same as `easy`; on a ride,
+`easy` and `recovery` are 55 % of FTP. Paces are m:ss per mile or per km, the profile's unit.
 
-A race pace left empty takes a default, shown in grey in the field; its tooltip says where the default comes from.
+Recovery pace left empty is easy pace. A race pace left empty takes a default from threshold pace or your runs.
+Either default is shown in grey in the field; its tooltip says where the default comes from.
 A pace you type replaces it; clear the field to go back. `3k`, `5k` and `10k` are for runs; a ride that names them
 is an error.
 

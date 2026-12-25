@@ -108,6 +108,15 @@ def test_a_bad_line_shows_its_error(app):
     assert app.locator(".pred-gutter .bad").count() == 0
 
 
+def test_every_pace_shows_its_unit_and_recovery_defaults_to_easy(app):
+    open_tab(app)
+    for name in ("easy_pace", "recovery_pace", "threshold_pace", "pace_3k", "pace_5k", "pace_10k"):
+        expect(app.locator(f'.pred-side .pred-row:has(input[name="{name}"]) .pred-unit')).to_have_text("/mi")
+    recovery = app.locator('.pred-side input[name="recovery_pace"]')
+    expect(recovery).to_have_value("")
+    expect(recovery).to_have_attribute("placeholder", "10:00")
+
+
 def test_race_paces_are_kept_and_used(app):
     open_tab(app)
     fields = {k: app.locator(f'.pred-side input[name="pace_{k}"]') for k in ("3k", "5k", "10k")}

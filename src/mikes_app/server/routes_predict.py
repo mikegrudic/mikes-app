@@ -37,7 +37,7 @@ TABLE_LEVEL = 68
 
 class SettingsIn(BaseModel):
     easy_pace: str | None = None  # m:ss per mile or km, the profile's unit
-    recovery_pace: str | None = None 
+    recovery_pace: str | None = None  # "" for easy pace
     threshold_pace: str | None = None
     pace_3k: str | None = None  # "" for the default (store.race_defaults)
     pace_5k: str | None = None
@@ -86,7 +86,8 @@ def _pace(text: str, unit: str, what: str) -> float:
 
 def settings_out(s: wk.Settings, units: str, defaults: dict) -> dict:
     """Paces as m:ss in the profile's unit. A race pace is "" when unset; ``pace_<race>_derived`` is the pace it then
-    takes, from ``defaults`` (``store.race_defaults``), and ``pace_<race>_source`` where that comes from."""
+    takes, from ``defaults`` (``store.race_defaults``), and ``pace_<race>_source`` where that comes from. Recovery
+    pace is "" when unset, and ``recovery_pace_derived`` (easy pace) is the pace it then takes."""
     unit = pace_unit(units)
     race = {}
     for k in wk.RACE_M:
@@ -96,7 +97,8 @@ def settings_out(s: wk.Settings, units: str, defaults: dict) -> dict:
         race[f"pace_{k}_source"] = defaults[k][1]
     return {
         "easy_pace": _mmss(s.easy_pace * wk.UNIT_M[unit]),
-        "recovery_pace": _mmss(s.recovery_pace * wk.UNIT_M[unit]),
+        "recovery_pace": "" if s.recovery_pace is None else _mmss(s.recovery_pace * wk.UNIT_M[unit]),
+        "recovery_pace_derived": _mmss(s.easy_pace * wk.UNIT_M[unit]),
         "threshold_pace": _mmss(s.threshold_pace * wk.UNIT_M[unit]),
         **race,
         "pace_unit": unit,
@@ -123,7 +125,8 @@ def put_settings(pid: str, body: SettingsIn, request: Request):
     if body.easy_pace is not None:
         changes["easy_pace"] = _pace(body.easy_pace, unit, "Easy pace")
     if body.recovery_pace is not None:
-        changes["recovery_pace"] = _pace(body.easy_pace, unit, "Recovery pace")
+        text = body.recovery_pace
+        changes["recovery_pace"] = _pace(text, unit, "Recovery pace") if text.strip() else None
     if body.threshold_pace is not None:
         changes["threshold_pace"] = _pace(body.threshold_pace, unit, "Threshold pace")
     for k in wk.RACE_M:

@@ -6,7 +6,7 @@ import { chart, VGA } from './chart.js';
 import { openRoute } from './routes.js';
 
 const SYNTAX = [
-  ['10min easy', 'a duration, then an effort: easy, jog, threshold, rest'],
+  ['10min easy', 'a duration, then an effort: easy, jog, recovery, threshold, rest'],
   ['5x', 'repeat the indented lines below it'],
   ['  3min @ 6:30/mi', 'a pace (runs), also /km'],
   ['  3min @ 5k', 'a race pace (runs): 3k, 5k, 10k'],
@@ -179,7 +179,7 @@ export function mount(el, ctx) {
   const raceIns = RACES.map((k) => h('input', { type: 'text', class: 'pred-pace', name: `pace_${k}`, size: 6 }));
   const ftpIn = h('input', { type: 'number', class: 'pred-num', name: 'ftp_w', min: 50, max: 2000, step: 1 });
   const cadIn = h('input', { type: 'number', class: 'pred-num', name: 'cadence_rpm', min: 30, max: 200, step: 1 });
-  const paceUnits = Array.from({ length: 2 + RACES.length }, () => h('span', { class: 'pred-unit' }));
+  const paceUnits = Array.from({ length: 3 + RACES.length }, () => h('span', { class: 'pred-unit' }));
   const settingsNote = h('p', { class: 'pred-hint' });
   const settingsErr = h('div', { class: 'error-text' });
   for (const input of [easyIn, recoveryIn, thrIn, ...raceIns, ftpIn, cadIn]) input.addEventListener('change', () => saveSettings());
@@ -468,6 +468,8 @@ export function mount(el, ctx) {
     settings = s;
     easyIn.value = s.easy_pace;
     recoveryIn.value = s.recovery_pace;
+    recoveryIn.placeholder = s.recovery_pace_derived;
+    recoveryIn.title = `Default ${s.recovery_pace_derived} /${s.pace_unit}: easy pace`;
     thrIn.value = s.threshold_pace;
     RACES.forEach((k, i) => {
       raceIns[i].value = s[`pace_${k}`];
@@ -477,7 +479,7 @@ export function mount(el, ctx) {
     ftpIn.value = s.ftp_w;
     cadIn.value = s.cadence_rpm;
     for (const u of paceUnits) u.textContent = `/${s.pace_unit}`;
-    settingsNote.textContent = `Named efforts and % use these. An empty race pace takes the grey default; its tooltip says where that comes from. ${s.easy_ride_str}.`;
+    settingsNote.textContent = `Named efforts and % use these. An empty recovery or race pace takes the grey default; its tooltip says where that comes from. ${s.easy_ride_str}.`;
     if (!dateIn.value) dateIn.value = s.today;
   }
 

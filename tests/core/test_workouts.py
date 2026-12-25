@@ -1,6 +1,7 @@
 """Workout text format, flattening, and the Zwift and FIT importers."""
 
 import datetime
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -179,10 +180,11 @@ def test_a_set_race_pace_overrides_riegel():
 
 def test_level_of_each_named_effort():
     s = Settings(easy_pace=600 / MI, threshold_pace=450 / MI, pace_3k=390 / MI)
-    want = {"easy": MI / 600, "jog": MI / 600, "threshold": MI / 450, "rest": 0.0, "3k": MI / 390,
-            "5k": 1 / s.race_pace("5k"), "10k": 1 / s.race_pace("10k")}  # fmt: skip
+    want = {"easy": MI / 600, "jog": MI / 600, "recovery": MI / 600, "threshold": MI / 450, "rest": 0.0,
+            "3k": MI / 390, "5k": 1 / s.race_pace("5k"), "10k": 1 / s.race_pace("10k")}  # fmt: skip
     assert set(want) == set(EFFORTS)
-    assert {k: level(effort(k), "run", s) for k in EFFORTS} == pytest.approx(want)
+    assert {k: level(effort(k), "run", s) for k in EFFORTS} == pytest.approx(want)  # recovery unset: easy pace
+    assert level(effort("recovery"), "run", replace(s, recovery_pace=660 / MI)) == pytest.approx(MI / 660)
     assert MI / 450 < want["10k"] < want["5k"] < want["3k"]
     for k in RACE_M:
         with pytest.raises(ValueError, match="runs"):

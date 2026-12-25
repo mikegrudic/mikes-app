@@ -146,6 +146,24 @@ def test_settings(client):
     assert client.get("/api/p/alex/predict/settings").json()["easy_pace"] == "6:13"
 
 
+def test_recovery_pace_setting(client):
+    """Unset, recovery is easy pace; set, it is its own; cleared, easy again."""
+    url = "/api/p/me/predict/settings"
+
+    def recovery():
+        r = client.post("/api/p/me/workouts/parse", json={"sport": "run", "text": "10min recovery\n"}).json()
+        return r["steps"][0]["target_str"]
+
+    s = client.get(url).json()
+    assert (s["recovery_pace"], s["recovery_pace_derived"]) == ("", "10:00")
+    s = client.put(url, json={"easy_pace": "9:00", "recovery_pace": "11:30"}).json()
+    assert (s["easy_pace"], s["recovery_pace"]) == ("9:00", "11:30")
+    assert recovery() == "recovery: 11:30 /mi"
+    s = client.put(url, json={"recovery_pace": ""}).json()
+    assert (s["recovery_pace"], s["recovery_pace_derived"]) == ("", "9:00")
+    assert recovery() == "recovery: 9:00 /mi"
+
+
 RACES = ("pace_3k", "pace_5k", "pace_10k")
 
 
