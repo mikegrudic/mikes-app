@@ -420,6 +420,7 @@ AUTO_MARGIN_S = 5.0  # neighbours go too: speed is a +-2 s difference, so a glit
 # The watch records the strap's heart rate while it trusts the strap, else the wrist sensor's. A recorded value
 # this far from a strap reading in the same record means one of the two is wrong, and the file does not say which.
 SENSOR_GAP_BPM = 10.0
+HR_RULES = {"hr", "sensors"}  # rules that judge the heart rate alone
 
 
 def off_strap(cols: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -438,7 +439,7 @@ def detect(s: S.Session) -> list[dict]:
     """Stretches of a loaded session that cannot be real, or whose heart rate the watch's sensors disagree on
     (``off_strap``, for a session from ``load_session``): [{"from", "to", "reason", "auto": True}], seconds from the
     first record. Each offending sample is widened by AUTO_MARGIN_S and overlapping ones merged; the reason names
-    the worst value of each rule in the stretch."""
+    the worst value of each rule in the stretch, and ``hr_only`` says whether only heart-rate rules found it."""
     t = np.asarray(s.t, float)
     found = []  # (time, rule, value, badness)
     hr = np.asarray(s.hr, float)
@@ -469,6 +470,7 @@ def detect(s: S.Session) -> list[dict]:
             worst[-1][rule] = (value, badness)
     for r, w in zip(out, worst, strict=True):
         r["reason"] = "; ".join(text[k].format(w[k][0]).replace("-", "−") for k in text if k in w)
+        r["hr_only"] = set(w) <= HR_RULES
     return out
 
 

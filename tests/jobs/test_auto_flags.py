@@ -50,6 +50,7 @@ def test_each_rule_fires_on_its_sample_and_margin():
         (695.0, 705.0, "vertical speed −2.4 m/s"),
     ]
     assert all(r["auto"] for r in out)
+    assert [r["hr_only"] for r in out] == [True, True, False, False, True, False, False]
     # at the bounds nothing fires: a sprint, a wall of a hill, a low or high but human heart rate
     hr[:], v[:], g[:] = 140.0, 3.0, 0.0
     hr[10], hr[20], v[30], g[40], g[50] = A.HR_MIN_BPM, A.HR_MAX_BPM, A.MAX_RUN_SPEED, A.MAX_GRADE_PCT, -99.0

@@ -1,5 +1,6 @@
 """Basic statistics of one activity (distance, times, pace and GAP, climb, heart rate, power, cadence), computed on
 the session as the Sessions view loads it: without the stretches flagged as bad data or detected (``A.detect``).
+A stretch detected by heart-rate rules alone is left out of the heart rate only; the other numbers keep it.
 
 Moving time is the recording's time without pauses: hrmodel's loading takes a step of more than ``S.GAP_S`` between
 records as a pause, and a removed stretch the same way. Each record's value holds until the next record, so every
@@ -91,14 +92,20 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
     sport = row["sport"]
     params = meta["params"] if meta["sport"] == sport == "run" else None
     full = A.load_session(root, pid, aid, *((F.grade_window(params), F.run_speed(params)) if params else ()))
-    spans = A.all_spans(A.bad_spans(root, pid).get(aid, []), A.detect(full))
-    s = A.drop_bad(full, spans)
+    manual, auto = A.bad_spans(root, pid).get(aid, []), A.detect(full)
+    spans = A.all_spans(manual, [r for r in auto if not r["hr_only"]])  # left out of every number
+    hr_spans = A.all_spans(manual, auto)  # left out of the heart rate's
+    s, hs = A.drop_bad(full, spans), A.drop_bad(full, hr_spans)
     idx = np.searchsorted(full.t, s.t)  # the records kept, in the decoded file's order
     _, cols = S.decode_cached(A.raw_path(root, pid, aid), A.session_cache(root, pid))
     n = len(full.t)
-    w = weights(s)
+    w, hw = weights(s), weights(hs)
     moving = float(np.sum(w))
     end = float(full.t[-1]) if n else 0.0
+
+    def covered(sp):
+        return float(sum(max(0.0, min(b, end) - max(a, 0.0)) for a, b in sp))
+
     out = {
         "sport": sport,
         "surface": row.get("surface"),
@@ -109,9 +116,10 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
         "place_state": row.get("place_state"),
         "moving_s": moving,
         "elapsed_s": end,
-        "excluded_s": float(sum(max(0.0, min(b, end) - max(a, 0.0)) for a, b in spans)),
-        "hr_avg": time_mean(s.hr, w),
-        "hr_max": float(np.nanmax(s.hr)) if np.isfinite(s.hr).any() else None,
+        "excluded_s": covered(spans),
+        "hr_excluded_s": covered(hr_spans) - covered(spans),  # more, from the heart rate only
+        "hr_avg": time_mean(hs.hr, hw),
+        "hr_max": float(np.nanmax(hs.hr)) if np.isfinite(hs.hr).any() else None,
         "distance_m": None,
         "speed": None,
         "gain_m": None,

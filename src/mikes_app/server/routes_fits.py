@@ -1121,7 +1121,8 @@ def watts(v) -> str:
 
 def stats_rows(st: dict, units: str) -> list[dict]:
     """The activity box of the Sessions view: label, value and tooltip of each row."""
-    moving = ("Recording time without pauses and without the stretches flagged as bad data or found automatically. "
+    moving = ("Recording time without pauses and without the stretches flagged as bad data or found automatically, "
+              "except those found for heart rate alone. "
               f"A pause is a gap of more than {GAP_S:.0f} s between records, as in the model.")  # fmt: skip
     rows = []
     if st["place_state"] not in (None, "none"):  # an activity with no GPS start has no row, as without distance
@@ -1162,7 +1163,8 @@ def stats_rows(st: dict, units: str) -> list[dict]:
             sp, unit = speed_disp(st["speed"], units)
             rows.append({"label": "Avg speed", "value": num(float(sp), ".1f", unit), "tip": "Distance ÷ moving time."})
     rows.append({"label": "HR avg / max", "value": pair(hr_str(st["hr_avg"]), hr_str(st["hr_max"])),
-                 "tip": "Time-average over the moving time; the highest record."})  # fmt: skip
+                 "tip": "Time-average over the moving time, without the stretches found for heart rate alone too; "
+                        "the highest record."})  # fmt: skip
     if st["sport"] == "run":
         src = {"sport": "run", "strap_frac": st["strap_frac"]}
         rows.append({"label": "HR source", "value": st["hr_source"] or fmt.MISSING, "tip": hr_source_tip(src)
@@ -1184,7 +1186,10 @@ def session_stats(pid: str, fid: str, aid: str, request: Request):
     """Basic statistics of one activity, of either sport, as the Sessions view loads it (see
     ``mikes_app.store.session_stats``); GAP under the fit when it is a run fit with a grade factor."""
     st = SS.session_stats(_root(request), pid, fid, A.check_aid(aid))
-    note = f"Excludes {fmt.duration(st['excluded_s'])} flagged as bad data." if st["excluded_s"] > 0 else None
+    parts = [f"Excludes {fmt.duration(st['excluded_s'])} flagged as bad data."] if st["excluded_s"] > 0 else []
+    if st["hr_excluded_s"] > 0:
+        parts.append(f"Heart rate also excludes {fmt.duration(st['hr_excluded_s'])} found bad for heart rate alone.")
+    note = " ".join(parts) or None
     return NumpyJSONResponse({"id": aid, "values": st, "rows": stats_rows(st, _units(request, pid)), "note": note})
 
 

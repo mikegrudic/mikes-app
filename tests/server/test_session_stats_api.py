@@ -92,12 +92,13 @@ def known_ride():
 
 
 FLAG = (300.0, 430.0)  # 2:10
+HR_GLITCH = (900.0, 910.0)  # heart rate no person reaches; detected with AUTO_MARGIN_S on each side
 
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
     """A profile with three synthetic runs and a run fit of them, three rides and a ride fit, and the known run
-    (500, and 501 with a stretch flagged) and ride (600)."""
+    (500, 501 with a stretch flagged, 502 with a heart-rate glitch) and ride (600)."""
     root = tmp_path_factory.mktemp("stats")
     create_profile(root, "Me", pid="me")
     runs = fx.seed_runs(root, "me", 3)
@@ -112,6 +113,10 @@ def lib(tmp_path_factory):
     out = A.add_files(root, "me", [("500_ACTIVITY.fit", data), ("501_ACTIVITY.fit", again), ("600_ACTIVITY.fit", ride)])
     assert not out["skipped"]
     A.annotate(root, "me", "501", bad=[{"from": FLAG[0], "to": FLAG[1], "reason": "strap"}])
+    glitch = dict(cols, hr=cols["hr"].copy())
+    glitch["hr"][(cols["t"] >= HR_GLITCH[0]) & (cols["t"] < HR_GLITCH[1])] = 252.0
+    out = A.add_files(root, "me", [("502_ACTIVITY.fit", fit_bytes(glitch, fx.T0 + timedelta(days=13)))])
+    assert not out["skipped"]
     with TestClient(create_app(root)) as c:
         yield {"root": root, "c": c, "run_fid": run_fid, "ride_fid": ride_fid, "cols": cols, "truth": truth,
                "fit": data}  # fmt: skip
@@ -193,6 +198,23 @@ def test_a_flagged_stretch_is_left_out_and_noted(lib):
     assert v["hr_avg"] == pytest.approx((c["hr"][:-1] * step)[ok].sum() / step[ok].sum(), abs=1e-6)
     assert v["elapsed_s"] == 2520 and v["excluded_s"] == pytest.approx(130)
     assert j["note"] == "Excludes 2:10 flagged as bad data."
+
+
+def test_a_heart_rate_glitch_is_left_out_of_the_heart_rate_only(lib):
+    """A stretch detected for heart rate alone: distance, times, pace, GAP, climb and cadence keep it."""
+    j, v, _ = stats(lib, "502", lib["run_fid"])
+    _, clean, _ = stats(lib, "500", lib["run_fid"])
+    for k in ("moving_s", "distance_m", "speed", "gap_speed", "gain_m", "loss_m", "cadence"):
+        assert v[k] == pytest.approx(clean[k], rel=1e-12), k
+    c = lib["cols"]
+    t = c["t"]
+    lo, hi = HR_GLITCH[0] - A.AUTO_MARGIN_S, HR_GLITCH[1] - 1 + A.AUTO_MARGIN_S
+    ok = moving_pairs(t, (lo, hi))
+    step = np.diff(t)
+    assert v["hr_avg"] == pytest.approx((c["hr"][:-1] * step)[ok].sum() / step[ok].sum(), abs=1e-6)
+    assert v["hr_max"] == 178
+    assert v["excluded_s"] == 0 and v["hr_excluded_s"] == pytest.approx(hi - lo)
+    assert j["note"] == f"Heart rate also excludes {fmt.duration(hi - lo)} found bad for heart rate alone."
 
 
 def test_ride_statistics(lib):
