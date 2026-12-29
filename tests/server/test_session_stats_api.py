@@ -21,6 +21,7 @@ from mikes_app.core.fit_course import FIT_EPOCH_UNIX, _crc, _message
 from mikes_app.server import fmt
 from mikes_app.server.app import create_app
 from mikes_app.store import activities as A
+from mikes_app.store import session_stats as SS
 from mikes_app.store.efforts import Source
 from mikes_app.store.profiles import create_profile
 
@@ -97,6 +98,20 @@ def known_ride():
     return {"t": t, "hr": hr, "power": w, "cadence": cad, "speed": np.full(len(t), 8.0), "distance": 8.0 * t}
 
 
+def hill_repeats(reps=6, seed=3):
+    """(columns, lap starts) of 1 min up at +11 % and 1 min down at -11 %, a lap pressed at each turnaround."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(0, 120 * reps + 1, dtype=float)
+    up = (t // 60) % 2 == 0
+    v = np.where(up, 2.3, 3.0)
+    dd = np.r_[0.0, v[1:]]
+    d = np.cumsum(dd)
+    alt = 100 + np.cumsum(np.where(up, 0.11, -0.11) * dd) + rng.normal(0, 0.15, len(t))
+    hr = np.round(140 + 10 * np.sin(t / 30))
+    cols = {"t": t, "hr": hr, "distance": d, "speed": v, "altitude": alt, "cadence": np.full(len(t), 85.0)}
+    return cols, tuple(range(0, 120 * reps, 60))
+
+
 FLAG = (300.0, 430.0)  # 2:10
 HR_GLITCH = (900.0, 910.0)  # heart rate no person reaches; detected with AUTO_MARGIN_S on each side
 LAPS = (0, 600, PAUSE_AT + PAUSE_S, 1920)  # flat, the climb and the pause, the descent, flat
@@ -105,7 +120,8 @@ LAPS = (0, 600, PAUSE_AT + PAUSE_S, 1920)  # flat, the climb and the pause, the 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
     """A profile with three synthetic runs and a run fit of them, three rides and a ride fit, and the known run
-    (500, 501 with a stretch flagged, 502 with a heart-rate glitch, 503 with laps) and ride (600)."""
+    (500, 501 with a stretch flagged, 502 with a heart-rate glitch, 503 with laps), hill repeats with a lap
+    at each turnaround (504), and ride (600)."""
     root = tmp_path_factory.mktemp("stats")
     create_profile(root, "Me", pid="me")
     runs = fx.seed_runs(root, "me", 3)
@@ -123,8 +139,10 @@ def lib(tmp_path_factory):
     glitch = dict(cols, hr=cols["hr"].copy())
     glitch["hr"][(cols["t"] >= HR_GLITCH[0]) & (cols["t"] < HR_GLITCH[1])] = 252.0
     lapped = fit_bytes(cols, fx.T0 + timedelta(days=14), laps=LAPS)
+    reps, rep_laps = hill_repeats()
     out = A.add_files(root, "me", [("502_ACTIVITY.fit", fit_bytes(glitch, fx.T0 + timedelta(days=13))),
-                                   ("503_ACTIVITY.fit", lapped)])  # fmt: skip
+                                   ("503_ACTIVITY.fit", lapped),
+                                   ("504_ACTIVITY.fit", fit_bytes(reps, fx.T0 + timedelta(days=15), laps=rep_laps))])  # fmt: skip
     assert not out["skipped"]
     with TestClient(create_app(root)) as c:
         yield {"root": root, "c": c, "run_fid": run_fid, "ride_fid": ride_fid, "cols": cols, "truth": truth,
@@ -259,6 +277,38 @@ def test_laps_split_the_activity(lib):
     # without lap messages, no table
     j, v, _ = stats(lib, "500", lib["run_fid"])
     assert v["laps"] == [] and j["laps"] is None
+
+
+def test_gap_fits_the_grade_within_each_lap(lib):
+    """In one lap the grade is hrmodel's; with laps, a lap on one steady grade gets that grade's factor throughout,
+    where a window reaching across its ends would blend in the flat, the pause and the descent beside it."""
+    root, fid = lib["root"], lib["run_fid"]
+    src = Source(root, "me", fid)
+    s = src.session("500")
+    _, cols = SS.S.decode_cached(A.raw_path(root, "me", "500"), A.session_cache(root, "me"))
+    dist, alt = SS.track(cols, len(s.t))
+    assert np.array_equal(SS.lap_grade(dist, alt, s.t, [0.0], s.grade_half_m), s.channels["g"])
+    _, v, _ = stats(lib, "503", fid)
+    th = src.fit.theta
+
+    def f(g):
+        return float(np.asarray(src.factor(th, np.array([g])))[0])
+
+    for lap, g in zip(v["laps"][1:3], (6.0, -4.0), strict=True):
+        assert lap["gap_speed"] / lap["speed"] == pytest.approx(f(g), rel=3e-3)
+    # 1 min repeats: hrmodel's grade, its window across each turnaround, misses by far more
+    _, v, _ = stats(lib, "504", fid)
+    s4 = src.session("504")
+    effort, w = src.effort(s4), SS.weights(s4)
+    within, across = [], []
+    for k, lap in enumerate(v["laps"]):
+        g = 11.0 if k % 2 == 0 else -11.0
+        m = (s4.t >= lap["from_s"]) & (s4.t < lap["to_s"])
+        within.append(lap["gap_speed"] / lap["speed"] / f(g) - 1)
+        across.append(SS.time_mean(effort, w, m) / lap["speed"] / f(g) - 1)
+    # within: off by at most the one 1 s step past each turnaround the lap holds
+    assert np.max(np.abs(within)) < 0.015 and np.mean(np.abs(within)) < 0.005, within
+    assert np.mean(np.abs(across)) > 0.025 and max(across[0::2]) < 0 < min(across[1::2]), across  # climbs too easy
 
 
 def test_the_share_data_carries_the_laps(lib):

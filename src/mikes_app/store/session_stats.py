@@ -5,8 +5,12 @@ A stretch detected by heart-rate rules alone is left out of the heart rate only;
 Moving time is the recording's time without pauses: hrmodel's loading takes a step of more than ``S.GAP_S`` between
 records as a pause, and a removed stretch the same way. Each record's value holds until the next record, so every
 average is a time-average over the moving time, and distance and climb count only the steps inside it.
+
+GAP takes the grade fitted within each lap (``lap_grade``), so a repeat's turnaround at a lap press is not smoothed
+over; detection, the fits and Best efforts keep hrmodel's grade.
 """
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -136,6 +140,7 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
         out["distance_m"] = float(d[-1] - d[0]) if len(d) else 0.0
         out["speed"] = out["distance_m"] / moving if moving > 0 else None
     effort = power = None
+    starts = A.lap_starts(root, pid, aid)
     if sport == "run":
         if a is not None:
             out["gain_m"], out["loss_m"] = climb(a)
@@ -146,7 +151,11 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
             out["cadence"] = time_mean(spm, w, spm > 0)
         surface = row.get("surface")
         labels = F.labels_for(root, pid, aid, meta["params"], surface) if params else None
-        gap, effort = _gap(root, pid, fid, meta, F.mark_surface(s, surface, labels))
+        sg = s
+        if len(starts) > 1 and dist is not None and alt is not None:
+            g = lap_grade(dist, alt, full.t, starts, full.grade_half_m)[idx]
+            sg = dataclasses.replace(s, channels={**s.channels, "g": g})
+        gap, effort = _gap(root, pid, fid, meta, F.mark_surface(sg, surface, labels))
         out.update(gap)
         if effort is not None:
             out["gap_speed"] = time_mean(effort, w)
@@ -156,9 +165,19 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
         out["power_max"] = float(np.max(power)) if len(power) else None
         out["work_kj"] = float(np.sum(power * w)) / 1000
         out["cadence"] = time_mean(cad, w, cad > 0)
-    starts = A.lap_starts(root, pid, aid)
     out["laps"] = laps(starts, end, s, hs, w, hw, d, a, effort, power) if len(starts) > 1 else []
     return out
+
+
+def lap_grade(dist, alt, t, starts, half_m) -> np.ndarray:
+    """Grade (%) at each record as ``hrmodel.sessions.load_run`` fits it (slope of altitude against distance over
+    +-half_m), but within each lap: at a lap press, often a repeat's turnaround, the window does not reach across
+    into the slope on the other side."""
+    g = np.empty(len(t))
+    edges = np.searchsorted(t, starts[1:])  # each later lap's first record
+    for lo, hi in zip(np.r_[0, edges], np.r_[edges, len(t)], strict=True):
+        g[lo:hi] = S.centered_slope(dist[lo:hi], alt[lo:hi], half_m)
+    return g
 
 
 def laps(starts, end, s, hs, w, hw, d, a, effort, power) -> list[dict]:

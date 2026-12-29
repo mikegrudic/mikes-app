@@ -114,7 +114,10 @@ Stretches flagged as bad data are left out of the heart rate and the pace.
 
 **Laps**, under **Activity** when the watch recorded two or more (lap button or auto lap), gives each lap's distance,
 pace, GAP, grade (net climb ÷ distance), heart rate and gain, counted as **Activity** counts them; a lap holds the
-records from its start to the next lap's, so the laps' distances and times add up to the activity's. A lap's
+records from its start to the next lap's, so the laps' distances and times add up to the activity's. In a run with
+laps, GAP here and in **Activity** takes the grade fitted within each lap: the ±window never reaches across a lap
+press, so a repeat's turnaround is not smoothed into the climb (on 1-minute repeats that window made the climbs
+about 4 % too easy). The plots, the fits and Best efforts keep the grade fitted across lap presses. A lap's
 tooltip gives its moving time; a click zooms the plots to it. **Laps image…** (a run, under a run fit) saves the
 table, with each lap's time, as a picture 1080 pixels wide and as tall as its rows need.
 

@@ -1139,7 +1139,8 @@ def stats_rows(st: dict, units: str) -> list[dict]:
         speed, gap = st["speed"], st["gap_speed"]
         if st["gap_fit"]:
             g = st["gap_fit"]
-            gap_tip = ("Time-average over the moving time of speed × the grade factor, as Best efforts computes it.\n"
+            gap_tip = ("Time-average over the moving time of speed × the grade factor, as Best efforts computes it, "
+                       "but with the grade fitted within each lap, so a turnaround at a lap press is not smoothed over.\n"
                        f"Grade factor of the fit “{g['name']}” ({date_str(g['created'])}).")  # fmt: skip
         else:
             gap_tip = f"No grade-adjusted pace: {st['gap_missing']}."
@@ -1203,7 +1204,7 @@ def laps_table(st: dict, units: str) -> dict | None:
     if run:
         pu = "/mi" if imperial else "/km"
         cols += [("Pace", pu, "Distance ÷ moving time."),
-                 ("GAP", pu, "Time-average of speed × the grade factor, as for the activity."),
+                 ("GAP", pu, "Time-average of speed × the grade factor, the grade fitted within the lap."),
                  ("Grade", "%", "Net climb ÷ distance.")]  # fmt: skip
     else:
         cols += [("Speed", "mph" if imperial else "km/h", "Distance ÷ moving time."),
