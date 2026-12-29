@@ -141,6 +141,16 @@ body.phone .m-eqbox { grid-template-columns: minmax(0, 1fr); } /* the list under
 .m-status.out-of-sample { background: #ffffe1; }
 .m-sessstats fieldset, .m-sessnums fieldset, .m-sessown fieldset, .m-sessbad fieldset { margin: 0; }
 .m-sessown:empty { display: none; }
+/* laps: a compact table that scrolls sideways when the column is narrow */
+.m-sessstats .m-laps { margin-top: 4px; }
+.m-lapscroll { overflow-x: auto; }
+.m-laptable { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.m-laptable th, .m-laptable td { padding: 0 3px; text-align: right; white-space: nowrap; }
+.m-laptable th { font-weight: bold; vertical-align: bottom; }
+.m-lapunit { font-weight: normal; color: var(--shadow); }
+.m-laptable tbody tr:nth-child(even) { background: #f0f0f0; }
+.m-laptable tr.m-lapzoom { cursor: pointer; }
+.m-laptable tr.m-lapzoom:hover { background: #000080; color: #fff; }
 /* stretches flagged as bad data: in the side column, and marked where a fit no longer matches them */
 .m-badlist { width: 100%; border-collapse: collapse; }
 .m-badlist td { vertical-align: top; padding: 1px 0; }

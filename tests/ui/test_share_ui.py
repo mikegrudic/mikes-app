@@ -85,3 +85,51 @@ def test_medals_on_the_session_and_its_share_image(model, tmp_path):
     img = Image.open(dl.value.path())
     img.save(tmp_path / "share.png")
     assert pixels(img, (255, 215, 0)) > 300  # the medal's gold
+
+
+_st_spec = importlib.util.spec_from_file_location(
+    "stats_api", Path(__file__).parents[1] / "server/test_session_stats_api.py"
+)
+st = importlib.util.module_from_spec(_st_spec)
+_st_spec.loader.exec_module(st)
+
+
+def test_laps_table_and_its_image(model, tmp_path):
+    """The known run with four laps, the newest session: a Laps box under the activity's, a click on a lap zooms
+    the plots to it, and Laps image… saves the table as a PNG as tall as its rows need."""
+    cols, _ = st.known_run()
+    data = st.fit_bytes(cols, fx.T0 + timedelta(days=60), laps=st.LAPS)
+    fx.A.add_files(tmp_path / "data", "me", [("95_ACTIVITY.fit", data)])
+    model.reload()
+    model.get_by_role("tab", name="Data and Modeling", exact=True).click()
+    model.get_by_role("tab", name="Sessions").click()
+    rows = mu.rows(model, ".m-perf")
+    rows.first.wait_for()
+    dates = [rows.nth(i).locator("td").first.inner_text() for i in range(rows.count())]
+    rows.nth(dates.index(max(dates))).click()
+    model.locator(".m-hr canvas").first.wait_for()
+    laps = model.locator(".m-sessstats .m-laps")
+    laps.locator("tbody tr").first.wait_for()
+    assert laps.locator("tbody tr").count() == 4
+    assert [x.split("\n")[0] for x in laps.locator("thead th").all_inner_texts()] == [
+        "Lap",
+        "Dist",
+        "Pace",
+        "GAP",
+        "Grade",
+        "HR",
+        "Gain",
+    ]  # Time in the row's tooltip
+    assert laps.locator("thead th").nth(2).inner_text() == "Pace\n/mi"
+    assert laps.locator("tbody tr").nth(1).locator("td").nth(4).inner_text().startswith("+6.")
+    assert laps.locator("tbody tr").nth(1).get_attribute("title").startswith("Lap 2: 10:00 moving.")
+    model.locator(".m-sessside").screenshot(path=str(tmp_path / "laps.png"))
+    laps.locator("tbody tr").nth(1).click()
+    assert model.locator(".m-res").first.evaluate("e => e.chart.xRange()") == [10, 22]  # minutes; the plots together
+    with model.expect_download() as dl:
+        laps.get_by_role("button", name="Laps image…").click()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} run laps\.png", dl.value.suggested_filename)
+    img = Image.open(dl.value.path())
+    img.save(tmp_path / "laps_share.png")
+    assert img.size[0] == 1080 and 400 < img.size[1] < 1350  # four rows
+    assert pixels(img, VGA["navy"]) > 50_000 and pixels(img, VGA["white"], 100) > 100_000

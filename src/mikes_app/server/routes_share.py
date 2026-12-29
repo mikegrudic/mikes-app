@@ -18,7 +18,7 @@ from mikes_app.server.jsonutil import NumpyJSONResponse
 from mikes_app.server.pace import STOPPED_M_PER_S, moving_pace, pace_axis
 from mikes_app.server.routes_activities import date_str
 from mikes_app.server.routes_efforts import medals_out
-from mikes_app.server.routes_fits import bpm, stats_rows
+from mikes_app.server.routes_fits import bpm, laps_table, stats_rows
 from mikes_app.server.routes_workouts import pace_unit
 from mikes_app.store import activities as A
 from mikes_app.store import fits as F
@@ -247,6 +247,8 @@ def share(pid: str, fid: str, aid: str, request: Request):
         "id": aid,
         "title": date_str(row.get("start")) + (f" · {place}" if place else ""),
         "filename": filename(row.get("start"), place),
+        "laps": laps_table(st, units),
+        "laps_filename": filename(row.get("start"), place)[: -len(".png")] + " laps.png",
         "stats": [{"label": k, **dict(zip(("value", "unit"), split_unit(t)))} for k, t in stats],
         "medals": [m["name"] for m in medals_out(root, pid, fid, aid, units)["medals"]],
         "model_lines": [f"Model error {bpm(rms, '.2f')} RMS ({sample}), {SCORED}", f"Fit: {meta.get('name') or fid}"],

@@ -511,6 +511,46 @@ def auto_stretches(root: Path, pid: str, aid: str, grade_half_m=None, speed=None
     return auto
 
 
+# --- laps ---------------------------------------------------------------------------------------------------
+
+
+def lap_starts(root: Path, pid: str, aid: str) -> list[float]:
+    """Start times of the activity's laps (the FIT file's lap messages), seconds from the first record, sorted;
+    empty for a file without laps or one fitparse cannot read. Cached in ``cache/laps.json`` by file."""
+    p = raw_path(root, pid, aid)
+    st = p.stat()
+    key = [st.st_size, st.st_mtime_ns]
+    path = cache_dir(root, pid) / "laps.json"
+    try:
+        cache = read_json(path)
+    except (NotFound, ValueError):
+        cache = {}
+    hit = cache.get(aid)
+    if hit and hit.get("key") == key:
+        return hit["starts"]
+    import warnings
+
+    import fitparse
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # fitparse calls datetime.utcfromtimestamp
+            times = [m.get_value("start_time") for m in fitparse.FitFile(str(p)).get_messages("lap")]
+    except Exception:  # fitparse raises several exception types for a bad file
+        times = []
+    _, cols = S.decode_cached(p, session_cache(root, pid))
+    t0 = float(cols["timestamp"][0]) if len(cols["timestamp"]) else 0.0
+    starts = sorted(round(x.replace(tzinfo=UTC).timestamp() - t0, 1) for x in times if x is not None)  # naive UTC
+    with _lock:
+        try:
+            cache = read_json(path)
+        except (NotFound, ValueError):
+            cache = {}
+        cache[aid] = {"key": key, "starts": starts}
+        write_json(path, cache)
+    return starts
+
+
 # --- adding files -------------------------------------------------------------------------------------------
 
 

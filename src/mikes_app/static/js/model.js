@@ -641,8 +641,21 @@ export async function mount(el, ctx) {
     const medalRow = h('div', { class: 'm-medals', hidden: true });
     clear(sessStats, h('fieldset', {}, h('legend', {}, 'Activity'), kv(s.rows), medalRow, s.note ? h('p', { class: 'm-note' }, s.note) : null,
       h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-sendroute', title: SEND_TIP, onclick: () => sendToRoutes(aid) }, 'Send to routes'),
-        runFit ? h('button', { type: 'button', class: 'm-share', title: SHARE_TIP, onclick: (ev) => share(ev.currentTarget, fid, aid) }, 'Share image…') : null)));
+        runFit ? h('button', { type: 'button', class: 'm-share', title: SHARE_TIP, onclick: (ev) => share(ev.currentTarget, fid, aid) }, 'Share image…') : null)),
+    s.laps ? lapsBox(s.laps, sameSport, runFit ? (ev) => share(ev.currentTarget, fid, aid, { laps: true }) : null) : null);
     if (sameSport) drawMedals(medalRow, aid, fid, token);
+  }
+
+  // The watch's laps; a click on one zooms the plots to it when they show this session.
+  function lapsBox(t, plotted, onShare) {
+    const zoom = (r) => charts.get('hr')?.zoomTo(r.from_min, r.to_min);
+    const show = t.columns.map((c) => c.panel);
+    return h('fieldset', { class: 'm-laps' }, h('legend', {}, 'Laps'),
+      h('div', { class: 'm-lapscroll' }, h('table', { class: 'm-laptable' },
+        h('thead', {}, h('tr', {}, t.columns.filter((c, j) => show[j]).map((c) => h('th', { title: c.tip }, c.label, h('div', { class: 'm-lapunit' }, c.unit || ' '))))),
+        h('tbody', {}, t.rows.map((r) => h('tr', plotted ? { class: 'm-lapzoom', title: `${r.tip}. Click to zoom the plots to this lap.`, onclick: () => zoom(r) } : { title: r.tip },
+          r.cells.filter((c, j) => show[j]).map((c) => h('td', {}, c))))))),
+      onShare ? h('div', { class: 'button-row' }, h('button', { type: 'button', class: 'm-lapshare', title: 'Save the laps table as an image to post', onclick: onShare }, 'Laps image…')) : null);
   }
 
   // The records the session set, without holding up the rest: the first look under a fit reads every earlier
@@ -664,10 +677,10 @@ export async function mount(el, ctx) {
     return el;
   }
 
-  async function share(btn, fid, aid) {
+  async function share(btn, fid, aid, opts = {}) {
     btn.disabled = true;
     try {
-      await shareImage(ctx, fid, aid);
+      await shareImage(ctx, fid, aid, opts);
     } catch (e) {
       if (!(e instanceof ApiError)) messageBox(e.message, { title: 'Share image', icon: 'error' }); // the API's errors have shown already
     } finally {

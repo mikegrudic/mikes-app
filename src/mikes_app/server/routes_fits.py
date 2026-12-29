@@ -1181,6 +1181,54 @@ def stats_rows(st: dict, units: str) -> list[dict]:
     return rows
 
 
+def laps_table(st: dict, units: str) -> dict | None:
+    """The laps of ``SS.session_stats`` as a table: columns {"label", "unit", "tip"} and rows {"cells", "from_min",
+    "to_min"}, every cell a string without its unit (the column has it). None for fewer than two laps."""
+    if len(st.get("laps") or []) < 2:
+        return None
+    imperial = units == "imperial"
+
+    def bare(text: str) -> str:
+        return text.split(" ")[0]
+
+    def grade(v):
+        return fmt.MISSING if v is None or not np.isfinite(v) else f"{v:+.1f}".replace("-", "−")
+
+    run = st["sport"] == "run"
+    cols = [
+        ("Lap", "", "Laps as the watch recorded them (lap button or auto lap)."),
+        ("Time", "", "Moving time: without pauses and the stretches left out, as for the activity."),
+        ("Dist", "mi" if imperial else "km", "Recorded distance over the moving time."),
+    ]
+    if run:
+        pu = "/mi" if imperial else "/km"
+        cols += [("Pace", pu, "Distance ÷ moving time."),
+                 ("GAP", pu, "Time-average of speed × the grade factor, as for the activity."),
+                 ("Grade", "%", "Net climb ÷ distance.")]  # fmt: skip
+    else:
+        cols += [("Speed", "mph" if imperial else "km/h", "Distance ÷ moving time."),
+                 ("Power", "W", "Time-average over the moving time, zeros included.")]  # fmt: skip
+    cols += [
+        ("HR", "bpm", "Time-average over the moving time, without the stretches found for heart rate alone too."),
+        ("Gain", "ft" if imperial else "m", "Climb within the lap, counted as for the activity."),
+    ]
+    rows = []
+    for k, lap in enumerate(st["laps"]):
+        cells = [str(k + 1), fmt.duration(lap["moving_s"]), bare(fmt.distance(lap["distance_m"], units))]
+        if run:
+            cells += [bare(fmt.pace(1 / lap["speed"] if lap["speed"] else None, units)),
+                      bare(fmt.pace(1 / lap["gap_speed"] if lap["gap_speed"] else None, units)),
+                      grade(lap["grade_pct"])]  # fmt: skip
+        else:
+            sp = None if lap["speed"] is None else f"{float(speed_disp(lap['speed'], units)[0]):.1f}"
+            cells += [sp or fmt.MISSING, bare(watts(lap["power_avg"]))]
+        cells += [bare(hr_str(lap["hr_avg"])), bare(fmt.elevation(lap["gain_m"], units))]
+        rows.append({"cells": cells, "from_min": lap["from_s"] / 60, "to_min": lap["to_s"] / 60,
+                     "tip": f"Lap {k + 1}: {fmt.duration(lap['moving_s'])} moving"})  # fmt: skip
+    # the Sessions view's narrow column leaves out Time (the row's tooltip has it); the share image shows it
+    return {"columns": [{"label": a, "unit": b, "tip": c, "panel": a != "Time"} for a, b, c in cols], "rows": rows}
+
+
 @router.get("/api/p/{pid}/fits/{fid}/sessions/{aid}/stats")
 def session_stats(pid: str, fid: str, aid: str, request: Request):
     """Basic statistics of one activity, of either sport, as the Sessions view loads it (see
@@ -1190,7 +1238,9 @@ def session_stats(pid: str, fid: str, aid: str, request: Request):
     if st["hr_excluded_s"] > 0:
         parts.append(f"Heart rate also excludes {fmt.duration(st['hr_excluded_s'])} found bad for heart rate alone.")
     note = " ".join(parts) or None
-    return NumpyJSONResponse({"id": aid, "values": st, "rows": stats_rows(st, _units(request, pid)), "note": note})
+    units = _units(request, pid)
+    return NumpyJSONResponse({"id": aid, "values": st, "rows": stats_rows(st, units), "note": note,
+                              "laps": laps_table(st, units)})  # fmt: skip
 
 
 @router.get("/api/p/{pid}/fits/{fid}/calibration")

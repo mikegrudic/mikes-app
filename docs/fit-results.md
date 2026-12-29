@@ -85,8 +85,10 @@ Inputs
 
 Beside the plots, **Activity** gives the session's own numbers: distance, moving and elapsed time, pace and GAP
 under the selected fit, gain and loss, heart rate, heart-rate source and surface (for rides, power and work),
-leaving flagged stretches out. **Send to routes** puts the activity on the route list. **This session** gives
-its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle folds this column away.
+leaving flagged stretches out. A stretch found automatically for heart rate alone (out of range, or off the chest
+strap's reading) is left out of the heart rate only. **Send to routes** puts the activity on the route list.
+**This session** gives its status, errors, baseline, weight in the fit and from when it is scored. The ▶ handle
+folds this column away.
 
 **Records**, under those numbers, gives a medal for each length at which the session beat every earlier session,
 as Strava does: its best for the length against the best of every session that started before it. The lengths are
@@ -109,6 +111,12 @@ name, and three plots against distance:
   reaches the fastest pace held for 6 seconds; a walking break may run off its slow end.
 
 Stretches flagged as bad data are left out of the heart rate and the pace.
+
+**Laps**, under **Activity** when the watch recorded two or more (lap button or auto lap), gives each lap's distance,
+pace, GAP, grade (net climb ÷ distance), heart rate and gain, counted as **Activity** counts them; a lap holds the
+records from its start to the next lap's, so the laps' distances and times add up to the activity's. A lap's
+tooltip gives its moving time; a click zooms the plots to it. **Laps image…** (a run, under a run fit) saves the
+table, with each lap's time, as a picture 1080 pixels wide and as tall as its rows need.
 
 When the selected fit is of the other sport, the statistics still show but the session is not plotted; opening a
 session from the library picks the current fit of its sport.

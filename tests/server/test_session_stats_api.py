@@ -52,8 +52,9 @@ def known_run(seed=7):
     return cols, {"gain": up[up > 0].sum(), "loss": -up[up < 0].sum()}
 
 
-def fit_bytes(cols, start, sport=1, sub_sport=0, ascent=None, descent=None):
-    """A FIT activity: file_id, a record per sample (the columns given) and a session message."""
+def fit_bytes(cols, start, sport=1, sub_sport=0, ascent=None, descent=None, laps=()):
+    """A FIT activity: file_id, a record per sample (the columns given), a lap message starting at each of
+    ``laps`` (s from the start) and a session message."""
     t = cols["t"]
     t0 = int(start.timestamp()) - FIT_EPOCH_UNIX
     body = bytearray()
@@ -72,6 +73,11 @@ def fit_bytes(cols, start, sport=1, sub_sport=0, ascent=None, descent=None):
     body += d
     for i in range(len(t)):
         body += record(t0 + int(t[i]), *(round((cols[k][i] + spec[k][4]) * spec[k][3]) for k in have))
+    if laps:
+        d, lap = _message(3, 19, [(253, UINT32, "I"), (2, UINT32, "I")])
+        body += d
+        for a, b in zip(laps, [*laps[1:], int(t[-1])], strict=True):
+            body += lap(t0 + b, t0 + a)
     d, session = _message(2, 18, [(253, UINT32, "I"), (2, UINT32, "I"), (5, ENUM, "B"), (6, ENUM, "B"),
                                   (7, UINT32, "I"), (8, UINT32, "I"), (22, UINT16, "H"), (23, UINT16, "H")])  # fmt: skip
     dur = int(t[-1] * 1000)
@@ -93,12 +99,13 @@ def known_ride():
 
 FLAG = (300.0, 430.0)  # 2:10
 HR_GLITCH = (900.0, 910.0)  # heart rate no person reaches; detected with AUTO_MARGIN_S on each side
+LAPS = (0, 600, PAUSE_AT + PAUSE_S, 1920)  # flat, the climb and the pause, the descent, flat
 
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
     """A profile with three synthetic runs and a run fit of them, three rides and a ride fit, and the known run
-    (500, 501 with a stretch flagged, 502 with a heart-rate glitch) and ride (600)."""
+    (500, 501 with a stretch flagged, 502 with a heart-rate glitch, 503 with laps) and ride (600)."""
     root = tmp_path_factory.mktemp("stats")
     create_profile(root, "Me", pid="me")
     runs = fx.seed_runs(root, "me", 3)
@@ -115,7 +122,9 @@ def lib(tmp_path_factory):
     A.annotate(root, "me", "501", bad=[{"from": FLAG[0], "to": FLAG[1], "reason": "strap"}])
     glitch = dict(cols, hr=cols["hr"].copy())
     glitch["hr"][(cols["t"] >= HR_GLITCH[0]) & (cols["t"] < HR_GLITCH[1])] = 252.0
-    out = A.add_files(root, "me", [("502_ACTIVITY.fit", fit_bytes(glitch, fx.T0 + timedelta(days=13)))])
+    lapped = fit_bytes(cols, fx.T0 + timedelta(days=14), laps=LAPS)
+    out = A.add_files(root, "me", [("502_ACTIVITY.fit", fit_bytes(glitch, fx.T0 + timedelta(days=13))),
+                                   ("503_ACTIVITY.fit", lapped)])  # fmt: skip
     assert not out["skipped"]
     with TestClient(create_app(root)) as c:
         yield {"root": root, "c": c, "run_fid": run_fid, "ride_fid": ride_fid, "cols": cols, "truth": truth,
@@ -215,6 +224,48 @@ def test_a_heart_rate_glitch_is_left_out_of_the_heart_rate_only(lib):
     assert v["hr_max"] == 178
     assert v["excluded_s"] == 0 and v["hr_excluded_s"] == pytest.approx(hi - lo)
     assert j["note"] == f"Heart rate also excludes {fmt.duration(hi - lo)} found bad for heart rate alone."
+
+
+def test_laps_split_the_activity(lib):
+    """Each lap's numbers on the records from its start to the next lap's: distances and times add up to the
+    activity's, and the known profile's grades, climb and heart rate come out lap by lap."""
+    j, v, _ = stats(lib, "503", lib["run_fid"])
+    laps = v["laps"]
+    assert [x["from_s"] for x in laps] == list(LAPS) and laps[-1]["to_s"] == 2520
+    assert sum(x["distance_m"] for x in laps) == pytest.approx(v["distance_m"], rel=1e-12)
+    assert sum(x["moving_s"] for x in laps) == pytest.approx(v["moving_s"], rel=1e-12)
+    assert sum(x["gap_speed"] * x["moving_s"] for x in laps) == pytest.approx(v["gap_speed"] * v["moving_s"], rel=1e-9)
+    # a lap holds the step from its last record to the next lap's first, at the next stretch's speed
+    assert [x["distance_m"] for x in laps] == pytest.approx([1800, 1500, 2100, 1800], abs=3)
+    assert [x["grade_pct"] for x in laps] == pytest.approx([0, 6, -4, 0], abs=0.1)
+    assert laps[1]["gain_m"] == pytest.approx(0.06 * 1500, abs=1.5) and laps[2]["loss_m"] == pytest.approx(84, abs=1.5)
+    assert laps[1]["speed"] == pytest.approx(2.5, rel=2e-3) and laps[1]["gap_speed"] > laps[1]["speed"]
+    c, t = lib["cols"], lib["cols"]["t"]
+    step, ok = np.diff(t), moving_pairs(t)
+    for x, lo, hi in zip(laps, LAPS, [*LAPS[1:], np.inf], strict=True):
+        m = ok & (t[:-1] >= lo) & (t[:-1] < hi)
+        assert x["hr_avg"] == pytest.approx((c["hr"][:-1] * step)[m].sum() / step[m].sum(), abs=1e-6)
+    # the table: units in the headings, a row per lap
+    tab = j["laps"]
+    assert [x["label"] for x in tab["columns"]] == ["Lap", "Time", "Dist", "Pace", "GAP", "Grade", "HR", "Gain"]
+    assert [x["unit"] for x in tab["columns"]][2:] == ["mi", "/mi", "/mi", "%", "bpm", "ft"]
+    row = tab["rows"][1]
+    assert row["cells"][:3] == ["2", fmt.duration(laps[1]["moving_s"]), f"{laps[1]['distance_m'] / fmt.M_PER_MI:.2f}"]
+    assert (
+        row["cells"][5] == f"{laps[1]['grade_pct']:+.1f}"
+        and row["cells"][7] == f"{round(laps[1]['gain_m'] / fmt.M_PER_FT):,}"
+    )
+    assert (row["from_min"], row["to_min"]) == (10, 22)
+    # without lap messages, no table
+    j, v, _ = stats(lib, "500", lib["run_fid"])
+    assert v["laps"] == [] and j["laps"] is None
+
+
+def test_the_share_data_carries_the_laps(lib):
+    r = lib["c"].get(f"/api/p/me/fits/{lib['run_fid']}/sessions/503/share")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert len(d["laps"]["rows"]) == 4 and d["laps_filename"] == d["filename"][: -len(".png")] + " laps.png"
 
 
 def test_ride_statistics(lib):

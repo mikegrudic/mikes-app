@@ -130,13 +130,15 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
         "gap_missing": None,
     }
     dist, alt = track(cols, n)
-    if dist is not None:
-        d = joined(dist[idx], s.reset)
+    d = joined(dist[idx], s.reset) if dist is not None else None
+    a = joined(alt[idx], s.reset) if alt is not None else None
+    if d is not None:
         out["distance_m"] = float(d[-1] - d[0]) if len(d) else 0.0
         out["speed"] = out["distance_m"] / moving if moving > 0 else None
+    effort = power = None
     if sport == "run":
-        if alt is not None:
-            out["gain_m"], out["loss_m"] = climb(joined(alt[idx], s.reset))
+        if a is not None:
+            out["gain_m"], out["loss_m"] = climb(a)
         cad = _column(cols, "cadence", n)
         if cad is not None:  # the FIT file's running cadence is per foot
             frac = _column(cols, "fractional_cadence", n)
@@ -144,26 +146,62 @@ def session_stats(root: Path, pid: str, fid: str, aid: str) -> dict:
             out["cadence"] = time_mean(spm, w, spm > 0)
         surface = row.get("surface")
         labels = F.labels_for(root, pid, aid, meta["params"], surface) if params else None
-        out.update(_gap(root, pid, fid, meta, F.mark_surface(s, surface, labels), w))
+        gap, effort = _gap(root, pid, fid, meta, F.mark_surface(s, surface, labels))
+        out.update(gap)
+        if effort is not None:
+            out["gap_speed"] = time_mean(effort, w)
     else:
-        p, cad = s.channels["w"], s.channels["cad"]
-        out["power_avg"] = time_mean(p, w)
-        out["power_max"] = float(np.max(p)) if len(p) else None
-        out["work_kj"] = float(np.sum(p * w)) / 1000
+        power, cad = s.channels["w"], s.channels["cad"]
+        out["power_avg"] = time_mean(power, w)
+        out["power_max"] = float(np.max(power)) if len(power) else None
+        out["work_kj"] = float(np.sum(power * w)) / 1000
         out["cadence"] = time_mean(cad, w, cad > 0)
+    starts = A.lap_starts(root, pid, aid)
+    out["laps"] = laps(starts, end, s, hs, w, hw, d, a, effort, power) if len(starts) > 1 else []
     return out
 
 
-def _gap(root, pid, fid, meta, s, w) -> dict:
-    """Average grade-adjusted speed under the fit, by Best efforts' effort (``Source.effort``); or why there is
-    none."""
+def laps(starts, end, s, hs, w, hw, d, a, effort, power) -> list[dict]:
+    """Each lap's numbers, on the activity's records and weights (``session_stats``): lap k holds the records from
+    its start to the next lap's, so the step from its last record to the next lap's first is its own, and the laps'
+    distances and times add up to the activity's. Grade is the lap's net climb over its distance; gain and loss
+    count the lap's own swings, so they need not add up."""
+    bounds = np.r_[-np.inf, starts[1:], np.inf]
+    step = (lambda x: None if x is None else np.r_[np.diff(x), 0.0])  # fmt: skip
+    dstep, astep = step(d), step(a)
+    out = []
+    for k in range(len(starts)):
+        lo, hi = bounds[k], bounds[k + 1]
+        m, hm = (s.t >= lo) & (s.t < hi), (hs.t >= lo) & (hs.t < hi)
+        moving = float(np.sum(w[m]))
+        dist = float(np.sum(dstep[m])) if dstep is not None else None
+        lap = {
+            "from_s": max(0.0, float(starts[k])),
+            "to_s": min(end, float(hi)),
+            "moving_s": moving,
+            "distance_m": dist,
+            "speed": dist / moving if dist is not None and moving > 0 else None,
+            "gap_speed": time_mean(effort, w, m) if effort is not None else None,
+            "grade_pct": 100 * float(np.sum(astep[m])) / dist if astep is not None and dist else None,
+            "gain_m": None,
+            "loss_m": None,
+            "hr_avg": time_mean(hs.hr, hw, hm),
+            "power_avg": time_mean(power, w, m) if power is not None else None,
+        }
+        i = np.flatnonzero(m)
+        if a is not None and len(i):
+            lap["gain_m"], lap["loss_m"] = climb(a[i[0] : i[-1] + 2])  # to the next lap's first record
+        out.append(lap)
+    return out
+
+
+def _gap(root, pid, fid, meta, s) -> tuple[dict, np.ndarray | None]:
+    """(the fit GAP is under, or why there is none; each record's grade-adjusted speed by Best efforts' effort,
+    ``Source.effort``)."""
     if meta["sport"] != "run":
-        return {"gap_missing": "the selected fit is for rides"}
+        return {"gap_missing": "the selected fit is for rides"}, None
     try:
         src = Source(root, pid, fid)
     except ValueError as e:  # a model without a grade factor
-        return {"gap_missing": str(e)}
-    return {
-        "gap_speed": time_mean(src.effort(s), w),
-        "gap_fit": {"id": fid, "name": meta.get("name") or fid, "created": meta.get("created")},
-    }
+        return {"gap_missing": str(e)}, None
+    return {"gap_fit": {"id": fid, "name": meta.get("name") or fid, "created": meta.get("created")}}, src.effort(s)

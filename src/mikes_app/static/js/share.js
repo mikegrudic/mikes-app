@@ -133,20 +133,7 @@ export async function render(d) {
   cv.width = W;
   cv.height = H;
   const g = cv.getContext('2d');
-  g.fillStyle = FACE;
-  g.fillRect(0, 0, W, H);
-  raised(g, 0, 0, W, H);
-
-  // title bar
-  const tb = { x: EDGE, y: EDGE, w: W - 2 * EDGE, h: 66 };
-  g.fillStyle = VGA.navy;
-  g.fillRect(tb.x, tb.y, tb.w, tb.h);
-  g.font = font(44, true);
-  g.textBaseline = 'middle';
-  g.fillStyle = VGA.white;
-  g.fillText(fit(g, d.title, tb.w - 2 * 18), tb.x + 18, tb.y + tb.h / 2 + 2);
-
-  let y = tb.y + tb.h + 18;
+  let y = frame(g, H, d.title);
   stats(g, d.stats, y, 112, 3);
   y += 2 * 112 + 6;
   if (d.medals?.length) {
@@ -212,21 +199,108 @@ export async function render(d) {
   }
 
   // the credit, bottom right, level with the distance axis's label
+  await credit(g, d.credit, y - (14 * K) / 2);
+  return cv;
+}
+
+// The window, height hgt, with the title bar; returns where the content starts.
+function frame(g, hgt, title) {
+  g.fillStyle = FACE;
+  g.fillRect(0, 0, W, hgt);
+  raised(g, 0, 0, W, hgt);
+  const tb = { x: EDGE, y: EDGE, w: W - 2 * EDGE, h: 66 };
+  g.fillStyle = VGA.navy;
+  g.fillRect(tb.x, tb.y, tb.w, tb.h);
+  g.font = font(44, true);
+  g.textBaseline = 'middle';
+  g.fillStyle = VGA.white;
+  g.fillText(fit(g, title, tb.w - 2 * 18), tb.x + 18, tb.y + tb.h / 2 + 2);
+  return tb.y + tb.h + 18;
+}
+
+// The app's icon and name at the right edge, centred on y.
+async function credit(g, text, y) {
   const img = await icon();
   g.font = font(33);
   g.textBaseline = 'middle';
   g.fillStyle = VGA.black;
-  const fy = y - (14 * K) / 2;
-  const tw = g.measureText(d.credit).width;
-  g.fillText(d.credit, W - PAD - tw, fy);
-  if (img) g.drawImage(img, W - PAD - tw - 12 - 33, fy - 33 / 2, 33, 33);
+  const tw = g.measureText(text).width;
+  g.fillText(text, W - PAD - tw, y);
+  if (img) g.drawImage(img, W - PAD - tw - 12 - 33, y - 33 / 2, 33, 33);
+}
+
+const LAP_ROW_H = 60; // a lap's row, shrunk (to no less than LAP_ROW_MIN) when the laps would not fit in H
+const LAP_ROW_MIN = 30;
+
+// The laps table of share data ``d`` on a new canvas as tall as its rows need: a heading of label and unit per
+// column, then a row per lap on a white sunken panel, each column right-aligned.
+export async function renderLaps(d) {
+  await Promise.all([document.fonts.load(font(33)), document.fonts.load(font(33, true))]);
+  const t = d.laps;
+  const n = t.rows.length;
+  const headH = 33 + 40 + 18;
+  const foot = 18 + 40 + EDGE + 12;
+  const top0 = EDGE + 66 + 18;
+  const rowH = Math.max(LAP_ROW_MIN, Math.min(LAP_ROW_H, Math.floor((H - top0 - headH - foot) / n)));
+  const px = Math.round(rowH * 0.6);
+  const hgt = top0 + headH + n * rowH + foot;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = hgt;
+  const g = cv.getContext('2d');
+  const top = frame(g, hgt, `${d.title} · Laps`);
+
+  // column widths: the widest of label, unit and cells; what is left spread evenly
+  const width = (text, f) => { g.font = f; return g.measureText(text).width; };
+  const widths = t.columns.map((c, j) => Math.max(width(c.label, font(33, true)), width(c.unit, font(33)),
+    ...t.rows.map((r) => width(r.cells[j], font(px, j > 0)))));
+  const spare = Math.max(0, (W - 2 * PAD - 2 * 12 - widths.reduce((a, b) => a + b, 0)) / t.columns.length);
+  const rights = [];
+  widths.reduce((x, w) => { rights.push(x + spare + w); return x + spare + w; }, PAD + 12);
+
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = VGA.black;
+  t.columns.forEach((c, j) => {
+    g.font = font(33, true);
+    g.fillText(c.label, rights[j] - g.measureText(c.label).width, top + 33);
+    g.font = font(33);
+    g.fillStyle = VGA.gray;
+    g.fillText(c.unit, rights[j] - g.measureText(c.unit).width, top + 33 + 40);
+    g.fillStyle = VGA.black;
+  });
+  const y0 = top + headH;
+  g.fillStyle = VGA.white;
+  g.fillRect(PAD, y0, W - 2 * PAD, n * rowH);
+  t.rows.forEach((r, i) => {
+    const y = y0 + i * rowH;
+    if (i % 2) {
+      g.fillStyle = '#e8e8e8';
+      g.fillRect(PAD, y, W - 2 * PAD, rowH);
+    }
+    g.fillStyle = VGA.black;
+    g.textBaseline = 'middle';
+    r.cells.forEach((cell, j) => {
+      g.font = font(px, j > 0);
+      g.fillText(cell, rights[j] - g.measureText(cell).width, y + rowH / 2 + 2);
+    });
+  });
+  // a sunken edge round the panel, as around the charts
+  g.fillStyle = VGA.gray;
+  g.fillRect(PAD - K, y0 - K, W - 2 * PAD + 2 * K, K);
+  g.fillRect(PAD - K, y0 - K, K, n * rowH + 2 * K);
+  g.fillStyle = VGA.white;
+  g.fillRect(PAD - K, y0 + n * rowH, W - 2 * PAD + 2 * K, K);
+  g.fillRect(W - PAD, y0 - K, K, n * rowH + 2 * K);
+
+  await credit(g, d.credit, y0 + n * rowH + 18 + 20);
   return cv;
 }
 
-// Make the image of a run under a run fit and save it.
-export async function shareImage(ctx, fid, aid) {
+// Make the image of a run under a run fit (or, with ``laps``, of its laps table) and save it.
+export async function shareImage(ctx, fid, aid, { laps = false } = {}) {
   const d = await ctx.api.get(ctx.p(`/fits/${fid}/sessions/${aid}/share`));
-  const cv = await render(d);
+  if (laps && !d.laps) throw new Error('This run has fewer than two laps.');
+  const cv = await (laps ? renderLaps(d) : render(d));
   const blob = await new Promise((resolve) => cv.toBlob(resolve, 'image/png'));
-  saveBlob(blob, d.filename);
+  saveBlob(blob, laps ? d.laps_filename : d.filename);
 }
