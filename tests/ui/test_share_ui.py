@@ -133,3 +133,5 @@ def test_laps_table_and_its_image(model, tmp_path):
     img.save(tmp_path / "laps_share.png")
     assert img.size[0] == 1080 and 400 < img.size[1] < 1350  # four rows
     assert pixels(img, VGA["navy"]) > 50_000 and pixels(img, VGA["white"], 100) > 100_000
+    # the rows' text by GAP: the slowest lap at the ramp's dark end, the fastest at its light end
+    assert pixels(img, (0x0D, 0x08, 0x87), 150) > 300 and pixels(img, (0xDA, 0x5A, 0x6A), 150) > 300

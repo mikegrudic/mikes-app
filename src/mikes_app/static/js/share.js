@@ -233,7 +233,7 @@ const LAP_ROW_H = 60; // a lap's row, shrunk (to no less than LAP_ROW_MIN) when 
 const LAP_ROW_MIN = 30;
 
 // The laps table of share data ``d`` on a new canvas as tall as its rows need: a heading of label and unit per
-// column, then a row per lap on a white sunken panel, each column right-aligned.
+// column, then a row per lap on a white sunken panel, each column right-aligned, its text in the lap's colour.
 export async function renderLaps(d) {
   await Promise.all([document.fonts.load(font(33)), document.fonts.load(font(33, true))]);
   const t = d.laps;
@@ -277,7 +277,7 @@ export async function renderLaps(d) {
       g.fillStyle = '#e8e8e8';
       g.fillRect(PAD, y, W - 2 * PAD, rowH);
     }
-    g.fillStyle = VGA.black;
+    g.fillStyle = r.color || VGA.black; // the lap's GAP: slow dark blue to fast rose
     g.textBaseline = 'middle';
     r.cells.forEach((cell, j) => {
       g.font = font(px, j > 0);

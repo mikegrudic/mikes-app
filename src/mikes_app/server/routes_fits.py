@@ -1182,9 +1182,34 @@ def stats_rows(st: dict, units: str) -> list[dict]:
     return rows
 
 
+# A lap's colour by its GAP, slowest to fastest of the activity's laps: matplotlib's plasma (perceptually uniform)
+# from 0 to 0.566, where text in it still has 3.7:1 contrast on white and 3:1 on the share image's grey rows; nine
+# evenly spaced samples, within 3/255 of the map between them.
+GAP_RAMP = tuple(tuple(int(h[i : i + 2], 16) for i in (1, 3, 5)) for h in (
+    "#0d0887", "#350498", "#5302a3", "#6f00a8", "#8a09a5", "#a21d9a", "#b7318a", "#ca457a", "#da5a6a"))  # fmt: skip
+
+
+def ramp_color(u: float) -> str:
+    """``#rrggbb`` at u in [0, 1] along GAP_RAMP."""
+    u = min(1.0, max(0.0, u)) * (len(GAP_RAMP) - 1)
+    i = min(int(u), len(GAP_RAMP) - 2)
+    return "#" + "".join(
+        f"{round(a + (b - a) * (u - i)):02x}" for a, b in zip(GAP_RAMP[i], GAP_RAMP[i + 1], strict=True)
+    )
+
+
+def gap_colors(speeds: list) -> list:
+    """Each lap's colour by its GAP speed, linear between the slowest and the fastest; None without GAP."""
+    ok = [v for v in speeds if v is not None and np.isfinite(v)]
+    lo, hi = (min(ok), max(ok)) if ok else (0.0, 0.0)
+    return [None if v is None or not np.isfinite(v) else ramp_color((v - lo) / (hi - lo) if hi > lo else 0.5)
+            for v in speeds]  # fmt: skip
+
+
 def laps_table(st: dict, units: str) -> dict | None:
     """The laps of ``SS.session_stats`` as a table: columns {"label", "unit", "tip"} and rows {"cells", "from_min",
-    "to_min"}, every cell a string without its unit (the column has it). None for fewer than two laps."""
+    "to_min", "tip", "color"}, every cell a string without its unit (the column has it), ``color`` the lap's by its
+    GAP (``gap_colors``). None for fewer than two laps."""
     if len(st.get("laps") or []) < 2:
         return None
     imperial = units == "imperial"
@@ -1214,6 +1239,7 @@ def laps_table(st: dict, units: str) -> dict | None:
         ("Gain", "ft" if imperial else "m", "Climb within the lap, counted as for the activity."),
     ]
     rows = []
+    colors = gap_colors([lap["gap_speed"] for lap in st["laps"]])
     for k, lap in enumerate(st["laps"]):
         cells = [str(k + 1), fmt.duration(lap["moving_s"]), bare(fmt.distance(lap["distance_m"], units))]
         if run:
@@ -1225,7 +1251,7 @@ def laps_table(st: dict, units: str) -> dict | None:
             cells += [sp or fmt.MISSING, bare(watts(lap["power_avg"]))]
         cells += [bare(hr_str(lap["hr_avg"])), bare(fmt.elevation(lap["gain_m"], units))]
         rows.append({"cells": cells, "from_min": lap["from_s"] / 60, "to_min": lap["to_s"] / 60,
-                     "tip": f"Lap {k + 1}: {fmt.duration(lap['moving_s'])} moving"})  # fmt: skip
+                     "tip": f"Lap {k + 1}: {fmt.duration(lap['moving_s'])} moving", "color": colors[k]})  # fmt: skip
     # the Sessions view's narrow column leaves out Time (the row's tooltip has it); the share image shows it
     return {"columns": [{"label": a, "unit": b, "tip": c, "panel": a != "Time"} for a, b, c in cols], "rows": rows}
 

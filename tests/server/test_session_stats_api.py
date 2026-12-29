@@ -274,6 +274,11 @@ def test_laps_split_the_activity(lib):
         and row["cells"][7] == f"{round(laps[1]['gain_m'] / fmt.M_PER_FT):,}"
     )
     assert (row["from_min"], row["to_min"]) == (10, 22)
+    # each row's colour by its GAP: the slowest lap at the dark end of the ramp, the fastest at the light
+    g = [x["gap_speed"] for x in laps]
+    colors = [r["color"] for r in tab["rows"]]
+    assert colors[int(np.argmin(g))] == "#0d0887" and colors[int(np.argmax(g))] == "#da5a6a"
+    assert len(set(colors)) == 4
     # without lap messages, no table
     j, v, _ = stats(lib, "500", lib["run_fid"])
     assert v["laps"] == [] and j["laps"] is None
