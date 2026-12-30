@@ -1,5 +1,3 @@
-import importlib.util
-import os
 from pathlib import Path
 
 import numpy as np
@@ -9,40 +7,27 @@ from mikes_app.core import curves as C
 from mikes_app.core.curves import GradeCurve, builtin, fit_quad, for_search, interp_extrap, quad_form
 
 DATA = Path(__file__).parent.parent / "data"
-LEGACY = Path(os.environ.get("MYG_TRAINING_DIR", Path.home() / "code" / "myg_training_2025"))
-needs_legacy = pytest.mark.skipif(not LEGACY.is_dir(), reason="legacy repo myg_training_2025 not present")
+LOCAL = Path(__file__).parent.parent / "local"
 
 GRID = np.r_[np.linspace(-80, 80, 3201), np.arange(-40, 41, 1.0), -34.74698448350189, 34.93677431721856]
 
 
-def _load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 @pytest.fixture(scope="module")
-def legacy_profile():
-    mod = _load_module("legacy_elevation_profile", LEGACY / "gap_calculator" / "elevation_profile.py")
-    mod.GAP_TABLE_PATH = str(LEGACY / "gap_calculator" / "strava_GAP_table.dat")
-    return mod
+def legacy():
+    """Factors from the original gap calculator (Strava, Minetti) and the Garmin data field's reference model,
+    computed once on GRID (and garmin_grid) and stored."""
+    z = np.load(DATA / "legacy_curves.npz")
+    assert np.array_equal(z["grid"], GRID)
+    return z
 
 
-@pytest.mark.local
-@needs_legacy
-def test_strava_and_minetti_match_legacy_bitwise(legacy_profile):
-    assert np.array_equal(GradeCurve.load("strava")(GRID), legacy_profile._strava_gap_factor(GRID))
-    assert np.array_equal(GradeCurve.load("minetti")(GRID), legacy_profile._minetti_gap_factor(GRID))
+def test_strava_and_minetti_match_legacy_bitwise(legacy):
+    assert np.array_equal(GradeCurve.load("strava")(GRID), legacy["strava"])
+    assert np.array_equal(GradeCurve.load("minetti")(GRID), legacy["minetti"])
 
 
-@pytest.mark.local
-@needs_legacy
-def test_garmin_matches_datafield_reference():
-    gap_model = _load_module("legacy_gap_model", LEGACY / "gap_datafield" / "reference" / "gap_model.py")
-    grid = np.r_[GRID, -24.0, 14.0, -24.5, 14.5, -23.999, 13.999, 20.0, 25.0, 30.0]
-    expected = np.array([gap_model.garmin(float(g)) for g in grid])
-    assert np.array_equal(GradeCurve.load("garmin")(grid), expected)
+def test_garmin_matches_datafield_reference(legacy):
+    assert np.array_equal(GradeCurve.load("garmin")(legacy["garmin_grid"]), legacy["garmin"])
 
 
 def test_builtin_supports():
@@ -182,11 +167,11 @@ def test_legacy_six_column_table(tmp_path):
 
 
 @pytest.mark.local
-@needs_legacy
 def test_personal_tables_match_vertmaxxer():
     vcore = pytest.importorskip("vertmaxxer.core")
-    tables = sorted((LEGACY / "gap_tables").glob("*.dat"))
-    assert tables
+    tables = sorted((LOCAL / "gap_tables").glob("*.dat"))
+    if not tables:
+        pytest.skip("no personal GAP tables in tests/local/gap_tables")
     for path in tables:
         curve = GradeCurve.load(path)
         raw = np.loadtxt(path)

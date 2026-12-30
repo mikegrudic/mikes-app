@@ -41,8 +41,10 @@ Tests run in parallel on up to 8 workers (pytest-xdist), about 1.5 minutes for t
 The browser tests (`tests/ui`) drive the real server in Playwright's Chromium, with map tiles answered locally.
 Fixtures derived from real activities live only in `tests/local/`, which git ignores; tests marked `local` need
 such private data and skip without it. Two tests marked `network` query Nominatim and run a real route search.
-`tests/tools/make_pacing_goldens.py` and `make_model_goldens.py` regenerate regression fixtures from the scripts
-this app replaced.
+Regression fixtures from the scripts this app replaced (`tests/data/legacy_*.npz`, `tests/data/pacing_goldens.json`,
+`tests/local/model_goldens_*.npz`) were computed once and are fixed. The app and its tests need nothing outside this
+repository; the tools that wrote the fixtures, which needed those old scripts, are in git history
+(`tests/tools/`).
 
 The tests of **Help > About Mike's App…** point the app at stand-ins through the environment, so nothing reaches
 GitHub or the real installation: `MIKES_APP_DIST_INFO` (the installation to describe), `MIKES_APP_UPDATES_URL`

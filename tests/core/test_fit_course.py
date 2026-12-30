@@ -1,8 +1,5 @@
 import datetime
-import importlib.machinery
-import importlib.util
 import io
-import os
 from pathlib import Path
 
 import numpy as np
@@ -17,8 +14,6 @@ fitparse = pytest.importorskip("fitparse")
 pytestmark = pytest.mark.filterwarnings("ignore:datetime.datetime.utcfromtimestamp:DeprecationWarning")
 
 DATA = Path(__file__).parent.parent / "data"
-LEGACY = Path(os.environ.get("MYG_TRAINING_DIR", Path.home() / "code" / "myg_training_2025"))
-PYC = LEGACY / "gap_calculator" / "__pycache__" / "fit_course.cpython-313.pyc"
 NOW = 1_780_000_000.0
 
 
@@ -81,18 +76,12 @@ def test_course_from_a_pacing_plan(monkeypatch):
     assert rec[-1]["distance"] == pytest.approx(p.distance_m, abs=0.005)
 
 
-@pytest.mark.local
-@pytest.mark.skipif(not PYC.exists(), reason="legacy fit_course bytecode not present")
 def test_bytes_equal_the_original(monkeypatch):
-    loader = importlib.machinery.SourcelessFileLoader("legacy_fit_course", str(PYC))
-    spec = importlib.util.spec_from_loader("legacy_fit_course", loader)
-    legacy = importlib.util.module_from_spec(spec)
-    loader.exec_module(legacy)
-    monkeypatch.setattr(fit_course.time, "time", lambda: NOW)  # the same time module in both
+    """The original gap calculator's encoder, run once on these three cases at clock NOW and its bytes stored."""
+    z = np.load(DATA / "legacy_fit_course.npz")
+    monkeypatch.setattr(fit_course.time, "time", lambda: NOW)
     for seed in (4, 5):
-        args = synthetic_course(seed=seed)
-        assert fit_course.course_fit(*args) == legacy.course_fit(*args)
+        assert fit_course.course_fit(*synthetic_course(seed=seed)) == z[f"seed{seed}"].tobytes()
     _, lat, lon, alt, d, elapsed = synthetic_course(n=2)
-    assert fit_course.course_fit("x" * 300, lat, lon, alt, d, elapsed, sport=2) == legacy.course_fit(
-        "x" * 300, lat, lon, alt, d, elapsed, sport=2
-    )
+    got = fit_course.course_fit("x" * 300, lat, lon, alt, d, elapsed, sport=2)
+    assert got == z["long_name_bike"].tobytes()

@@ -1,5 +1,5 @@
-"""Pacing against goldens written by the legacy calculator (tests/tools/make_pacing_goldens.py), plus the
-interval invariants.
+"""Pacing against goldens written once by the legacy calculator (the tool that wrote them,
+tests/tools/make_pacing_goldens.py, is in git history), plus the interval invariants.
 
 The legacy page measured GAP with the biased factor; here the bias only allocates time. So for a configuration
 with a bias, the goldens hold the allocation (elapsed time, pace, splits), and the GAP figures are checked against
